@@ -175,7 +175,28 @@ Log_NRE_or_Overflow=0
 PlayerLog=C:\Users\lamco\AppData\LocalLow\DefaultCompany\Game\Player.log NRE_or_Overflow=0
 ```
 
-### 3. Hạng mục giữ trạng thái Pending
-- `UX-004` (chế độ ngắm K2 thả-cast/hủy, ngắm K2 PC, preview self-aura) — chờ người dùng chốt thiết kế.
-- `6C-QR-Camera` (quét camera QR trực tiếp trên thiết bị Android thật; fallback IP + nhãn trung thực đã sẵn sàng).
+### 3. Cập nhật 6C-QR-Camera & Nền chung UX-004 (Chưa Build APK)
+- **`QrMatrixDecoder` + `CameraQrScannerGate` + `WebCamTexture` (`MainMenuController`):**
+  - Giải mã ISO/IEC 18004 Byte-mode QR (Versions 1..6, 4 hướng xoay 0°/90°/180°/270°) trực tiếp từ ảnh grayscale của `QrMatrixEncoder` và frame `WebCamTexture` ở nhịp 5Hz, có dừng/hủy `WebCamTexture` gọn khi đóng modal hoặc đổi scene.
+  - Khi từ chối quyền camera hoặc không có thiết bị camera → trả `ERR_CAMERA_PERMISSION_DENIED` và giữ fallback dán mã QR / Danh sách phòng LAN hoạt động ngay.
+- **`K2AimPreviewModel` (phần nền chung độc lập của UX-004):**
+  - Chọn kỹ năng thêm gần nhất trong `K2Chain`, tính tầm/bán kính/góc nón riêng theo từng kỹ năng, và trả cờ tạm ngừng đánh thường khi đang ngắm K2 (chưa triển khai thao tác thả-cast/hủy và ngắm PC vì chưa chốt).
+```text
+# EditMode (6C-QR-Camera + UX-004 shared): Tools\Test-Core.ps1
+result  : Passed
+total   : 123
+passed  : 123
+failed  : 0
+skipped : 0
+Report: D:\du an\appandroi\Builds\Tests\20261220-001331-461.xml
+
+# PlayMode Regression: Builds\Tests\team6c_qr_playmode.xml
+ExitCode=0
+Total=14 Passed=14 Failed=0 Skipped=0
+Log_NRE_or_Overflow=0 CS0618=0
+```
+
+### 4. Hạng mục giữ trạng thái Pending
+- `UX-004` (thao tác thả-cast/hủy K2, ngắm K2 PC, preview self-aura) — chờ người dùng chốt thiết kế.
+- Kiểm thử camera QR trực tiếp trên thiết bị Android thật (`WebCamTexture` + quyền Android runtime).
 - Build lại Android APK RC mới & nghiệm thu thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM, cảm giác Boss/Bot thử nghiệm, rung/camera).

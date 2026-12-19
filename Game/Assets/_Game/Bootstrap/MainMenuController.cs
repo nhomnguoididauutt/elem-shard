@@ -19,6 +19,32 @@ namespace Arena.Bootstrap
         private string _statusMessage = string.Empty;
         private RoomQrPayload _parsedQr;
         private bool _hasParsedQr;
+        private CameraQrScannerGate _cameraGate;
+        private WebCamTexture _webcam;
+        private Color32[] _webcamPixelBuffer;
+        private byte[] _webcamLumaBuffer;
+        private float _nextCameraDecodeTime;
+
+        private sealed class UnityCameraPermissionProvider : ICameraPermissionProvider
+        {
+            public bool HasCameraPermission()
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                return UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Camera);
+#else
+                return true;
+#endif
+            }
+
+            public bool HasCameraDevice() => WebCamTexture.devices != null && WebCamTexture.devices.Length > 0;
+
+            public void RequestCameraPermission()
+            {
+#if UNITY_ANDROID && !UNITY_EDITOR
+                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Camera);
+#endif
+            }
+        }
 
         private GUIStyle _titleStyle;
         private GUIStyle _btnStyle;
@@ -29,6 +55,7 @@ namespace Arena.Bootstrap
 
         private void Awake()
         {
+            _cameraGate = new CameraQrScannerGate(new UnityCameraPermissionProvider());
             _settingsService = new SaveSettingsService();
             SaveSettingsResult res = _settingsService.Load();
             _draftSettings = res.Settings;
@@ -40,13 +67,103 @@ namespace Arena.Bootstrap
             }
         }
 
+        private void OnDisable()
+        {
+            StopCameraScan();
+        }
+
         private void OnDestroy()
         {
+            StopCameraScan();
             if (_panelBg != null) Destroy(_panelBg);
+        }
+
+        private void StartCameraScan()
+        {
+            if (_cameraGate == null)
+            {
+                _cameraGate = new CameraQrScannerGate(new UnityCameraPermissionProvider());
+            }
+
+            if (!_cameraGate.TryBeginScan(out string err))
+            {
+                StopCameraScan();
+                _statusMessage = $"Không thể mở camera ({err}). Hãy dán mã QR hoặc mở Danh sách phòng LAN.";
+                return;
+            }
+
+            WebCamDevice[] devices = WebCamTexture.devices;
+            string deviceName = devices[0].name;
+            for (int i = 0; i < devices.Length; i++)
+            {
+                if (!devices[i].isFrontFacing)
+                {
+                    deviceName = devices[i].name;
+                    break;
+                }
+            }
+
+            StopCameraScan();
+            _webcam = new WebCamTexture(deviceName, 640, 480, 15);
+            _webcam.Play();
+            _cameraGate.TryBeginScan(out _);
+            _nextCameraDecodeTime = Time.unscaledTime + 0.25f;
+            _statusMessage = "Đang quét QR bằng camera...";
+        }
+
+        private void StopCameraScan()
+        {
+            _cameraGate?.StopScan();
+            if (_webcam != null)
+            {
+                if (_webcam.isPlaying) _webcam.Stop();
+                Destroy(_webcam);
+                _webcam = null;
+            }
+        }
+
+        private void StepCameraQrDecode()
+        {
+            if (_webcam == null || !_webcam.isPlaying || _cameraGate == null || !_cameraGate.IsScanning)
+            {
+                return;
+            }
+
+            if (Time.unscaledTime < _nextCameraDecodeTime || _webcam.width < 32 || _webcam.height < 32)
+            {
+                return;
+            }
+
+            _nextCameraDecodeTime = Time.unscaledTime + 0.20f;
+            int w = _webcam.width;
+            int h = _webcam.height;
+            int count = w * h;
+            if (_webcamPixelBuffer == null || _webcamPixelBuffer.Length != count)
+            {
+                _webcamPixelBuffer = new Color32[count];
+                _webcamLumaBuffer = new byte[count];
+            }
+
+            _webcam.GetPixels32(_webcamPixelBuffer);
+            for (int i = 0; i < count; i++)
+            {
+                Color32 p = _webcamPixelBuffer[i];
+                _webcamLumaBuffer[i] = (byte)((p.r * 77 + p.g * 150 + p.b * 29) >> 8);
+            }
+
+            if (_cameraGate.ProcessGrayscaleFrame(_webcamLumaBuffer, w, h, LanNetworkRuntime.ProtocolVersion, out RoomQrParseResult parsed))
+            {
+                _parsedQr = parsed.Payload;
+                _hasParsedQr = true;
+                _qrInput = RoomQrPayloadCodec.Encode(_parsedQr);
+                _statusMessage = $"Quét QR thành công: {_parsedQr.IpAddress}:{_parsedQr.Port}" + (_parsedQr.HasPassword ? " (cần mật khẩu)" : string.Empty);
+                StopCameraScan();
+            }
         }
 
         private void Update()
         {
+            StepCameraQrDecode();
             Keyboard keyboard = Keyboard.current;
             if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
             {
@@ -155,8 +272,29 @@ namespace Arena.Bootstrap
             float cardW = Mathf.Clamp(vw * 0.64f, 440f, 660f);
             float cardH = 440f;
             GUILayout.BeginArea(new Rect(sx + (vw - cardW) * 0.5f, sy + (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
-            GUILayout.Label("THAM GIA PHÒNG LAN / DÁN MÃ QR", _titleStyle);
-            GUILayout.Label("Camera quét QR trực tiếp: Đang chờ tích hợp thiết bị (ERR_CAMERA_PERMISSION_DENIED) — dùng Dán mã QR hoặc Danh sách phòng LAN.", _errStyle);
+            GUILayout.Label("THAM GIA PHÒNG LAN / QUÉT & DÁN MÃ QR", _titleStyle);
+            GUILayout.BeginHorizontal();
+            if (_webcam != null && _webcam.isPlaying)
+            {
+                if (GUILayout.Button("TẮT CAMERA QUÉT QR", _btnStyle, GUILayout.Height(38f)))
+                {
+                    AudioManager.Play(SfxGroup.UiClick);
+                    StopCameraScan();
+                }
+            }
+            else if (GUILayout.Button("QUÉT QR BẰNG CAMERA", _btnStyle, GUILayout.Height(38f)))
+            {
+                AudioManager.Play(SfxGroup.UiClick);
+                StartCameraScan();
+            }
+            GUILayout.EndHorizontal();
+
+            if (_webcam != null && _webcam.isPlaying)
+            {
+                Rect previewRect = GUILayoutUtility.GetRect(cardW - 40f, 120f);
+                GUI.DrawTexture(previewRect, _webcam, ScaleMode.ScaleToFit);
+            }
+
             GUILayout.Label("Dán chuỗi QR (arena-lan://join?...) hoặc mở trình tìm phòng LAN:", _labelStyle);
             _qrInput = GUILayout.TextField(_qrInput, GUILayout.Height(36f));
 
@@ -214,6 +352,7 @@ namespace Arena.Bootstrap
 
             if (GUILayout.Button("QUAY LẠI", _btnStyle, GUILayout.Height(44f)))
             {
+                StopCameraScan();
                 _showQrJoin = false;
             }
             GUILayout.EndHorizontal();

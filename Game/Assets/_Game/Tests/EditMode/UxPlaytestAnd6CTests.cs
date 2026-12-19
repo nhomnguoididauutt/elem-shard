@@ -350,5 +350,101 @@ namespace Arena.Tests.EditMode
             Assert.GreaterOrEqual(mat.GetLength(0), 21);
             Assert.AreEqual(mat.GetLength(0), mat.GetLength(1));
         }
+
+        [Test]
+        public void Milestone6C_QrMatrixDecoder_DecodesGameGeneratedQrImage_AcrossVersionsAndRotations()
+        {
+            var payload = new RoomQrPayload("192.168.1.42", 7777, "room-lan-42", "0.1.0", hasPassword: true);
+            string encoded = RoomQrPayloadCodec.Encode(payload);
+            bool[,] matrix = QrMatrixEncoder.Encode(encoded);
+
+            // Render to a realistic grayscale image with quiet zone and 4x pixel scale.
+            byte[] luma = QrMatrixDecoder.RenderToGrayscale(matrix, pixelsPerModule: 4, quietModules: 4, out int w, out int h);
+            Assert.IsTrue(QrMatrixDecoder.TryDecodeGrayscale(luma, w, h, out string decoded), "Decoder must decode game-generated QR image.");
+            Assert.AreEqual(encoded, decoded);
+
+            RoomQrParseResult parsed = RoomQrPayloadCodec.TryParse(decoded, "0.1.0");
+            Assert.IsTrue(parsed.Success);
+            Assert.AreEqual("192.168.1.42", parsed.Payload.IpAddress);
+            Assert.AreEqual(7777, parsed.Payload.Port);
+            Assert.AreEqual("room-lan-42", parsed.Payload.RoomId);
+            Assert.IsTrue(parsed.Payload.HasPassword);
+
+            // Verify 90-degree rotated matrix also decodes cleanly.
+            int n = matrix.GetLength(0);
+            var rotated = new bool[n, n];
+            for (int r = 0; r < n; r++)
+            {
+                for (int c = 0; c < n; c++)
+                {
+                    rotated[c, n - 1 - r] = matrix[r, c];
+                }
+            }
+
+            Assert.IsTrue(QrMatrixDecoder.TryDecodeMatrix(rotated, out string decodedRot));
+            Assert.AreEqual(encoded, decodedRot);
+
+            // Blank frame must fail cleanly without throwing.
+            var blank = new byte[64 * 64];
+            Assert.IsFalse(QrMatrixDecoder.TryDecodeGrayscale(blank, 64, 64, out _));
+        }
+
+        private sealed class FakeCameraProvider : ICameraPermissionProvider
+        {
+            public bool Permission;
+            public bool Device;
+            public int RequestCount;
+            public bool HasCameraPermission() => Permission;
+            public bool HasCameraDevice() => Device;
+            public void RequestCameraPermission() => RequestCount++;
+        }
+
+        [Test]
+        public void Milestone6C_CameraPermissionGate_DenialReturnsErrorAndEnablesPasteFallback()
+        {
+            var provider = new FakeCameraProvider { Permission = false, Device = true };
+            var gate = new CameraQrScannerGate(provider);
+
+            Assert.IsFalse(gate.TryBeginScan(out string err));
+            Assert.AreEqual(RoomQrPayloadCodec.ErrorCameraPermissionDenied, err);
+            Assert.IsTrue(gate.FallbackToManualOrPaste);
+            Assert.AreEqual(1, provider.RequestCount);
+
+            // Grant permission and feed a live rendered QR frame.
+            provider.Permission = true;
+            Assert.IsTrue(gate.TryBeginScan(out string err2));
+            Assert.AreEqual(string.Empty, err2);
+            Assert.IsTrue(gate.IsScanning);
+
+            string rawQr = RoomQrPayloadCodec.Encode(new RoomQrPayload("10.0.0.15", 7777, "cam-room", "0.1.0", hasPassword: false));
+            byte[] frame = QrMatrixDecoder.RenderToGrayscale(QrMatrixEncoder.Encode(rawQr), 3, 3, out int fw, out int fh);
+            Assert.IsTrue(gate.ProcessGrayscaleFrame(frame, fw, fh, "0.1.0", out RoomQrParseResult parsed));
+            Assert.IsTrue(parsed.Success);
+            Assert.AreEqual("10.0.0.15", parsed.Payload.IpAddress);
+            Assert.IsFalse(gate.IsScanning, "Successful decode must stop active camera scan.");
+        }
+
+        [Test]
+        public void Ux004_K2AimPreviewModel_SelectsLastAddedSkill_UsesOwnRange_AndSuppressesBasicAttack()
+        {
+            var chain = new K2ChainState();
+            Assert.IsFalse(K2AimPreviewModel.TrySelectPreviewSkill(chain, out _));
+
+            CardDefinition fireball = CardCatalog.GetById("K2_FIREBALL");
+            CardDefinition quake = CardCatalog.GetById("K2_QUAKE");
+            _combat.K2Manager.AddSkill(chain, fireball);
+            _combat.K2Manager.AddSkill(chain, quake);
+
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(chain, out CardDefinition selected));
+            Assert.AreEqual("K2_QUAKE", selected.Id, "Preview must select the most recently added K2 skill.");
+
+            K2AimPreviewSpec quakeSpec = K2AimPreviewModel.BuildPreview(quake);
+            K2AimPreviewSpec fireSpec = K2AimPreviewModel.BuildPreview(fireball);
+            Assert.AreEqual(K2DeliveryKind.ConeSlow, quakeSpec.DeliveryKind);
+            Assert.AreNotEqual(fireSpec.Range, quakeSpec.Range, "Secondary/short-range skills must use their own configured range.");
+            Assert.Greater(quakeSpec.ConeAngleDeg, 0f);
+            Assert.IsTrue(K2AimPreviewModel.ShouldSuppressBasicAttack(true));
+            Assert.IsFalse(K2AimPreviewModel.ShouldSuppressBasicAttack(false));
+        }
     }
 }

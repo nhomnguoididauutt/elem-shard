@@ -74,13 +74,13 @@ appandroi/
 │           ├── [x] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow Bootstrap->MainMenu->TestArena, -lanMode auto-redirect)
 │           ├── [x] Scenes/ (Bootstrap.unity, MainMenu.unity, TestArena.unity URP Unlit + EditorBuildSettings)
 │           └── Tests/
-│               ├── [x] EditMode/ (Done: 120/120 Passed, 0 CS0618 — gồm bộ test 6C & UX-003/005/006/007/008)
+│               ├── [x] EditMode/ (Done: 123/123 Passed, 0 CS0618 — gồm 6C-QR-Camera decoder/gate, UX-004 preview model & UX-003/005/006/007/008)
 │               ├── [x] PlayMode/ (Done: 14/14 Passed, 0 NRE/Overflow — gồm PrivateHearts isolation & MainMenu<->TestArena nav)
 │               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + PC 2-Process Smoke 2/2 60FPS 0 NRE + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: test bản 6C/UX trên 2-7 Android thật, Reconnect thật, camera QR)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
 ├── [/] Builds/ (Done: Android Minimal/2.5/2.6/3.0/3.1 + Arena_v1_0_0_rc1.apk 135.12MB 3-scene dual-ABI + Windows PC LAN Test ArenaPcTest.exe mới | Pending: build APK RC mới sau 6C/UX, test 2-7 Android thật & tối ưu Release <100 MB)
 └── UX & 6C Playtest Backlog/
-    ├── [/] 6C-QR-Camera (Done: nhãn nút MainMenu trung thực + fallback IP ERR_CAMERA_PERMISSION_DENIED | Pending: quét camera WebCamTexture trực tiếp trên thiết bị Android thật)
+    ├── [/] 6C-QR-Camera (Done: QrMatrixDecoder + CameraQrScannerGate + WebCamTexture trong MainMenu + fallback ERR_CAMERA_PERMISSION_DENIED + unit test giải mã ảnh QR thật | Pending: test camera trực tiếp trên điện thoại Android thật)
     ├── [x] 6C-Settings (Áp dụng JoystickSensitivity, ButtonScale, VibrationEnabled, QualityLevel vào TestArenaController & kiểm chứng sau restart)
     ├── [x] 6C-Pred-VfxPool (Nối ClientMotionPredictor runtime & VfxRingPool trả pool khi Rematch)
     ├── [x] 6C-Sfx-Dedupe (Nối nốt BasicRanged, ExpPickup, LevelUp, BossSpawn, Revive & chống phát lặp theo cạnh chuyển trạng thái)
