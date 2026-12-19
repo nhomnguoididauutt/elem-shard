@@ -7,13 +7,15 @@ namespace Arena.Gameplay
     public sealed class HeartPickupRecord
     {
         public uint HeartId { get; }
+        public PlayerId OwnerPlayerId { get; }
         public float PosX { get; }
         public float PosZ { get; }
         public bool IsCollected { get; set; }
 
-        public HeartPickupRecord(uint heartId, float posX, float posZ)
+        public HeartPickupRecord(uint heartId, PlayerId ownerPlayerId, float posX, float posZ)
         {
             HeartId = heartId;
+            OwnerPlayerId = ownerPlayerId;
             PosX = posX;
             PosZ = posZ;
         }
@@ -39,13 +41,14 @@ namespace Arena.Gameplay
     public sealed class RevivalSystem
     {
         private const float HeartPickupRadius = 1.6f;
-        private const int DefaultHeartPoolCount = 16;
 
         private readonly GameConfig _config;
         private readonly ArenaMap _map;
         private readonly DeterministicRng _rng;
         private readonly List<HeartPickupRecord> _hearts = new List<HeartPickupRecord>();
+        private readonly HashSet<PlayerId> _playersWithHeartsSpawned = new HashSet<PlayerId>();
         private readonly List<AltarRecord> _altars = new List<AltarRecord>();
+        private uint _nextHeartId = 1u;
         private int _nextEliminatedOrder = 1;
 
         public bool RevivesLocked { get; private set; }
@@ -65,7 +68,6 @@ namespace Arena.Gameplay
             RevivesLocked = false;
             _nextEliminatedOrder = 1;
 
-            // Place 3 deterministic altars away from center and walls.
             (float ax, float az)[] altarCandidates =
             {
                 (-18f, -18f),
@@ -78,16 +80,24 @@ namespace Arena.Gameplay
                 (float x, float z) = FindClearSpot(altarCandidates[i].ax, altarCandidates[i].az, 1.5f);
                 _altars.Add(new AltarRecord((uint)(i + 1), x, z, radius: 2.8f));
             }
+        }
 
-            // Spawn enough hearts for revival runs.
-            int totalHearts = Math.Max(DefaultHeartPoolCount, _config.HeartsRequired + 4);
-            float margin = 4.0f;
+        // UX-007: Spawn at most HeartsRequired (5) private hearts per player per match, strictly on first Ghost transition.
+        public void EnsurePrivateHeartsSpawned(PlayerId ownerPlayerId)
+        {
+            if (RevivesLocked || ownerPlayerId == PlayerId.Empty || !_playersWithHeartsSpawned.Add(ownerPlayerId))
+            {
+                return;
+            }
+
+            float margin = 5.0f;
             float minX = -_map.HalfWidth + margin;
             float maxX = _map.HalfWidth - margin;
             float minZ = -_map.HalfHeight + margin;
             float maxZ = _map.HalfHeight - margin;
+            int required = Math.Max(1, _config.HeartsRequired);
 
-            for (int i = 0; i < totalHearts; i++)
+            for (int i = 0; i < required; i++)
             {
                 float hx = 0f;
                 float hz = 0f;
@@ -103,14 +113,76 @@ namespace Arena.Gameplay
                     }
                 }
 
-                _hearts.Add(new HeartPickupRecord((uint)(i + 1), hx, hz));
+                _hearts.Add(new HeartPickupRecord(_nextHeartId++, ownerPlayerId, hx, hz));
             }
+        }
+
+        public void CopyPrivateHeartsForOwner(PlayerId ownerPlayerId, List<HeartPickupRecord> target)
+        {
+            target.Clear();
+            if (ownerPlayerId == PlayerId.Empty) return;
+            for (int i = 0; i < _hearts.Count; i++)
+            {
+                if (_hearts[i].OwnerPlayerId == ownerPlayerId)
+                {
+                    target.Add(_hearts[i]);
+                }
+            }
+        }
+
+        public string TryCollectSpecificHeart(CombatantState actor, uint heartId, double nowSeconds, CardDrawEngine cards)
+        {
+            if (RevivesLocked)
+            {
+                return GameplayErrorCode.ReviveLockedInFinalDuel.ToCodeString();
+            }
+
+            if (actor == null || actor.IsBoss || actor.LifeState != LifeState.Ghost)
+            {
+                return GameplayErrorCode.ActionForbiddenInState.ToCodeString();
+            }
+
+            if (actor.UsedHeartRevive)
+            {
+                return GameplayErrorCode.ReviveMethodExhausted.ToCodeString();
+            }
+
+            HeartPickupRecord heart = null;
+            for (int i = 0; i < _hearts.Count; i++)
+            {
+                if (_hearts[i].HeartId == heartId)
+                {
+                    heart = _hearts[i];
+                    break;
+                }
+            }
+
+            if (heart == null || heart.OwnerPlayerId != actor.PlayerId)
+            {
+                return GameplayErrorCode.HeartNotOwned.ToCodeString();
+            }
+
+            if (heart.IsCollected)
+            {
+                return GameplayErrorCode.ActionForbiddenInState.ToCodeString();
+            }
+
+            heart.IsCollected = true;
+            actor.HeartsCollected += 1;
+            if (actor.HeartsCollected >= _config.HeartsRequired)
+            {
+                TryCompleteHeartRevive(actor, nowSeconds, cards);
+            }
+
+            return string.Empty;
         }
 
         public void Clear()
         {
             _hearts.Clear();
+            _playersWithHeartsSpawned.Clear();
             _altars.Clear();
+            _nextHeartId = 1u;
             RevivesLocked = false;
             _nextEliminatedOrder = 1;
         }
@@ -166,8 +238,11 @@ namespace Arena.Gameplay
             }
 
             actor.LifeState = LifeState.Ghost;
-            actor.HeartsCollected = 0;
             actor.AltarProgressSeconds = 0f;
+            if (!actor.UsedHeartRevive)
+            {
+                EnsurePrivateHeartsSpawned(actor.PlayerId);
+            }
         }
 
         public void MarkEliminated(CombatantState actor, bool inFinalDuel)
@@ -207,13 +282,13 @@ namespace Arena.Gameplay
                     continue;
                 }
 
-                // Heart collection progression
                 if (!c.UsedHeartRevive)
                 {
+                    EnsurePrivateHeartsSpawned(c.PlayerId);
                     for (int h = 0; h < _hearts.Count; h++)
                     {
                         HeartPickupRecord heart = _hearts[h];
-                        if (heart.IsCollected)
+                        if (heart.IsCollected || heart.OwnerPlayerId != c.PlayerId)
                         {
                             continue;
                         }
@@ -239,7 +314,6 @@ namespace Arena.Gameplay
                     continue;
                 }
 
-                // Cumulative altar progression (stays saved when stepping away)
                 if (!c.UsedAltarRevive)
                 {
                     bool standingOnAltar = false;
@@ -328,7 +402,6 @@ namespace Arena.Gameplay
 
             actor.LifeState = LifeState.Alive;
             actor.CurrentHp = actor.MaxHp;
-            actor.HeartsCollected = 0;
             actor.AltarProgressSeconds = 0f;
             actor.Status.ClearAll();
             actor.GrantInvulnerability(nowSeconds + _config.ReviveInvulnerableSeconds);

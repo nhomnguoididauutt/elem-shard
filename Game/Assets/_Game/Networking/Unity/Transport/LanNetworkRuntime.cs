@@ -35,6 +35,7 @@ namespace Arena.Networking.Unity
         public const string ExpSyncMessageName = "Arena.ExpSync";
         public const string ExpDeltaMessageName = "Arena.ExpDelta";
         public const string WorldPropsMessageName = "Arena.WorldProps";
+        public const string PrivateHeartsMessageName = "Arena.PrivateHearts";
         public const string DevCommandMessageName = "Arena.DevCmd";
         public const string ErrorConnectTimeout = "ERR_CONNECT_TIMEOUT";
         public const string ErrorConnectFailed = "ERR_CONNECT_FAILED";
@@ -58,6 +59,7 @@ namespace Arena.Networking.Unity
 
         private readonly List<CombatVisualEvent> _visualEventBuffer = new List<CombatVisualEvent>(16);
         private readonly List<ExpOrbRecord> _localExpOrbs = new List<ExpOrbRecord>(64);
+        private readonly List<SyncedHeartState> _localPrivateHearts = new List<SyncedHeartState>(8);
         private readonly Dictionary<uint, ExpOrbRecord> _sentOrbSnapshot = new Dictionary<uint, ExpOrbRecord>(200);
         private readonly List<uint> _deltaRemovedBuffer = new List<uint>(16);
         private readonly List<ExpOrbRecord> _deltaAddedBuffer = new List<ExpOrbRecord>(16);
@@ -116,6 +118,7 @@ namespace Arena.Networking.Unity
         public SyncedWorldPropsMessage LatestWorldProps { get; private set; }
         public bool HasWorldProps { get; private set; }
         public IReadOnlyList<ExpOrbRecord> LocalExpOrbs => _localExpOrbs;
+        public IReadOnlyList<SyncedHeartState> LocalPrivateHearts => _localPrivateHearts;
         public IReadOnlyList<SyncedProjectileState> ClientSyncedProjectiles => _projectileAssembler.ActiveProjectiles;
         public int LastFullExpSyncOrbCount { get; private set; }
         public string LastDevMessage { get; private set; } = string.Empty;
@@ -544,6 +547,7 @@ namespace Arena.Networking.Unity
             _simulation.ResetForMatch();
             _sentOrbSnapshot.Clear();
             _localExpOrbs.Clear();
+            _localPrivateHearts.Clear();
             HasWorldProps = false;
             LatestWorldProps = default;
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
@@ -723,6 +727,7 @@ namespace Arena.Networking.Unity
             _pendingAimTap = false;
             _pendingPressK1 = false;
             _localExpOrbs.Clear();
+            _localPrivateHearts.Clear();
             _sentOrbSnapshot.Clear();
             _projectileAssembler.Reset();
             _projectileTickSeq = 0u;
@@ -825,6 +830,7 @@ namespace Arena.Networking.Unity
                     {
                         HasActiveLocalCardOffer = false;
                         _localExpOrbs.Clear();
+                        _localPrivateHearts.Clear();
                         _sentOrbSnapshot.Clear();
                         HasWorldProps = false;
                         LatestWorldProps = default;
@@ -1114,7 +1120,7 @@ namespace Arena.Networking.Unity
             for (int i = 0; i < live.Count; i++)
             {
                 ActiveProjectile p = live[i];
-                buffer.Add(new SyncedProjectileState(p.Id, p.OwnerSlot, (byte)p.Kind, p.X, p.Z, p.DirX, p.DirZ, p.Radius));
+                buffer.Add(new SyncedProjectileState(p.Id, p.OwnerSlot, CombatSystem.EncodeProjectileVisualKind(p), p.X, p.Z, p.DirX, p.DirZ, p.Radius));
             }
 
             _projectileTickSeq += 1u;
@@ -1169,6 +1175,7 @@ namespace Arena.Networking.Unity
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ExpSyncMessageName, HandleClientExpSync);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ExpDeltaMessageName, HandleClientExpDelta);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(WorldPropsMessageName, HandleClientWorldProps);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(PrivateHeartsMessageName, HandleClientPrivateHearts);
             }
 
             _messagesRegistered = true;
@@ -1196,6 +1203,7 @@ namespace Arena.Networking.Unity
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ExpSyncMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ExpDeltaMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(WorldPropsMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(PrivateHeartsMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(DevCommandMessageName);
             _messagesRegistered = false;
         }
@@ -1458,6 +1466,7 @@ namespace Arena.Networking.Unity
             LatestWorldProps = msg;
             HasWorldProps = true;
             WorldPropsUpdated?.Invoke(msg);
+            PublishHostPrivateHearts(specificClientId);
 
             if (_networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening)
             {
@@ -1482,6 +1491,80 @@ namespace Arena.Networking.Unity
             else
             {
                 _networkManager.CustomMessagingManager.SendNamedMessageToAll(WorldPropsMessageName, writer, delivery);
+            }
+        }
+
+        private void PublishHostPrivateHearts(ulong? specificClientId = null)
+        {
+            if (_simulation == null)
+            {
+                return;
+            }
+
+            SyncedPrivateHeartsMessage hostMsg = _simulation.BuildPrivateHeartsForPlayer(LocalPlayerId);
+            _localPrivateHearts.Clear();
+            for (int i = 0; i < hostMsg.Hearts.Count; i++)
+            {
+                _localPrivateHearts.Add(hostMsg.Hearts[i]);
+            }
+
+            if (_bridge == null || _networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening)
+            {
+                return;
+            }
+
+            if (specificClientId.HasValue)
+            {
+                if (specificClientId.Value != NetworkManager.ServerClientId)
+                {
+                    SendPrivateHeartsToClient(specificClientId.Value);
+                }
+
+                return;
+            }
+
+            IReadOnlyList<ulong> clientIds = _networkManager.ConnectedClientsIds;
+            for (int i = 0; i < clientIds.Count; i++)
+            {
+                ulong cid = clientIds[i];
+                if (cid != NetworkManager.ServerClientId)
+                {
+                    SendPrivateHeartsToClient(cid);
+                }
+            }
+        }
+
+        private void SendPrivateHeartsToClient(ulong clientId)
+        {
+            if (!_bridge.TryGetPlayerId(clientId, out PlayerId ownerId))
+            {
+                return;
+            }
+
+            SyncedPrivateHeartsMessage msg = _simulation.BuildPrivateHeartsForPlayer(ownerId);
+            byte[] payload = PrivateHeartsSyncCodec.Encode(msg);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessage(PrivateHeartsMessageName, clientId, writer, NetworkDelivery.ReliableSequenced);
+        }
+
+        private void HandleClientPrivateHearts(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (!PrivateHeartsSyncCodec.TryDecode(bytes, out SyncedPrivateHeartsMessage msg))
+            {
+                return;
+            }
+
+            if (msg.OwnerPlayerId != LocalPlayerId)
+            {
+                return;
+            }
+
+            _localPrivateHearts.Clear();
+            for (int i = 0; i < msg.Hearts.Count; i++)
+            {
+                _localPrivateHearts.Add(msg.Hearts[i]);
             }
         }
 

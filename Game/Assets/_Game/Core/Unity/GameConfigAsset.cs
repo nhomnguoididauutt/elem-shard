@@ -53,6 +53,20 @@ namespace Arena.Core.Unity
         [SerializeField] private float _hardCcImmunitySeconds = GameConfigDefaults.HardCcImmunitySeconds;
         [SerializeField] private int _defaultExpOrbValue = GameConfigDefaults.DefaultExpOrbValue;
 
+        [Header("Experimental UX-005/006 Tuning (Pending Review)")]
+        [SerializeField] private float _bossMaxHpBase = GameConfigDefaults.BossMaxHpBase;
+        [SerializeField] private float _bossHpPerPlayer = GameConfigDefaults.BossHpPerPlayer;
+        [SerializeField] private float _bossArmor = GameConfigDefaults.BossArmor;
+        [SerializeField] private float _bossAttackDamage = GameConfigDefaults.BossAttackDamage;
+        [SerializeField] private float _bossMoveSpeed = GameConfigDefaults.BossMoveSpeed;
+        [SerializeField] private float _bossAttackRange = GameConfigDefaults.BossAttackRange;
+        [SerializeField] private float _bossAttackInterval = GameConfigDefaults.BossAttackInterval;
+        [SerializeField] private float _botMinDecisionInterval = GameConfigDefaults.BotMinDecisionInterval;
+        [SerializeField] private float _botMaxDecisionInterval = GameConfigDefaults.BotMaxDecisionInterval;
+        [SerializeField] private float _botAimSpreadDeg = GameConfigDefaults.BotAimSpreadDeg;
+        [SerializeField] [Range(0f, 1f)] private float _botAttackChance = GameConfigDefaults.BotAttackChance;
+        [SerializeField] [Range(0.2f, 0.9f)] private float _spawnRingRatio = GameConfigDefaults.SpawnRingRatio;
+
         public GameConfig ToConfig()
         {
             var config = new GameConfig(
@@ -89,7 +103,19 @@ namespace Arena.Core.Unity
                 dotTickIntervalSeconds: _dotTickIntervalSeconds,
                 hardCcMaxContinuousSeconds: _hardCcMaxContinuousSeconds,
                 hardCcImmunitySeconds: _hardCcImmunitySeconds,
-                defaultExpOrbValue: _defaultExpOrbValue
+                defaultExpOrbValue: _defaultExpOrbValue,
+                bossMaxHpBase: _bossMaxHpBase,
+                bossHpPerPlayer: _bossHpPerPlayer,
+                bossArmor: _bossArmor,
+                bossAttackDamage: _bossAttackDamage,
+                bossMoveSpeed: _bossMoveSpeed,
+                bossAttackRange: _bossAttackRange,
+                bossAttackInterval: _bossAttackInterval,
+                botMinDecisionInterval: _botMinDecisionInterval,
+                botMaxDecisionInterval: _botMaxDecisionInterval,
+                botAimSpreadDeg: _botAimSpreadDeg,
+                botAttackChance: _botAttackChance,
+                spawnRingRatio: _spawnRingRatio
             );
 
             GameConfigValidator.Validate(config);

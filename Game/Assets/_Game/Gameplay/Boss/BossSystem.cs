@@ -7,12 +7,6 @@ namespace Arena.Gameplay
     public sealed class BossSystem
     {
         private const string BossId = "BOSS_CORE_GUARDIAN";
-        private const float BossMaxHpBase = 550f;
-        private const float BossHpPerPlayer = 120f;
-        private const float BossAttackDamage = 28f;
-        private const float BossMoveSpeed = 4.2f;
-        private const float BossAttackRange = 2.8f;
-        private const float BossAttackInterval = 1.15f;
 
         private readonly GameConfig _config;
         private readonly ArenaMap _map;
@@ -120,18 +114,18 @@ namespace Arena.Gameplay
             float dist = MathF.Sqrt(Math.Max(0.0001f, distSq));
             State.SetAim(dx, dz);
 
-            if (dist > BossAttackRange * 0.85f && !State.Status.IsMovementBlocked)
+            if (dist > _config.BossAttackRange * 0.85f && !State.Status.IsMovementBlocked)
             {
                 float nx = dx / dist;
                 float nz = dz / dist;
-                float step = BossMoveSpeed * State.Status.MoveSpeedMultiplier * dt;
+                float step = _config.BossMoveSpeed * State.Status.MoveSpeedMultiplier * dt;
                 (float px, float pz) = _map.MoveWithSweptCollision(State.PosX, State.PosZ, nx * step, nz * step, 1.0f, ignoreWalls: false);
                 State.SetPosition(px, pz);
             }
             else if (State.AttackCooldownRemaining <= 0f)
             {
-                State.AttackCooldownRemaining = BossAttackInterval;
-                DamageResult res = DamageCalculator.ApplyDamage(State, target, BossAttackDamage, _config, clock, _rng, forceCrit: false, isBasicAttack: true);
+                State.AttackCooldownRemaining = _config.BossAttackInterval;
+                DamageResult res = DamageCalculator.ApplyDamage(State, target, _config.BossAttackDamage, _config, clock, _rng, forceCrit: false, isBasicAttack: true);
                 onVisualEvent?.Invoke(new CombatVisualEvent(
                     CombatVisualEventKind.Explosion,
                     255,
@@ -139,7 +133,7 @@ namespace Arena.Gameplay
                     State.PosZ,
                     State.AimX,
                     State.AimZ,
-                    BossAttackRange,
+                    _config.BossAttackRange,
                     360f,
                     res.Applied ? res.FinalDamage : 0
                 ));
@@ -166,20 +160,20 @@ namespace Arena.Gameplay
 
             int scaledCount = Math.Clamp(participantCount, _config.MinRoomPlayers, _config.MaxRoomPlayers);
             float[] bossStats = CharacterDefinition.CreateStatArray(
-                maxHp: BossMaxHpBase + (BossHpPerPlayer * scaledCount),
-                armor: 20f,
+                maxHp: _config.BossMaxHpBase + (_config.BossHpPerPlayer * scaledCount),
+                armor: _config.BossArmor,
                 hpRegen: 0f,
                 lifeSteal: 0f,
-                attackDamage: BossAttackDamage,
+                attackDamage: _config.BossAttackDamage,
                 attackSpeed: 1f,
                 critChance: 0f,
                 critDamage: 1.5f,
-                moveSpeed: BossMoveSpeed,
+                moveSpeed: _config.BossMoveSpeed,
                 projectileSpeed: 1f,
                 projectileCount: 1f,
-                attackRange: BossAttackRange,
+                attackRange: _config.BossAttackRange,
                 projectilePierce: 0f,
-                skillDamage: BossAttackDamage,
+                skillDamage: _config.BossAttackDamage,
                 cooldownReduction: 0f,
                 areaSize: 1f,
                 expBonus: 0f,

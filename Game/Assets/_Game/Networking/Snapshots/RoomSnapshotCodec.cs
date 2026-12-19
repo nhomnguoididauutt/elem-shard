@@ -953,6 +953,84 @@ namespace Arena.Networking
         }
     }
 
+    public readonly struct SyncedPrivateHeartsMessage
+    {
+        public PlayerId OwnerPlayerId { get; }
+        public int HeartsCollected { get; }
+        public int HeartsRequired { get; }
+        public IReadOnlyList<SyncedHeartState> Hearts { get; }
+
+        public SyncedPrivateHeartsMessage(
+            PlayerId ownerPlayerId,
+            int heartsCollected,
+            int heartsRequired,
+            IReadOnlyList<SyncedHeartState> hearts)
+        {
+            OwnerPlayerId = ownerPlayerId;
+            HeartsCollected = Math.Max(0, heartsCollected);
+            HeartsRequired = Math.Max(1, heartsRequired);
+            Hearts = hearts ?? Array.Empty<SyncedHeartState>();
+        }
+    }
+
+    public static class PrivateHeartsSyncCodec
+    {
+        public const int MaxPrivateHearts = 16;
+
+        public static byte[] Encode(SyncedPrivateHeartsMessage msg)
+        {
+            int count = Math.Min(msg.Hearts.Count, MaxPrivateHearts);
+            using var stream = new MemoryStream(19 + (count * 13));
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(msg.OwnerPlayerId.Value.ToByteArray());
+            writer.Write((byte)Math.Clamp(msg.HeartsCollected, 0, 255));
+            writer.Write((byte)Math.Clamp(msg.HeartsRequired, 1, 255));
+            writer.Write((byte)count);
+            for (int i = 0; i < count; i++)
+            {
+                SyncedHeartState h = msg.Hearts[i];
+                writer.Write(h.HeartId);
+                writer.Write(h.PosX);
+                writer.Write(h.PosZ);
+                writer.Write(h.IsCollected);
+            }
+
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecode(byte[] payload, out SyncedPrivateHeartsMessage msg)
+        {
+            msg = default;
+            if (payload == null || payload.Length < 19) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                byte[] guidBytes = reader.ReadBytes(16);
+                if (guidBytes.Length != 16) return false;
+                var guid = new Guid(guidBytes);
+                PlayerId ownerId = guid == Guid.Empty ? PlayerId.Empty : new PlayerId(guid);
+                int collected = reader.ReadByte();
+                int required = reader.ReadByte();
+                int count = reader.ReadByte();
+                if (count > MaxPrivateHearts) return false;
+
+                var hearts = new List<SyncedHeartState>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    hearts.Add(new SyncedHeartState(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadBoolean()));
+                }
+
+                msg = new SyncedPrivateHeartsMessage(ownerId, collected, Math.Max(1, required), hearts);
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
     public static class DevCommandCodec
     {
         public static byte[] Encode(DeveloperCommand cmd)

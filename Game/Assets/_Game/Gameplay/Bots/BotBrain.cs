@@ -32,16 +32,16 @@ namespace Arena.Gameplay
 
     public sealed class BotBrain
     {
-        private const float MinDecisionInterval = 0.10f; // 10 Hz
-        private const float MaxDecisionInterval = 0.20f; // 5 Hz
         private const float UnstuckTriggerSeconds = 0.50f;
 
         private readonly Dictionary<PlayerId, BotBrainState> _states = new Dictionary<PlayerId, BotBrainState>();
         private readonly DeterministicRng _rng;
+        private readonly GameConfig _config;
 
-        public BotBrain(GameRandom random)
+        public BotBrain(GameRandom random, GameConfig config = null)
         {
             _rng = (random ?? new GameRandom(1L)).GetStream(RandomStream.Bots);
+            _config = config ?? GameConfig.CreateDefault();
         }
 
         public void Clear()
@@ -109,7 +109,9 @@ namespace Arena.Gameplay
 
                 if (brain.DecisionCooldown <= 0f)
                 {
-                    brain.DecisionCooldown = MinDecisionInterval + ((MaxDecisionInterval - MinDecisionInterval) * _rng.NextFloat01());
+                    float minI = Math.Max(0.05f, _config.BotMinDecisionInterval);
+                    float maxI = Math.Max(minI, _config.BotMaxDecisionInterval);
+                    brain.DecisionCooldown = minI + ((maxI - minI) * _rng.NextFloat01());
                     ComputeDecision(slot, actor, brain, combat, roomState);
                 }
 
@@ -200,11 +202,26 @@ namespace Arena.Gameplay
 
                 if (dist <= range + 2.5f || roomState == RoomState.FinalDuel)
                 {
-                    brain.CachedAimX = dx / dist;
-                    brain.CachedAimZ = dz / dist;
-                    brain.CachedWantsAttack = dist <= range + 1.0f;
+                    float baseAimX = dx / dist;
+                    float baseAimZ = dz / dist;
+                    float spreadRad = ((_rng.NextFloat01() * 2f) - 1f) * (_config.BotAimSpreadDeg * (MathF.PI / 180f));
+                    float cosS = MathF.Cos(spreadRad);
+                    float sinS = MathF.Sin(spreadRad);
+                    bool shouldFire = _rng.NextFloat01() <= _config.BotAttackChance;
+                    if (shouldFire)
+                    {
+                        brain.CachedAimX = (baseAimX * cosS) - (baseAimZ * sinS);
+                        brain.CachedAimZ = (baseAimX * sinS) + (baseAimZ * cosS);
+                    }
+                    else
+                    {
+                        brain.CachedAimX = 0f;
+                        brain.CachedAimZ = 0f;
+                    }
 
-                    if (actor.K2Chain.Entries.Count > 0 && actor.K2Chain.CooldownRemaining <= 0f && dist <= Math.Max(range, 8f))
+                    brain.CachedWantsAttack = shouldFire && dist <= range + 1.0f;
+
+                    if (shouldFire && actor.K2Chain.Entries.Count > 0 && actor.K2Chain.CooldownRemaining <= 0f && dist <= Math.Max(range, 8f))
                     {
                         uint nextK2Seq = slot.LastProcessedK2Seq + 1u;
                         combat.TriggerK2(slot, actor.PlayerId, nextK2Seq, brain.CachedAimX, brain.CachedAimZ, roomState);
@@ -292,7 +309,7 @@ namespace Arena.Gameplay
             for (int i = 0; i < revival.Hearts.Count; i++)
             {
                 HeartPickupRecord h = revival.Hearts[i];
-                if (h.IsCollected) continue;
+                if (h.IsCollected || h.OwnerPlayerId != actor.PlayerId) continue;
                 float dSq = ((h.PosX - actor.PosX) * (h.PosX - actor.PosX)) + ((h.PosZ - actor.PosZ) * (h.PosZ - actor.PosZ));
                 if (dSq < bestDistSq) { bestDistSq = dSq; x = h.PosX; z = h.PosZ; found = true; }
             }

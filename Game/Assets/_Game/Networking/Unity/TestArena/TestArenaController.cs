@@ -21,9 +21,13 @@ namespace Arena.Networking.Unity
 {
     public sealed class TestArenaController : MonoBehaviour
     {
+        public const string ErrorUiStackConflict = "ERR_UI_STACK_CONFLICT";
         private const string UrpUnlitShaderName = "Universal Render Pipeline/Unlit";
         private const float VirtualReferenceHeight = 720f;
         private const float LocalIpRefreshSeconds = 8.0f;
+
+        private static TestArenaController s_activeInstance;
+        public static int ActiveInstanceCount { get; private set; }
 
         private static readonly int BaseColorShaderId = Shader.PropertyToID("_BaseColor");
         private static readonly int LegacyColorShaderId = Shader.PropertyToID("_Color");
@@ -75,9 +79,22 @@ namespace Arena.Networking.Unity
         private GameObject _bossObject;
         private GameObject _worldPropsRoot;
         private readonly List<ActiveVfxInstance> _activeVfx = new List<ActiveVfxInstance>();
-        private readonly Stack<ActiveVfxInstance> _vfxPool = new Stack<ActiveVfxInstance>();
+        private readonly List<ActiveVfxInstance> _reusableVfx = new List<ActiveVfxInstance>();
+        private VfxRingPool<ActiveVfxInstance> _vfxRingPool;
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
         private readonly FrameTimeTracker _frameTimeTracker = new FrameTimeTracker(1.0f, 34.0f);
+
+        private ClientMotionPredictor _localPredictor;
+        private Vector2 _lastSentMove;
+        private bool _isRegisteredActive;
+        private bool _isLeavingScene;
+        private bool _hasTrackedAudioState;
+        private int _prevLocalLevel;
+        private int _prevLocalExp;
+        private byte _prevLocalLifeState;
+        private RoomState _prevRoomState = RoomState.Offline;
+        private bool _prevBossSpawned;
+        private float _lastHapticTime = -10f;
 
         private PlayerId _localPlayerId;
         private GameConfig _config;
@@ -149,6 +166,18 @@ namespace Arena.Networking.Unity
 
         private void Awake()
         {
+            if (s_activeInstance != null && s_activeInstance != this)
+            {
+                Debug.LogWarning($"[{ErrorUiStackConflict}] Duplicate TestArenaController detected on '{name}' — destroying duplicate.");
+                enabled = false;
+                Destroy(gameObject);
+                return;
+            }
+
+            s_activeInstance = this;
+            ActiveInstanceCount++;
+            _isRegisteredActive = true;
+
             if (!Application.isMobilePlatform)
             {
                 Application.runInBackground = true;
@@ -156,6 +185,9 @@ namespace Arena.Networking.Unity
 
             _config = _gameConfigAsset != null ? _gameConfigAsset.ToConfig() : GameConfig.CreateDefault();
             _arenaMap = ArenaMap.CreateDefault(_config);
+            _localPredictor = new ClientMotionPredictor(_arenaMap, _config);
+            int vfxCap = GetVfxPoolCapacity(GetSettings().QualityLevel);
+            _vfxRingPool = new VfxRingPool<ActiveVfxInstance>(vfxCap);
             _launchArgs = LanLaunchArgs.Parse(Environment.GetCommandLineArgs());
             _localPlayerId = PlayerId.NewId();
             _displayName = $"P_{_localPlayerId.ToString().Substring(0, 4)}";
@@ -277,8 +309,19 @@ namespace Arena.Networking.Unity
 
         private void Update()
         {
+            if (_isLeavingScene || !_isRegisteredActive)
+            {
+                return;
+            }
+
             _frameTimeTracker.RecordFrame(Time.unscaledDeltaTime);
             UpdateLocalIpPeriodically();
+            HandleBackOrEscapeInput();
+
+            if (_isLeavingScene)
+            {
+                return;
+            }
 
             if (_runtime != null &&
                 _runtime.Role == LanRuntimeRole.None &&
@@ -308,6 +351,11 @@ namespace Arena.Networking.Unity
 
         private void LateUpdate()
         {
+            if (_isLeavingScene || !_isRegisteredActive)
+            {
+                return;
+            }
+
             // Keep Host avatar poses, projectiles, and camera synchronized on the exact same post-simulation frame.
             if (_runtime != null && _runtime.Role == LanRuntimeRole.Host)
             {
@@ -331,6 +379,7 @@ namespace Arena.Networking.Unity
 
         private void OnDestroy()
         {
+            UnregisterActiveInstance();
             if (_runtime != null)
             {
                 _runtime.SnapshotUpdated -= HandleSnapshotUpdated;
@@ -349,8 +398,145 @@ namespace Arena.Networking.Unity
             if (_hostQrTexture != null) Destroy(_hostQrTexture);
         }
 
+        private void UnregisterActiveInstance()
+        {
+            if (!_isRegisteredActive)
+            {
+                return;
+            }
+
+            _isRegisteredActive = false;
+            if (s_activeInstance == this)
+            {
+                s_activeInstance = null;
+            }
+
+            ActiveInstanceCount = Math.Max(0, ActiveInstanceCount - 1);
+        }
+
+        public void ReturnToMainMenu()
+        {
+            if (_isLeavingScene)
+            {
+                return;
+            }
+
+            _isLeavingScene = true;
+            AudioManager.Play(SfxGroup.UiClick);
+            ResetAllTouchState();
+            ResetAudioEdgeState();
+            _runtime?.StopSession();
+            if (_runtime != null)
+            {
+                _runtime.SnapshotUpdated -= HandleSnapshotUpdated;
+                _runtime.CombatEventsReceived -= HandleCombatEventsReceived;
+            }
+
+            ClearAvatars();
+            ClearProjectiles();
+            ClearExpOrbs();
+            ClearWorldPropsVisuals();
+            RecycleAllVfx();
+            ClearVfx();
+            UnregisterActiveInstance();
+            enabled = false;
+
+            GameObject persistentRoot = _networkManager != null ? _networkManager.gameObject : gameObject;
+            if (persistentRoot != null)
+            {
+                Destroy(persistentRoot);
+            }
+
+            if (persistentRoot != gameObject)
+            {
+                Destroy(gameObject);
+            }
+
+            SceneManager.LoadScene("MainMenu");
+        }
+
+        private void HandleBackOrEscapeInput()
+        {
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard == null || !keyboard.escapeKey.wasPressedThisFrame)
+            {
+                return;
+            }
+
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (_devPanelOpen)
+            {
+                _devPanelOpen = false;
+                return;
+            }
+#endif
+            if (_runtime != null && _runtime.HasActiveLocalCardOffer)
+            {
+                _runtime.DismissLocalCardOffer();
+                return;
+            }
+
+            if (_runtime != null && _runtime.Role != LanRuntimeRole.None)
+            {
+                LeaveCurrentRoomToLanLobby();
+                return;
+            }
+
+            ReturnToMainMenu();
+        }
+
+        private void LeaveCurrentRoomToLanLobby()
+        {
+            AudioManager.Play(SfxGroup.UiClick);
+            ResetAllTouchState();
+            ResetAudioEdgeState();
+            _lastSentMove = Vector2.zero;
+            _runtime?.StopSession();
+            ClearAvatars();
+            ClearProjectiles();
+            ClearExpOrbs();
+            ClearWorldPropsVisuals();
+            RecycleAllVfx();
+            EnsureDiscoveryStartedIfPermitted();
+        }
+
+        private static UserSettingsData GetSettings() => SaveSettingsService.Current ?? new UserSettingsData();
+
+        private static int GetVfxPoolCapacity(int qualityLevel) => qualityLevel <= 0 ? 24 : (qualityLevel == 1 ? 36 : 48);
+
+        private void ResetAudioEdgeState()
+        {
+            _hasTrackedAudioState = false;
+            _prevLocalLevel = 1;
+            _prevLocalExp = 0;
+            _prevLocalLifeState = (byte)LifeState.Alive;
+            _prevRoomState = RoomState.Offline;
+            _prevBossSpawned = false;
+        }
+
+        private void TriggerHapticIfEnabled()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!GetSettings().VibrationEnabled)
+            {
+                return;
+            }
+
+            if (Time.unscaledTime - _lastHapticTime >= 0.25f)
+            {
+                _lastHapticTime = Time.unscaledTime;
+                Handheld.Vibrate();
+            }
+#endif
+        }
+
         private void OnGUI()
         {
+            if (_isLeavingScene || !_isRegisteredActive)
+            {
+                return;
+            }
+
             EnsureGuiStyles();
 
             float scale = Mathf.Clamp(Screen.height / VirtualReferenceHeight, 0.85f, 2.2f);
@@ -401,7 +587,23 @@ namespace Arena.Networking.Unity
             float panelHeight = Mathf.Max(320f, virtualHeight - margin * 2f);
 
             GUILayout.BeginArea(new Rect(margin, margin, leftWidth, panelHeight), _panelStyle);
-            GUILayout.Label($"Arena LAN (Module 3.1)  |  FPS: {_frameTimeTracker.CurrentFps}  |  Ping: 0 ms", _titleStyle);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("← Về menu chính", _buttonStyle, GUILayout.Width(175f), GUILayout.Height(36f)))
+            {
+                ReturnToMainMenu();
+                GUILayout.EndHorizontal();
+                GUILayout.EndArea();
+                return;
+            }
+
+            if (GUILayout.Button("Thoát game", _buttonStyle, GUILayout.Width(120f), GUILayout.Height(36f)))
+            {
+                AudioManager.Play(SfxGroup.UiClick);
+                Application.Quit();
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(4f);
+            GUILayout.Label($"Arena LAN (v1.0+ux)  |  FPS: {_frameTimeTracker.CurrentFps}  |  Ping: 0 ms", _titleStyle);
             GUILayout.Label($"My IP: {_localLanIp}  |  ID: {_localPlayerId.ToString().Substring(0, 8)}", _labelStyle);
             GUILayout.Label(FormatPermissionSummary(), _smallLabelStyle);
 
@@ -588,21 +790,15 @@ namespace Arena.Networking.Unity
 
             if (GUILayout.Button("LEAVE", _buttonStyle, GUILayout.Height(40f)))
             {
-                AudioManager.Play(SfxGroup.UiClick);
-                ResetAllTouchState();
-                _runtime.StopSession();
-                ClearAvatars();
-                ClearProjectiles();
-                ClearVfx();
-                EnsureDiscoveryStartedIfPermitted();
+                LeaveCurrentRoomToLanLobby();
             }
 
             if (GUILayout.Button("MENU", _buttonStyle, GUILayout.Width(68f), GUILayout.Height(40f)))
             {
-                AudioManager.Play(SfxGroup.UiClick);
-                ResetAllTouchState();
-                _runtime.StopSession();
-                SceneManager.LoadScene("MainMenu");
+                ReturnToMainMenu();
+                GUILayout.EndHorizontal();
+                GUILayout.EndArea();
+                return;
             }
             GUILayout.EndHorizontal();
 
@@ -686,11 +882,15 @@ namespace Arena.Networking.Unity
 
         private void DrawSkillAndUpgradeControls(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
         {
-            float baseX = virtualWidth - 365f;
-            float baseY = virtualHeight - 100f;
+            float btnScale = Mathf.Clamp(GetSettings().ButtonScale, 0.8f, 1.5f);
+            float k1W = 82f * btnScale;
+            float k2W = 96f * btnScale;
+            float btnH = 74f * btnScale;
+            float baseX = virtualWidth - (190f * btnScale) - 180f;
+            float baseY = virtualHeight - btnH - 26f;
 
             string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1\n{localSlot.K1Cooldown:F1}s" : "K1 (Q)";
-            if (GUI.Button(new Rect(baseX, baseY, 82f, 74f), k1Text, _buttonStyle))
+            if (GUI.Button(new Rect(baseX, baseY, k1W, btnH), k1Text, _buttonStyle))
             {
                 _runtime.TriggerLocalK1();
             }
@@ -699,15 +899,16 @@ namespace Arena.Networking.Unity
             string k2Text = localSlot.K2Cooldown > 0.05f
                 ? $"K2 ({localSlot.K2SkillCount})\n{localSlot.K2Cooldown:F1}s"
                 : $"K2 (E)\n{domName} x{localSlot.K2SkillCount}";
-            if (GUI.Button(new Rect(baseX + 90f, baseY, 96f, 74f), k2Text, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
+            if (GUI.Button(new Rect(baseX + k1W + 8f, baseY, k2W, btnH), k2Text, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
             {
                 _runtime.TriggerLocalK2();
             }
 
             if (localSlot.PendingUpgradeCount > 0 && !_runtime.HasActiveLocalCardOffer)
             {
-                float upW = 190f;
-                if (GUI.Button(new Rect((virtualWidth - upW) * 0.5f, 16f, upW, 48f), $"UPGRADE +{localSlot.PendingUpgradeCount} (Tab)", _selectedButtonStyle))
+                float upW = 190f * Mathf.Min(btnScale, 1.25f);
+                float upH = 48f * Mathf.Min(btnScale, 1.25f);
+                if (GUI.Button(new Rect((virtualWidth - upW) * 0.5f, 16f, upW, upH), $"UPGRADE +{localSlot.PendingUpgradeCount} (Tab)", _selectedButtonStyle))
                 {
                     _runtime.RequestLocalCardOffer();
                 }
@@ -937,6 +1138,16 @@ namespace Arena.Networking.Unity
             }
 
             SyncedWorldPropsMessage wp = _runtime.LatestWorldProps;
+            if (wp.Boss.Spawned && !_prevBossSpawned)
+            {
+                _prevBossSpawned = true;
+                AudioManager.Play(SfxGroup.BossSpawn, 0.9f);
+            }
+            else if (!wp.Boss.Spawned)
+            {
+                _prevBossSpawned = false;
+            }
+
             if (wp.Boss.Spawned && wp.Boss.Alive)
             {
                 if (_bossObject == null)
@@ -953,10 +1164,14 @@ namespace Arena.Networking.Unity
             }
 
             Material mat = ResolveAvatarMaterial();
+            bool showLocalHearts = !wp.RevivesLocked &&
+                                   TryFindLocalSlot(out SyncedSlotState localHeartSlot) &&
+                                   localHeartSlot.LifeState == (byte)LifeState.Ghost;
+            IReadOnlyList<SyncedHeartState> privateHearts = showLocalHearts ? _runtime.LocalPrivateHearts : Array.Empty<SyncedHeartState>();
             int activeHearts = 0;
-            for (int i = 0; i < wp.Hearts.Count; i++)
+            for (int i = 0; i < privateHearts.Count; i++)
             {
-                SyncedHeartState h = wp.Hearts[i];
+                SyncedHeartState h = privateHearts[i];
                 if (h.IsCollected) continue;
                 while (_heartPool.Count <= activeHearts)
                 {
@@ -1174,8 +1389,9 @@ namespace Arena.Networking.Unity
 
         private void DrawLeftMoveJoystick(float virtualWidth, float virtualHeight, float scale)
         {
-            const float outerSize = 156f;
-            const float knobSize = 62f;
+            float btnScale = Mathf.Clamp(GetSettings().ButtonScale, 0.8f, 1.35f);
+            float outerSize = 156f * btnScale;
+            float knobSize = 62f * btnScale;
             const float margin = 24f;
 
             Vector2 center = new Vector2(margin + outerSize * 0.5f, virtualHeight - margin - outerSize * 0.5f);
@@ -1192,8 +1408,9 @@ namespace Arena.Networking.Unity
 
         private void DrawRightAimJoystick(float virtualWidth, float virtualHeight, float scale)
         {
-            const float outerSize = 156f;
-            const float knobSize = 62f;
+            float btnScale = Mathf.Clamp(GetSettings().ButtonScale, 0.8f, 1.35f);
+            float outerSize = 156f * btnScale;
+            float knobSize = 62f * btnScale;
             const float margin = 24f;
 
             Vector2 center = new Vector2(virtualWidth - margin - outerSize * 0.5f, virtualHeight - margin - outerSize * 0.5f);
@@ -1295,6 +1512,7 @@ namespace Arena.Networking.Unity
                 _pendingAimTap = false;
             }
 
+            _lastSentMove = move;
             _runtime.SetMoveInput(move.x, move.y);
             _runtime.SetAimInput(aim.x, aim.y, aimTap);
         }
@@ -1305,6 +1523,7 @@ namespace Arena.Networking.Unity
             bool moveStillActive = false;
             bool aimStillActive = false;
             float maxRadiusPx = Mathf.Max(52f, Screen.height * 0.10f);
+            float sensitivity = Mathf.Clamp(GetSettings().JoystickSensitivity, 0.5f, 2.0f);
             float deadzone = _config.AimDeadzone;
 
             for (int i = 0; i < touches.Count; i++)
@@ -1331,7 +1550,7 @@ namespace Arena.Networking.Unity
                     }
                     else
                     {
-                        _moveVector = Vector2.ClampMagnitude((touch.screenPosition - _moveOriginScreen) / maxRadiusPx, 1f);
+                        _moveVector = Vector2.ClampMagnitude(((touch.screenPosition - _moveOriginScreen) / maxRadiusPx) * sensitivity, 1f);
                         moveStillActive = true;
                     }
                 }
@@ -1363,7 +1582,7 @@ namespace Arena.Networking.Unity
                     }
                     else
                     {
-                        _aimVector = Vector2.ClampMagnitude((touch.screenPosition - _aimOriginScreen) / maxRadiusPx, 1f);
+                        _aimVector = Vector2.ClampMagnitude(((touch.screenPosition - _aimOriginScreen) / maxRadiusPx) * sensitivity, 1f);
                         if (_aimVector.magnitude >= deadzone)
                         {
                             _aimDraggedPastDeadzone = true;
@@ -1410,6 +1629,31 @@ namespace Arena.Networking.Unity
 
         private void HandleSnapshotUpdated(RoomSnapshotMessage snapshot)
         {
+            if (_prevRoomState != snapshot.State)
+            {
+                if (snapshot.State == RoomState.Lobby && _prevRoomState != RoomState.Offline)
+                {
+                    RecycleAllVfx();
+                    ResetAudioEdgeState();
+                }
+
+                if (_localPredictor != null && (snapshot.State == RoomState.Playing || snapshot.State == RoomState.Lobby))
+                {
+                    for (int i = 0; i < snapshot.Slots.Count; i++)
+                    {
+                        if (snapshot.Slots[i].PlayerId == _localPlayerId)
+                        {
+                            _localPredictor.Reset(snapshot.Slots[i].PosX, snapshot.Slots[i].PosZ);
+                            break;
+                        }
+                    }
+                }
+
+                _prevRoomState = snapshot.State;
+            }
+
+            ProcessLocalAudioEdges(snapshot);
+
             if (_runtime != null && _runtime.Role == LanRuntimeRole.Host)
             {
                 SyncHostAvatarRoster(snapshot);
@@ -1422,9 +1666,25 @@ namespace Arena.Networking.Unity
                 SyncedSlotState slot = snapshot.Slots[i];
                 _seenInSnapshot.Add(slot.PlayerId);
                 AvatarView view = GetOrCreateAvatar(slot);
-                if (view.Interpolator == null) view.Interpolator = new RemotePoseInterpolator();
-                view.Interpolator.SetTarget(slot.PosX, slot.PosZ, snapImmediately: false);
-                view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
+                if (slot.PlayerId == _localPlayerId && _localPredictor != null)
+                {
+                    if (slot.LifeState != _prevLocalLifeState && slot.LifeState == (byte)LifeState.Ghost)
+                    {
+                        _localPredictor.Reset(slot.PosX, slot.PosZ);
+                    }
+                    else
+                    {
+                        _localPredictor.Reconcile(slot.PosX, slot.PosZ, Time.unscaledDeltaTime);
+                    }
+
+                    view.Root.transform.position = new Vector3(_localPredictor.PosX, 0.5f, _localPredictor.PosZ);
+                }
+                else
+                {
+                    if (view.Interpolator == null) view.Interpolator = new RemotePoseInterpolator();
+                    view.Interpolator.SetTarget(slot.PosX, slot.PosZ, snapImmediately: false);
+                    view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
+                }
 
                 if (view.FacingPivot != null && ((slot.AimX * slot.AimX) + (slot.AimZ * slot.AimZ)) > 0.01f)
                 {
@@ -1456,12 +1716,72 @@ namespace Arena.Networking.Unity
             RemoveMissingAvatars();
         }
 
+        private void ProcessLocalAudioEdges(RoomSnapshotMessage snapshot)
+        {
+            for (int i = 0; i < snapshot.Slots.Count; i++)
+            {
+                SyncedSlotState slot = snapshot.Slots[i];
+                if (slot.PlayerId != _localPlayerId)
+                {
+                    continue;
+                }
+
+                if (!_hasTrackedAudioState)
+                {
+                    _hasTrackedAudioState = true;
+                    _prevLocalLevel = slot.Level;
+                    _prevLocalExp = slot.CurrentExp;
+                    _prevLocalLifeState = slot.LifeState;
+                    return;
+                }
+
+                if (slot.Level > _prevLocalLevel)
+                {
+                    AudioManager.Play(SfxGroup.LevelUp, 0.8f);
+                }
+                else if (slot.CurrentExp > _prevLocalExp && slot.Level == _prevLocalLevel)
+                {
+                    AudioManager.Play(SfxGroup.ExpPickup, 0.4f);
+                }
+
+                if (_prevLocalLifeState == (byte)LifeState.Ghost && slot.LifeState == (byte)LifeState.Alive)
+                {
+                    AudioManager.Play(SfxGroup.Revive, 0.85f);
+                    TriggerHapticIfEnabled();
+                }
+
+                _prevLocalLevel = slot.Level;
+                _prevLocalExp = slot.CurrentExp;
+                _prevLocalLifeState = slot.LifeState;
+                return;
+            }
+        }
+
         private void StepClientRemoteInterpolation(float dt)
         {
+            float localSpeed = CharacterCatalog.GetOrDefault(CharacterCatalog.DefaultCharacterId, null, out _).BaseStats[(int)StatId.MoveSpeed];
+            bool localIsGhost = false;
+            if (_runtime != null && _runtime.HasSnapshot && TryFindLocalSlot(out SyncedSlotState localSlot))
+            {
+                CharacterDefinition def = CharacterCatalog.GetOrDefault(localSlot.CharacterId, null, out _);
+                localSpeed = def.BaseStats[(int)StatId.MoveSpeed];
+                localIsGhost = localSlot.LifeState == (byte)LifeState.Ghost;
+            }
+
+            if (_localPredictor != null && (_lastSentMove.sqrMagnitude > 0.0001f))
+            {
+                _localPredictor.PredictStep(_lastSentMove.x, _lastSentMove.y, localSpeed, dt, localIsGhost);
+            }
+
             foreach (var kv in _avatars)
             {
                 AvatarView view = kv.Value;
-                if (view.Root != null && view.Interpolator != null)
+                if (view.Root == null) continue;
+                if (kv.Key == _localPlayerId && _localPredictor != null)
+                {
+                    view.Root.transform.position = new Vector3(_localPredictor.PosX, 0.5f, _localPredictor.PosZ);
+                }
+                else if (view.Interpolator != null)
                 {
                     view.Interpolator.Step(dt);
                     view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
@@ -1562,14 +1882,7 @@ namespace Arena.Networking.Unity
                 {
                     ActiveProjectile p = projectiles[i];
                     go.SetActive(true);
-                    float diameter = Mathf.Max(0.35f, p.Radius * 2f);
-                    go.transform.position = new Vector3(p.X, 0.55f, p.Z);
-                    go.transform.localScale = new Vector3(diameter, diameter, diameter);
-                    Renderer r = go.GetComponent<Renderer>();
-                    Color color = p.Kind == AttackKind.RangedExplosiveOrb
-                        ? new Color(0.68f, 0.32f, 1.0f, 1f)
-                        : new Color(1.0f, 0.88f, 0.25f, 1f);
-                    SetRendererColor(r, color);
+                    ApplyProjectileVisual(go, CombatSystem.EncodeProjectileVisualKind(p), p.X, p.Z, p.DirX, p.DirZ, p.Radius);
                 }
                 else
                 {
@@ -1595,37 +1908,93 @@ namespace Arena.Networking.Unity
 
         private void HandleCombatEventsReceived(List<CombatVisualEvent> events)
         {
+            int localSlotIndex = _runtime != null ? _runtime.LocalSlotIndex : -1;
             for (int i = 0; i < events.Count; i++)
             {
                 CombatVisualEvent ev = events[i];
                 switch (ev.Kind)
                 {
-                    case CombatVisualEventKind.MeleeSlash: AudioManager.Play(SfxGroup.BasicMelee, 0.55f); break;
-                    case CombatVisualEventKind.Explosion: AudioManager.Play(SfxGroup.K2Cast, 0.7f); break;
-                    case CombatVisualEventKind.DamageHit: AudioManager.Play(SfxGroup.HitImpact, 0.45f); break;
-                    case CombatVisualEventKind.SkillCast: AudioManager.Play(SfxGroup.K1Cast, 0.65f); break;
-                }
+                    case CombatVisualEventKind.MeleeSlash:
+                        AudioManager.Play(SfxGroup.BasicMelee, 0.55f);
+                        float slashYaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
+                        SpawnVfxDisc(
+                            new Vector3(ev.X + ev.DirX * (ev.Radius * 0.45f), 0.2f, ev.Z + ev.DirZ * (ev.Radius * 0.45f)),
+                            new Vector3(ev.Radius * 1.15f, 0.08f, ev.Radius * 0.55f),
+                            Quaternion.Euler(0f, slashYaw, 0f),
+                            new Color(0.92f, 0.96f, 1.0f, 1f),
+                            0.16f
+                        );
+                        break;
 
-                if (ev.Kind == CombatVisualEventKind.MeleeSlash)
-                {
-                    float yaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
-                    SpawnVfxDisc(
-                        new Vector3(ev.X + ev.DirX * (ev.Radius * 0.45f), 0.2f, ev.Z + ev.DirZ * (ev.Radius * 0.45f)),
-                        new Vector3(ev.Radius * 1.15f, 0.08f, ev.Radius * 0.7f),
-                        Quaternion.Euler(0f, yaw, 0f),
-                        new Color(1.0f, 0.92f, 0.45f, 1f),
-                        0.16f
-                    );
-                }
-                else if (ev.Kind == CombatVisualEventKind.Explosion)
-                {
-                    SpawnVfxDisc(
-                        new Vector3(ev.X, 0.15f, ev.Z),
-                        new Vector3(ev.Radius * 2f, 0.08f, ev.Radius * 2f),
-                        Quaternion.identity,
-                        new Color(0.75f, 0.35f, 1.0f, 1f),
-                        0.28f
-                    );
+                    case CombatVisualEventKind.RangedShot:
+                        AudioManager.Play(SfxGroup.BasicRanged, 0.42f);
+                        SpawnVfxDisc(
+                            new Vector3(ev.X + ev.DirX * 0.7f, 0.55f, ev.Z + ev.DirZ * 0.7f),
+                            new Vector3(0.42f, 0.08f, 0.42f),
+                            Quaternion.identity,
+                            ev.Value == (int)AttackKind.RangedExplosiveOrb
+                                ? new Color(0.75f, 0.42f, 1.0f, 1f)
+                                : new Color(0.88f, 1.0f, 0.78f, 1f),
+                            0.10f
+                        );
+                        break;
+
+                    case CombatVisualEventKind.LightningBeam:
+                        AudioManager.Play(SfxGroup.K2Cast, 0.72f);
+                        float beamYaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
+                        float beamLen = Mathf.Max(0.8f, ev.Radius);
+                        SpawnVfxDisc(
+                            new Vector3(ev.X + ev.DirX * (beamLen * 0.5f), 0.45f, ev.Z + ev.DirZ * (beamLen * 0.5f)),
+                            new Vector3(0.26f, 0.08f, beamLen),
+                            Quaternion.Euler(0f, beamYaw, 0f),
+                            ElementVfxPalette.GetColor(ElementType.Lightning),
+                            0.20f
+                        );
+                        break;
+
+                    case CombatVisualEventKind.GroundZone:
+                        AudioManager.Play(SfxGroup.K2Cast, 0.65f);
+                        Color zoneColor = ElementVfxPalette.GetColor((ElementType)Mathf.Clamp(ev.Value, 0, 8));
+                        float zoneDuration = Mathf.Clamp(ev.AngleDeg, 0.55f, 2.5f);
+                        SpawnVfxDisc(
+                            new Vector3(ev.X, 0.12f, ev.Z),
+                            new Vector3(ev.Radius * 2f, 0.05f, ev.Radius * 2f),
+                            Quaternion.identity,
+                            zoneColor,
+                            zoneDuration
+                        );
+                        break;
+
+                    case CombatVisualEventKind.Explosion:
+                        AudioManager.Play(SfxGroup.K2Cast, 0.7f);
+                        Color blastColor = ElementVfxPalette.GetColor((ElementType)Mathf.Clamp(ev.Value, 0, 8));
+                        SpawnVfxDisc(
+                            new Vector3(ev.X, 0.16f, ev.Z),
+                            new Vector3(ev.Radius * 2f, 0.10f, ev.Radius * 2f),
+                            Quaternion.identity,
+                            blastColor,
+                            0.30f
+                        );
+                        break;
+
+                    case CombatVisualEventKind.DamageHit:
+                        AudioManager.Play(SfxGroup.HitImpact, 0.45f);
+                        if (ev.ActorSlot == localSlotIndex)
+                        {
+                            TriggerHapticIfEnabled();
+                        }
+                        break;
+
+                    case CombatVisualEventKind.SkillCast:
+                        AudioManager.Play(SfxGroup.K1Cast, 0.65f);
+                        SpawnVfxDisc(
+                            new Vector3(ev.X, 0.18f, ev.Z),
+                            new Vector3(ev.Radius * 1.4f, 0.06f, ev.Radius * 1.4f),
+                            Quaternion.identity,
+                            new Color(0.50f, 0.90f, 1.0f, 1f),
+                            0.22f
+                        );
+                        break;
                 }
             }
         }
@@ -1642,14 +2011,7 @@ namespace Arena.Networking.Unity
                 {
                     SyncedProjectileState p = projectiles[i];
                     go.SetActive(true);
-                    float diameter = Mathf.Max(0.35f, p.Radius * 2f);
-                    go.transform.position = new Vector3(p.X, 0.55f, p.Z);
-                    go.transform.localScale = new Vector3(diameter, diameter, diameter);
-                    Renderer r = go.GetComponent<Renderer>();
-                    Color color = p.Kind == (byte)AttackKind.RangedExplosiveOrb
-                        ? new Color(0.68f, 0.32f, 1.0f, 1f)
-                        : new Color(1.0f, 0.88f, 0.25f, 1f);
-                    SetRendererColor(r, color);
+                    ApplyProjectileVisual(go, p.Kind, p.X, p.Z, p.DirX, p.DirZ, p.Radius);
                 }
                 else
                 {
@@ -1658,9 +2020,100 @@ namespace Arena.Networking.Unity
             }
         }
 
+        private void ApplyProjectileVisual(GameObject go, byte encodedKind, float x, float z, float dirX, float dirZ, float radius)
+        {
+            float baseDiam = Mathf.Max(0.32f, radius * 2f);
+            float yaw = Mathf.Atan2(dirX, dirZ) * Mathf.Rad2Deg;
+            Color color;
+            Vector3 scale;
+
+            if (encodedKind < 10)
+            {
+                if (encodedKind == (byte)AttackKind.RangedExplosiveOrb)
+                {
+                    color = new Color(0.68f, 0.32f, 1.0f, 1f);
+                    scale = new Vector3(baseDiam * 1.2f, baseDiam * 1.2f, baseDiam * 1.2f);
+                }
+                else
+                {
+                    color = new Color(0.86f, 1.0f, 0.72f, 1f);
+                    scale = new Vector3(baseDiam * 0.55f, baseDiam * 0.55f, baseDiam * 2.1f);
+                }
+            }
+            else
+            {
+                var k2Kind = (K2DeliveryKind)(encodedKind - 10);
+                switch (k2Kind)
+                {
+                    case K2DeliveryKind.ProjectileExplosive:
+                        color = ElementVfxPalette.GetColor(ElementType.Fire);
+                        scale = new Vector3(baseDiam * 1.45f, baseDiam * 1.45f, baseDiam * 1.45f);
+                        break;
+                    case K2DeliveryKind.ProjectileSlow:
+                        color = ElementVfxPalette.GetColor(ElementType.Ice);
+                        scale = new Vector3(baseDiam * 0.65f, baseDiam * 0.65f, baseDiam * 2.0f);
+                        break;
+                    case K2DeliveryKind.ProjectileKnockback:
+                        color = ElementVfxPalette.GetColor(ElementType.Wind);
+                        scale = new Vector3(baseDiam * 2.1f, baseDiam * 0.5f, baseDiam * 0.8f);
+                        break;
+                    case K2DeliveryKind.ProjectilePierce:
+                        color = ElementVfxPalette.GetColor(ElementType.Light);
+                        scale = new Vector3(baseDiam * 0.45f, baseDiam * 0.45f, baseDiam * 2.7f);
+                        break;
+                    case K2DeliveryKind.ProjectilePoison:
+                        color = ElementVfxPalette.GetColor(ElementType.Poison);
+                        scale = new Vector3(baseDiam * 0.6f, baseDiam * 0.6f, baseDiam * 1.9f);
+                        break;
+                    case K2DeliveryKind.ProjectileLifeSteal:
+                        color = ElementVfxPalette.GetColor(ElementType.Dark);
+                        scale = new Vector3(baseDiam * 1.25f, baseDiam * 1.25f, baseDiam * 1.25f);
+                        break;
+                    default:
+                        color = ElementVfxPalette.GetColor(ElementType.None);
+                        scale = new Vector3(baseDiam, baseDiam, baseDiam);
+                        break;
+                }
+            }
+
+            go.transform.position = new Vector3(x, 0.55f, z);
+            go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            go.transform.localScale = scale;
+            SetRendererColor(go.GetComponent<Renderer>(), color);
+        }
+
         private void SpawnVfxDisc(Vector3 pos, Vector3 scale, Quaternion rot, Color color, float duration)
         {
-            ActiveVfxInstance inst = _vfxPool.Count > 0 ? _vfxPool.Pop() : CreateVfxInstance();
+            if (_vfxRoot == null || _vfxRingPool == null)
+            {
+                return;
+            }
+
+            ActiveVfxInstance inst = null;
+            for (int i = _reusableVfx.Count - 1; i >= 0; i--)
+            {
+                ActiveVfxInstance candidate = _reusableVfx[i];
+                _reusableVfx.RemoveAt(i);
+                if (candidate != null && candidate.Go != null)
+                {
+                    inst = candidate;
+                    break;
+                }
+            }
+
+            if (inst == null)
+            {
+                inst = CreateVfxInstance();
+            }
+
+            _vfxRingPool.Acquire(inst, out ActiveVfxInstance evicted, out _);
+            if (evicted != null && evicted != inst && evicted.Go != null)
+            {
+                evicted.Go.SetActive(false);
+                _activeVfx.Remove(evicted);
+                _reusableVfx.Add(evicted);
+            }
+
             inst.Go.SetActive(true);
             inst.Go.transform.position = pos;
             inst.Go.transform.rotation = rot;
@@ -1669,7 +2122,10 @@ namespace Arena.Networking.Unity
             inst.RemainingSeconds = duration;
             inst.MaxSeconds = duration;
             SetRendererColor(inst.Renderer, color);
-            _activeVfx.Add(inst);
+            if (!_activeVfx.Contains(inst))
+            {
+                _activeVfx.Add(inst);
+            }
         }
 
         private ActiveVfxInstance CreateVfxInstance()
@@ -1689,14 +2145,36 @@ namespace Arena.Networking.Unity
             for (int i = _activeVfx.Count - 1; i >= 0; i--)
             {
                 ActiveVfxInstance inst = _activeVfx[i];
+                if (inst == null || inst.Go == null)
+                {
+                    _activeVfx.RemoveAt(i);
+                    continue;
+                }
+
                 inst.RemainingSeconds -= dt;
                 if (inst.RemainingSeconds <= 0f)
                 {
                     inst.Go.SetActive(false);
-                    _vfxPool.Push(inst);
+                    _reusableVfx.Add(inst);
                     _activeVfx.RemoveAt(i);
                 }
             }
+        }
+
+        private void RecycleAllVfx()
+        {
+            for (int i = _activeVfx.Count - 1; i >= 0; i--)
+            {
+                ActiveVfxInstance inst = _activeVfx[i];
+                if (inst != null && inst.Go != null)
+                {
+                    inst.Go.SetActive(false);
+                    _reusableVfx.Add(inst);
+                }
+            }
+
+            _activeVfx.Clear();
+            _vfxRingPool?.Clear();
         }
 
         private AvatarView GetOrCreateAvatar(SyncedSlotState slot)
@@ -1964,15 +2442,17 @@ namespace Arena.Networking.Unity
         {
             for (int i = 0; i < _activeVfx.Count; i++)
             {
-                if (_activeVfx[i].Go != null) Destroy(_activeVfx[i].Go);
+                if (_activeVfx[i] != null && _activeVfx[i].Go != null) Destroy(_activeVfx[i].Go);
             }
 
             _activeVfx.Clear();
-            while (_vfxPool.Count > 0)
+            for (int i = 0; i < _reusableVfx.Count; i++)
             {
-                ActiveVfxInstance inst = _vfxPool.Pop();
-                if (inst.Go != null) Destroy(inst.Go);
+                if (_reusableVfx[i] != null && _reusableVfx[i].Go != null) Destroy(_reusableVfx[i].Go);
             }
+
+            _reusableVfx.Clear();
+            _vfxRingPool?.Clear();
         }
 
         private void DrawLabeledField(string label, ref string value, float labelWidth)

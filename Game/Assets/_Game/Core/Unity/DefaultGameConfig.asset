@@ -17,7 +17,7 @@ MonoBehaviour:
   _levelExpBase: 40
   _levelExpStep: 15
   _maxArmorCap: 0.75
-  _heartsRequired: 10
+  _heartsRequired: 5
   _altarDurationSeconds: 5
   _reviveInvulnerableSeconds: 2
   _bossMinSpawnSeconds: 60
@@ -51,3 +51,15 @@ MonoBehaviour:
   _hardCcMaxContinuousSeconds: 1.5
   _hardCcImmunitySeconds: 0.5
   _defaultExpOrbValue: 25
+  _bossMaxHpBase: 550
+  _bossHpPerPlayer: 120
+  _bossArmor: 20
+  _bossAttackDamage: 28
+  _bossMoveSpeed: 4.2
+  _bossAttackRange: 2.8
+  _bossAttackInterval: 1.15
+  _botMinDecisionInterval: 0.22
+  _botMaxDecisionInterval: 0.42
+  _botAimSpreadDeg: 14
+  _botAttackChance: 0.65
+  _spawnRingRatio: 0.72

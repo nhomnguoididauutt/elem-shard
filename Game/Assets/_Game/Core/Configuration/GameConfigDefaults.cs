@@ -11,13 +11,27 @@ namespace Arena.Core
         public const int LevelExpStep = 15;
 
         public const float MaxArmorCap = 0.75f;
-        public const int HeartsRequired = 10;
+        public const int HeartsRequired = 5;
         public const float AltarDurationSeconds = 5.0f;
         public const float ReviveInvulnerableSeconds = 2.0f;
 
         public const float BossMinSpawnSeconds = 60.0f;
         public const float BossMaxSpawnSeconds = 120.0f;
         public const float BossEarlyExpRatio = 0.20f;
+        // Experimental Boss/Bot/Spawn values — configurable via GameConfig, pending user review.
+        public const float BossMaxHpBase = 550.0f;
+        public const float BossHpPerPlayer = 120.0f;
+        public const float BossArmor = 20.0f;
+        public const float BossAttackDamage = 28.0f;
+        public const float BossMoveSpeed = 4.2f;
+        public const float BossAttackRange = 2.8f;
+        public const float BossAttackInterval = 1.15f;
+
+        public const float BotMinDecisionInterval = 0.22f;
+        public const float BotMaxDecisionInterval = 0.42f;
+        public const float BotAimSpreadDeg = 14.0f;
+        public const float BotAttackChance = 0.65f;
+        public const float SpawnRingRatio = 0.72f;
 
         public const float ArenaWidth = 80.0f;
         public const float ArenaHeight = 80.0f;

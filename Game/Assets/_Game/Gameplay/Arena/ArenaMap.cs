@@ -126,6 +126,7 @@ namespace Arena.Gameplay
     {
         private const float MaxSubStepDistance = 0.25f;
         private readonly ReadOnlyCollection<ArenaWallRect> _walls;
+        private readonly float _spawnRingRatio;
 
         public float Width { get; }
         public float Height { get; }
@@ -133,7 +134,7 @@ namespace Arena.Gameplay
         public float HalfHeight { get; }
         public IReadOnlyList<ArenaWallRect> Walls => _walls;
 
-        public ArenaMap(float width, float height, IReadOnlyList<ArenaWallRect> walls)
+        public ArenaMap(float width, float height, IReadOnlyList<ArenaWallRect> walls, float spawnRingRatio = GameConfigDefaults.SpawnRingRatio)
         {
             if (width <= 0f || height <= 0f)
             {
@@ -144,6 +145,7 @@ namespace Arena.Gameplay
             Height = height;
             HalfWidth = width * 0.5f;
             HalfHeight = height * 0.5f;
+            _spawnRingRatio = Math.Clamp(spawnRingRatio, 0.2f, 0.9f);
             _walls = new ReadOnlyCollection<ArenaWallRect>(walls != null ? new List<ArenaWallRect>(walls) : new List<ArenaWallRect>());
         }
 
@@ -157,24 +159,38 @@ namespace Arena.Gameplay
             float sx = config.ArenaWidth / 80f;
             float sz = config.ArenaHeight / 80f;
 
-            // Symmetric cover pillars and L-barriers tuned for clear lanes and top-down readability.
+            // UX-008 experimental layout: 18 smaller cover walls/pillars keeping >= 6m lanes clear for EXP and Bots.
             var walls = new List<ArenaWallRect>
             {
-                new ArenaWallRect(-12f * sx, 0f, 3.0f * sx, 10.0f * sz),
-                new ArenaWallRect(12f * sx, 0f, 3.0f * sx, 10.0f * sz),
-                new ArenaWallRect(0f, 13f * sz, 10.0f * sx, 3.0f * sz),
-                new ArenaWallRect(0f, -13f * sz, 10.0f * sx, 3.0f * sz),
+                // Inner diamond pillars (leave center open for Boss & clear lanes)
+                new ArenaWallRect(-10f * sx, 0f, 2.2f * sx, 4.0f * sz),
+                new ArenaWallRect(10f * sx, 0f, 2.2f * sx, 4.0f * sz),
+                new ArenaWallRect(0f, 10f * sz, 4.0f * sx, 2.2f * sz),
+                new ArenaWallRect(0f, -10f * sz, 4.0f * sx, 2.2f * sz),
 
-                new ArenaWallRect(-24f * sx, 18f * sz, 8.0f * sx, 3.0f * sz),
-                new ArenaWallRect(-24f * sx, -18f * sz, 8.0f * sx, 3.0f * sz),
-                new ArenaWallRect(24f * sx, 18f * sz, 8.0f * sx, 3.0f * sz),
-                new ArenaWallRect(24f * sx, -18f * sz, 8.0f * sx, 3.0f * sz),
+                // Mid-ring diagonal short covers
+                new ArenaWallRect(-15f * sx, 13f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(15f * sx, 13f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(-15f * sx, -13f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(15f * sx, -13f * sz, 3.6f * sx, 2.2f * sz),
 
-                new ArenaWallRect(-26f * sx, 0f, 3.0f * sx, 7.0f * sz),
-                new ArenaWallRect(26f * sx, 0f, 3.0f * sx, 7.0f * sz)
+                // Outer lane small pillars
+                new ArenaWallRect(-24f * sx, 8f * sz, 2.4f * sx, 3.4f * sz),
+                new ArenaWallRect(-24f * sx, -8f * sz, 2.4f * sx, 3.4f * sz),
+                new ArenaWallRect(24f * sx, 8f * sz, 2.4f * sx, 3.4f * sz),
+                new ArenaWallRect(24f * sx, -8f * sz, 2.4f * sx, 3.4f * sz),
+
+                new ArenaWallRect(-8f * sx, 23f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(8f * sx, 23f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(-8f * sx, -23f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(8f * sx, -23f * sz, 3.6f * sx, 2.2f * sz),
+
+                // Corner flank stones
+                new ArenaWallRect(-31f * sx, 0f, 2.2f * sx, 3.2f * sz),
+                new ArenaWallRect(31f * sx, 0f, 2.2f * sx, 3.2f * sz)
             };
 
-            return new ArenaMap(config.ArenaWidth, config.ArenaHeight, walls);
+            return new ArenaMap(config.ArenaWidth, config.ArenaHeight, walls, config.SpawnRingRatio);
         }
 
         public static (float x, float z) NormalizeMoveVector(float moveX, float moveZ)
@@ -195,11 +211,12 @@ namespace Arena.Gameplay
         public (float x, float z) GetSpawnPoint(int slotIndex, int totalSlots)
         {
             int count = Math.Max(1, totalSlots);
-            float angle = slotIndex * (MathF.PI * 2f / count);
-            float radius = Math.Min(HalfWidth, HalfHeight) * 0.16f;
+            float angle = (slotIndex * (MathF.PI * 2f / count)) + 0.35f;
+            // UX-006: distribute humans and bots around outer spawn ring instead of clustering in center.
+            float radius = Math.Min(HalfWidth, HalfHeight) * _spawnRingRatio;
             float px = MathF.Cos(angle) * radius;
             float pz = MathF.Sin(angle) * radius;
-            (px, pz) = ResolvePosition(px, pz, 0.8f, ignoreWalls: false);
+            (px, pz) = ResolvePosition(px, pz, 0.95f, ignoreWalls: false);
             return (px, pz);
         }
 

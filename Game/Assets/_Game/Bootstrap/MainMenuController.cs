@@ -3,6 +3,7 @@ using Arena.Networking;
 using Arena.Networking.Unity;
 using Arena.Presentation;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
 
 namespace Arena.Bootstrap
@@ -44,6 +45,22 @@ namespace Arena.Bootstrap
             if (_panelBg != null) Destroy(_panelBg);
         }
 
+        private void Update()
+        {
+            Keyboard keyboard = Keyboard.current;
+            if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
+            {
+                if (_showSettings)
+                {
+                    _showSettings = false;
+                }
+                else if (_showQrJoin)
+                {
+                    _showQrJoin = false;
+                }
+            }
+        }
+
         private void OnGUI()
         {
             EnsureStyles();
@@ -58,21 +75,18 @@ namespace Arena.Bootstrap
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             try
             {
-                GUILayout.BeginArea(new Rect(sx, sy, vw, vh));
                 if (_showSettings)
                 {
-                    DrawSettingsModal(vw, vh);
+                    DrawSettingsModal(sx, sy, vw, vh);
                 }
                 else if (_showQrJoin)
                 {
-                    DrawQrJoinModal(vw, vh);
+                    DrawQrJoinModal(sx, sy, vw, vh);
                 }
                 else
                 {
-                    DrawMainMenu(vw, vh);
+                    DrawMainMenu(sx, sy, vw, vh);
                 }
-
-                GUILayout.EndArea();
             }
             finally
             {
@@ -80,11 +94,11 @@ namespace Arena.Bootstrap
             }
         }
 
-        private void DrawMainMenu(float vw, float vh)
+        private void DrawMainMenu(float sx, float sy, float vw, float vh)
         {
             float cardW = Mathf.Clamp(vw * 0.56f, 420f, 620f);
-            float cardH = Mathf.Clamp(vh * 0.78f, 380f, 520f);
-            GUILayout.BeginArea(new Rect((vw - cardW) * 0.5f, (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
+            float cardH = Mathf.Clamp(vh * 0.84f, 420f, 560f);
+            GUILayout.BeginArea(new Rect(sx + (vw - cardW) * 0.5f, sy + (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
             GUILayout.Space(12f);
             GUILayout.Label("ĐẤU TRƯỜNG TINH THẠCH NGUYÊN TỐ", _titleStyle);
             GUILayout.Label($"Xin chào: {_draftSettings.PlayerName}  |  Đồ họa: {QualityLabel(_draftSettings.QualityLevel)}  |  {_draftSettings.FpsCap} FPS", _labelStyle);
@@ -93,8 +107,8 @@ namespace Arena.Bootstrap
                 GUILayout.Label(_statusMessage, _errStyle);
             }
 
-            GUILayout.Space(16f);
-            if (GUILayout.Button("CHƠI ĐƠN (1 NGƯỜI + 6 BOT)", _btnStyle, GUILayout.Height(58f)))
+            GUILayout.Space(14f);
+            if (GUILayout.Button("CHƠI ĐƠN (1 NGƯỜI + 6 BOT)", _btnStyle, GUILayout.Height(56f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 PendingSceneLaunch.Mode = PendingArenaLaunchMode.SoloWithSixBots;
@@ -102,7 +116,7 @@ namespace Arena.Bootstrap
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("TẠO PHÒNG LAN (HOST + QR)", _btnStyle, GUILayout.Height(54f)))
+            if (GUILayout.Button("TẠO PHÒNG LAN (HOST + QR)", _btnStyle, GUILayout.Height(52f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 PendingSceneLaunch.Mode = PendingArenaLaunchMode.HostLanRoom;
@@ -110,7 +124,7 @@ namespace Arena.Bootstrap
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("THAM GIA LAN / QUÉT QR", _btnStyle, GUILayout.Height(54f)))
+            if (GUILayout.Button("THAM GIA LAN / DÁN MÃ QR", _btnStyle, GUILayout.Height(52f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 _statusMessage = string.Empty;
@@ -118,23 +132,31 @@ namespace Arena.Bootstrap
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("CÀI ĐẶT", _btnStyle, GUILayout.Height(50f)))
+            if (GUILayout.Button("CÀI ĐẶT", _btnStyle, GUILayout.Height(48f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 _showSettings = true;
             }
 
+            GUILayout.Space(8f);
+            if (GUILayout.Button("THOÁT GAME", _btnStyle, GUILayout.Height(44f)))
+            {
+                AudioManager.Play(SfxGroup.UiClick);
+                Application.Quit();
+            }
+
             GUILayout.FlexibleSpace();
-            GUILayout.Label("Phiên bản nội bộ v0.6.0 (Module 6A) — Android 60 FPS target", _labelStyle);
+            GUILayout.Label("v1.0.0-rc1+ux — Android 60 FPS target", _labelStyle);
             GUILayout.EndArea();
         }
 
-        private void DrawQrJoinModal(float vw, float vh)
+        private void DrawQrJoinModal(float sx, float sy, float vw, float vh)
         {
-            float cardW = Mathf.Clamp(vw * 0.62f, 440f, 640f);
-            float cardH = 380f;
-            GUILayout.BeginArea(new Rect((vw - cardW) * 0.5f, (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
-            GUILayout.Label("THAM GIA PHÒNG LAN / NHẬP MÃ QR", _titleStyle);
+            float cardW = Mathf.Clamp(vw * 0.64f, 440f, 660f);
+            float cardH = 440f;
+            GUILayout.BeginArea(new Rect(sx + (vw - cardW) * 0.5f, sy + (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
+            GUILayout.Label("THAM GIA PHÒNG LAN / DÁN MÃ QR", _titleStyle);
+            GUILayout.Label("Camera quét QR trực tiếp: Đang chờ tích hợp thiết bị (ERR_CAMERA_PERMISSION_DENIED) — dùng Dán mã QR hoặc Danh sách phòng LAN.", _errStyle);
             GUILayout.Label("Dán chuỗi QR (arena-lan://join?...) hoặc mở trình tìm phòng LAN:", _labelStyle);
             _qrInput = GUILayout.TextField(_qrInput, GUILayout.Height(36f));
 
@@ -184,6 +206,7 @@ namespace Arena.Bootstrap
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("MỞ DANH SÁCH PHÒNG LAN", _btnStyle, GUILayout.Height(44f)))
             {
+                PendingSceneLaunch.Clear();
                 AppBootstrapper.PendingIntent = PendingLaunchIntent.JoinLanMenu;
                 AppBootstrapper.PendingJoinIp = string.Empty;
                 SceneManager.LoadScene(AppBootstrapper.ArenaSceneName);
@@ -197,11 +220,11 @@ namespace Arena.Bootstrap
             GUILayout.EndArea();
         }
 
-        private void DrawSettingsModal(float vw, float vh)
+        private void DrawSettingsModal(float sx, float sy, float vw, float vh)
         {
             float cardW = Mathf.Clamp(vw * 0.60f, 440f, 620f);
             float cardH = 440f;
-            GUILayout.BeginArea(new Rect((vw - cardW) * 0.5f, (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
+            GUILayout.BeginArea(new Rect(sx + (vw - cardW) * 0.5f, sy + (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
             GUILayout.Label("CÀI ĐẶT", _titleStyle);
 
             GUILayout.BeginHorizontal();

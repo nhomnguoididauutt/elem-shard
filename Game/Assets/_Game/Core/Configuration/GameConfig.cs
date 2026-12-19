@@ -44,6 +44,18 @@ namespace Arena.Core
         public float HardCcMaxContinuousSeconds { get; }
         public float HardCcImmunitySeconds { get; }
         public int DefaultExpOrbValue { get; }
+        public float BossMaxHpBase { get; }
+        public float BossHpPerPlayer { get; }
+        public float BossArmor { get; }
+        public float BossAttackDamage { get; }
+        public float BossMoveSpeed { get; }
+        public float BossAttackRange { get; }
+        public float BossAttackInterval { get; }
+        public float BotMinDecisionInterval { get; }
+        public float BotMaxDecisionInterval { get; }
+        public float BotAimSpreadDeg { get; }
+        public float BotAttackChance { get; }
+        public float SpawnRingRatio { get; }
 
         public GameConfig(
             int expBase,
@@ -79,7 +91,19 @@ namespace Arena.Core
             float dotTickIntervalSeconds = GameConfigDefaults.DotTickIntervalSeconds,
             float hardCcMaxContinuousSeconds = GameConfigDefaults.HardCcMaxContinuousSeconds,
             float hardCcImmunitySeconds = GameConfigDefaults.HardCcImmunitySeconds,
-            int defaultExpOrbValue = GameConfigDefaults.DefaultExpOrbValue)
+            int defaultExpOrbValue = GameConfigDefaults.DefaultExpOrbValue,
+            float bossMaxHpBase = GameConfigDefaults.BossMaxHpBase,
+            float bossHpPerPlayer = GameConfigDefaults.BossHpPerPlayer,
+            float bossArmor = GameConfigDefaults.BossArmor,
+            float bossAttackDamage = GameConfigDefaults.BossAttackDamage,
+            float bossMoveSpeed = GameConfigDefaults.BossMoveSpeed,
+            float bossAttackRange = GameConfigDefaults.BossAttackRange,
+            float bossAttackInterval = GameConfigDefaults.BossAttackInterval,
+            float botMinDecisionInterval = GameConfigDefaults.BotMinDecisionInterval,
+            float botMaxDecisionInterval = GameConfigDefaults.BotMaxDecisionInterval,
+            float botAimSpreadDeg = GameConfigDefaults.BotAimSpreadDeg,
+            float botAttackChance = GameConfigDefaults.BotAttackChance,
+            float spawnRingRatio = GameConfigDefaults.SpawnRingRatio)
         {
             ExpBase = expBase;
             ExpPerPlayer = expPerPlayer;
@@ -114,6 +138,18 @@ namespace Arena.Core
             HardCcMaxContinuousSeconds = hardCcMaxContinuousSeconds;
             HardCcImmunitySeconds = hardCcImmunitySeconds;
             DefaultExpOrbValue = defaultExpOrbValue;
+            BossMaxHpBase = bossMaxHpBase;
+            BossHpPerPlayer = bossHpPerPlayer;
+            BossArmor = bossArmor;
+            BossAttackDamage = bossAttackDamage;
+            BossMoveSpeed = bossMoveSpeed;
+            BossAttackRange = bossAttackRange;
+            BossAttackInterval = bossAttackInterval;
+            BotMinDecisionInterval = botMinDecisionInterval;
+            BotMaxDecisionInterval = botMaxDecisionInterval;
+            BotAimSpreadDeg = botAimSpreadDeg;
+            BotAttackChance = botAttackChance;
+            SpawnRingRatio = spawnRingRatio;
 
             if (rarityWeights == null)
             {
@@ -167,7 +203,19 @@ namespace Arena.Core
                 dotTickIntervalSeconds: GameConfigDefaults.DotTickIntervalSeconds,
                 hardCcMaxContinuousSeconds: GameConfigDefaults.HardCcMaxContinuousSeconds,
                 hardCcImmunitySeconds: GameConfigDefaults.HardCcImmunitySeconds,
-                defaultExpOrbValue: GameConfigDefaults.DefaultExpOrbValue
+                defaultExpOrbValue: GameConfigDefaults.DefaultExpOrbValue,
+                bossMaxHpBase: GameConfigDefaults.BossMaxHpBase,
+                bossHpPerPlayer: GameConfigDefaults.BossHpPerPlayer,
+                bossArmor: GameConfigDefaults.BossArmor,
+                bossAttackDamage: GameConfigDefaults.BossAttackDamage,
+                bossMoveSpeed: GameConfigDefaults.BossMoveSpeed,
+                bossAttackRange: GameConfigDefaults.BossAttackRange,
+                bossAttackInterval: GameConfigDefaults.BossAttackInterval,
+                botMinDecisionInterval: GameConfigDefaults.BotMinDecisionInterval,
+                botMaxDecisionInterval: GameConfigDefaults.BotMaxDecisionInterval,
+                botAimSpreadDeg: GameConfigDefaults.BotAimSpreadDeg,
+                botAttackChance: GameConfigDefaults.BotAttackChance,
+                spawnRingRatio: GameConfigDefaults.SpawnRingRatio
             );
 
             GameConfigValidator.Validate(config);

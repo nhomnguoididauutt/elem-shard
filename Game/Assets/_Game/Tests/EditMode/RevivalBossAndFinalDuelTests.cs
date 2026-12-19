@@ -76,7 +76,7 @@ namespace Arena.Tests.EditMode
 
             for (int i = 0; i < _config.HeartsRequired; i++)
             {
-                HeartPickupRecord h = _combat.Revival.Hearts.First(x => !x.IsCollected);
+                HeartPickupRecord h = _combat.Revival.Hearts.First(x => !x.IsCollected && x.OwnerPlayerId == p1);
                 c1.SetPosition(h.PosX, h.PosZ);
                 _combat.Step(0.05f);
             }
@@ -257,12 +257,60 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(RoomState.FinalDuel, outcome2p.NextRoomState);
             Assert.IsTrue(_combat.Revival.RevivesLocked);
 
-            // Case 4: Rematch resets everything cleanly.
+            // Case 4: Rematch resets everything cleanly (hearts spawn lazily on first Ghost transition per UX-007).
             _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
             Assert.IsFalse(_combat.Revival.RevivesLocked);
             Assert.IsFalse(_combat.Boss.HasSpawned);
-            Assert.Greater(_combat.Revival.Hearts.Count, 0);
+            Assert.AreEqual(0, _combat.Revival.Hearts.Count);
             Assert.Greater(_combat.Revival.Altars.Count, 0);
+        }
+
+        [Test]
+        public void Ux007_PrivateHearts_FivePerGhost_IsolatedByOwner_NeverRespawnOnReconnect()
+        {
+            var p1 = PlayerId.NewId();
+            var p2 = PlayerId.NewId();
+            var p3 = PlayerId.NewId();
+            CombatantState c1 = _combat.AddOrUpdateCombatant(p1, 0, "G1", "NV01", RoomState.Playing);
+            CombatantState c2 = _combat.AddOrUpdateCombatant(p2, 1, "G2", "NV02", RoomState.Playing);
+            CombatantState c3 = _combat.AddOrUpdateCombatant(p3, 2, "Alive", "NV03", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 3);
+
+            Assert.AreEqual(5, _config.HeartsRequired);
+            Assert.AreEqual(0, _combat.Revival.Hearts.Count, "No shared hearts should exist before a player becomes Ghost.");
+
+            _combat.KillForTest(p1, p3);
+            _combat.KillForTest(p2, p3);
+            _combat.Step(0.05f);
+
+            Assert.AreEqual(LifeState.Ghost, c1.LifeState);
+            Assert.AreEqual(LifeState.Ghost, c2.LifeState);
+            Assert.AreEqual(LifeState.Alive, c3.LifeState);
+
+            var p1Hearts = new List<HeartPickupRecord>();
+            var p2Hearts = new List<HeartPickupRecord>();
+            _combat.Revival.CopyPrivateHeartsForOwner(p1, p1Hearts);
+            _combat.Revival.CopyPrivateHeartsForOwner(p2, p2Hearts);
+            Assert.AreEqual(5, p1Hearts.Count);
+            Assert.AreEqual(5, p2Hearts.Count);
+            Assert.IsFalse(p1Hearts.Select(h => h.HeartId).Intersect(p2Hearts.Select(h => h.HeartId)).Any());
+
+            // Non-owner Ghost cannot collect another player's heart.
+            string stealErr = _combat.Revival.TryCollectSpecificHeart(c1, p2Hearts[0].HeartId, _clock.ElapsedSeconds, _combat.Cards);
+            Assert.AreEqual(GameplayErrorCode.HeartNotOwned.ToCodeString(), stealErr);
+
+            // Alive player cannot collect hearts.
+            string aliveErr = _combat.Revival.TryCollectSpecificHeart(c3, p1Hearts[0].HeartId, _clock.ElapsedSeconds, _combat.Cards);
+            Assert.AreEqual(GameplayErrorCode.ActionForbiddenInState.ToCodeString(), aliveErr);
+
+            // Owner collects 1 heart; simulated reconnect / EnsurePrivateHeartsSpawned must NOT respawn or reset.
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(c1, p1Hearts[0].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(1, c1.HeartsCollected);
+            _combat.Revival.EnsurePrivateHeartsSpawned(p1);
+            _combat.Revival.CopyPrivateHeartsForOwner(p1, p1Hearts);
+            Assert.AreEqual(5, p1Hearts.Count);
+            Assert.AreEqual(1, c1.HeartsCollected);
+            Assert.AreEqual(4, p1Hearts.Count(h => !h.IsCollected));
         }
     }
 }

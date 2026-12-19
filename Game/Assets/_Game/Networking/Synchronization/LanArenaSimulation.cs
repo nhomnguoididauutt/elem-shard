@@ -320,7 +320,7 @@ namespace Arena.Networking
                 _snapshotProjectilesBuffer.Add(new SyncedProjectileState(
                     p.Id,
                     p.OwnerSlot,
-                    (byte)p.Kind,
+                    CombatSystem.EncodeProjectileVisualKind(p),
                     p.X,
                     p.Z,
                     p.DirX,
@@ -351,13 +351,6 @@ namespace Arena.Networking
                     _combat.Boss.State.MaxHp)
                 : default;
 
-            var hearts = new List<SyncedHeartState>(_combat.Revival.Hearts.Count);
-            for (int i = 0; i < _combat.Revival.Hearts.Count; i++)
-            {
-                HeartPickupRecord h = _combat.Revival.Hearts[i];
-                hearts.Add(new SyncedHeartState(h.HeartId, h.PosX, h.PosZ, h.IsCollected));
-            }
-
             var altars = new List<SyncedAltarState>(_combat.Revival.Altars.Count);
             for (int i = 0; i < _combat.Revival.Altars.Count; i++)
             {
@@ -368,10 +361,25 @@ namespace Arena.Networking
             return new SyncedWorldPropsMessage(
                 _combat.Revival.RevivesLocked,
                 boss,
-                hearts,
+                Array.Empty<SyncedHeartState>(),
                 altars,
                 _combat.LastRankings
             );
+        }
+
+        public SyncedPrivateHeartsMessage BuildPrivateHeartsForPlayer(PlayerId playerId)
+        {
+            var ownedRecords = new List<HeartPickupRecord>(_config.HeartsRequired);
+            _combat.Revival.CopyPrivateHeartsForOwner(playerId, ownedRecords);
+            var synced = new List<SyncedHeartState>(ownedRecords.Count);
+            for (int i = 0; i < ownedRecords.Count; i++)
+            {
+                HeartPickupRecord h = ownedRecords[i];
+                synced.Add(new SyncedHeartState(h.HeartId, h.PosX, h.PosZ, h.IsCollected));
+            }
+
+            int collected = _combat.TryGetCombatant(playerId, out CombatantState c) ? c.HeartsCollected : 0;
+            return new SyncedPrivateHeartsMessage(playerId, collected, _config.HeartsRequired, synced);
         }
 
         public void TickBots(RoomSession session, float dt)

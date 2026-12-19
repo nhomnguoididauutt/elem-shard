@@ -18,7 +18,8 @@ namespace Arena.Gameplay
         ReviveLockedInFinalDuel = 13,
         BossAlreadySpawned = 14,
         DevCmdUnauthorized = 15,
-        DevInvalidCardId = 16
+        DevInvalidCardId = 16,
+        HeartNotOwned = 17
     }
 
     public static class GameplayErrorCodeExtensions
@@ -43,6 +44,7 @@ namespace Arena.Gameplay
                 GameplayErrorCode.BossAlreadySpawned => "ERR_BOSS_ALREADY_SPAWNED",
                 GameplayErrorCode.DevCmdUnauthorized => "ERR_DEV_CMD_UNAUTHORIZED",
                 GameplayErrorCode.DevInvalidCardId => "ERR_DEV_INVALID_CARD_ID",
+                GameplayErrorCode.HeartNotOwned => "ERR_HEART_NOT_OWNED",
                 _ => string.Empty
             };
         }

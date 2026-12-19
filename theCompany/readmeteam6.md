@@ -125,3 +125,57 @@ PLAYMODE: 12/12 Passed (failed: 0, skipped: 0, OverflowException: 0) | Report: t
 
 ---
 *Status tổng thể: HOÀN TẤT MODULE 6A — 6/6 tasks tự động (112/112 EditMode, 12/12 PlayMode, PC 2/2 Passed)*
+
+---
+
+## Milestone 6C + UX-001..003, UX-005..008 (PC Verification — Chưa Build APK)
+
+### 1. Hạng mục đã hoàn tất & kiểm chứng thực tế
+- **UX-001 & UX-002 (Điều hướng & Fix chồng lớp/NRE):**
+  - Chặn tạo trùng `TestArenaController` (`ERR_UI_STACK_CONFLICT`), thống nhất `ReturnToMainMenu()` dừng session, dọn visual, hủy `DontDestroyOnLoad` `LanTestRoot` trước khi `SceneManager.LoadScene("MainMenu")`.
+  - Bổ sung `← Về menu chính`, `Thoát game`, xử lý `Esc` (PC) / `Back` (Android) theo thứ tự modal.
+- **UX-005 (Root-cause Boss 0.00 damage & cân bằng thử nghiệm Boss/Bot):**
+  - Nguyên nhân gốc: `_boss.State` không nằm trong `_combatants`, khiến 6 hàm sát thương (`DealRadialDamage`, `ExecuteLineInstant`, `ExecuteChainLightning`, `ExecuteConeSlow`, `StepGroundZones`, `ExecuteMeleeArc`) bỏ qua Boss (`0.00` dmg). Đã bổ sung kiểm tra `_boss.State` (`BossHitRadius = 1.15f`) và bộ đếm `BossHitsAccepted` / `BossTotalDamageAccepted`.
+  - Số đo chẩn đoán thực tế (EditMode `20261220-000629-302.xml`):
+    - `[UX-005 FIREBALL CHAIN x70] CastSkills=70 SpawnedProj=70 RemainingEntries=69 BossInitialHp=790,0 BossHitsAccepted=30 BossTotalDamageAccepted=810,0 BossAlive=False CasterLevel=2`
+    - `[UX-005 SINGLE-ENTRY FIREBALL x7 CASTS] BossInitialHp=790,0 BossRemainingHp=601,0 BossHitsAccepted=7 BossTotalDamageAccepted=189,0` (7 × 27.0 sau giáp `BossArmor=20`)
+    - `[UX-005 MeleeArc] Hits=1 Dmg=16,0` | `[UX-005 LineInstant] Hits=1 Dmg=22,0` | `[UX-005 ConeSlow] Hits=1 Dmg=25,0` | `[UX-005 GroundLineDot] Hits=3 Dmg=12,0`
+  - **Bảng thông số Boss & Bot thử nghiệm trong `GameConfig` (Pending người dùng duyệt):**
+    | Tham số | Trước | Thử nghiệm hiện tại |
+    |---|---|---|
+    | `BossMaxHpBase` / `BossHpPerPlayer` / `BossArmor` | `1200` / `200` / `35` | `550` / `120` / `20` |
+    | `BossAttackDamage` / `BossMoveSpeed` / `BossAttackRange` / `BossAttackInterval` | `35` / `5.5` / `3.2` / `0.9` | `28` / `4.2` / `2.8` / `1.15` |
+    | `BotMinDecisionInterval` / `BotMaxDecisionInterval` | `0.10` / `0.20` | `0.22` / `0.42` |
+    | `BotAimSpreadDeg` / `BotAttackChance` | `5` / `0.90` | `14` / `0.65` |
+    | `SpawnRingRatio` | `0.45` | `0.72` |
+- **UX-006 & UX-008:** Phân tán vị trí xuất hiện đầu trận trên vòng ngoài (`SpawnRingRatio=0.72`) và thay bố cục thành 18 tường nhỏ (`<= 4.0m`).
+- **UX-007 (5 tim riêng mỗi người/ván):** `HeartsRequired=5`, mỗi tim có `OwnerPlayerId`, đồng bộ riêng từng client qua `Arena.PrivateHearts` (không broadcast trong `WorldProps`), chỉ hiện cho chủ sở hữu khi ở trạng thái `Ghost`, không respawn khi reconnect, khóa khi `FinalDuel`.
+- **UX-003 (Hình ảnh & VFX phân biệt theo chiêu):** 8 dạng projectile (`EncodeProjectileVisualKind` + `ApplyProjectileVisual`) và 6 nhóm combat VFX (`MeleeSlash`, `RangedShot`, `LightningBeam`, `GroundZone`, `Explosion`, `SkillCast`).
+- **6C Runtime Wiring:** Đã nối `JoystickSensitivity`, `ButtonScale`, `VibrationEnabled` (haptic mobile), `QualityLevel` (giới hạn VFX); `VfxRingPool<ActiveVfxInstance>` + `RecycleAllVfx()`; `ClientMotionPredictor` cho client cục bộ; 5/10 SFX còn lại (`BasicRanged`, `ExpPickup`, `LevelUp`, `BossSpawn`, `Revive`) chống phát lặp theo cạnh chuyển trạng thái; sửa nhãn QR trung thực trên `MainMenu`.
+
+### 2. Bằng chứng Terminal Thực Tế (ISTQB)
+```text
+# EditMode Regression (Post-Build): Tools\Test-Core.ps1
+result  : Passed
+total   : 120
+passed  : 120
+failed  : 0
+skipped : 0
+Report: D:\du an\appandroi\Builds\Tests\20261220-000629-302.xml
+CS0618_Count=0
+
+# PlayMode Integration: Builds\Tests\team6c_ux_playmode.xml
+ExitCode=0
+Total=14 Passed=14 Failed=0 Skipped=0
+Log_NRE_or_Overflow=0
+
+# PC 2-Instance LAN Smoke Test: Tools\Start-LanPcTest.ps1 -SmokeTest -HostChar NV02 -ClientChar NV02
+[SMOKE CYCLE 1 PASSED] state=FinalDuel | launchToPlaying=26.39s | slots=2/7 | hostChar=NV02 | clientChar=NV02 | hostFps=60 | clientFps=60 | clientPing=106ms
+[SMOKE CYCLE 2 PASSED] state=FinalDuel | launchToPlaying=12.58s | slots=2/7 | hostChar=NV02 | clientChar=NV02 | hostFps=60 | clientFps=60 | clientPing=175ms
+PlayerLog=C:\Users\lamco\AppData\LocalLow\DefaultCompany\Game\Player.log NRE_or_Overflow=0
+```
+
+### 3. Hạng mục giữ trạng thái Pending
+- `UX-004` (chế độ ngắm K2 thả-cast/hủy, ngắm K2 PC, preview self-aura) — chờ người dùng chốt thiết kế.
+- `6C-QR-Camera` (quét camera QR trực tiếp trên thiết bị Android thật; fallback IP + nhãn trung thực đã sẵn sàng).
+- Build lại Android APK RC mới & nghiệm thu thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM, cảm giác Boss/Bot thử nghiệm, rung/camera).

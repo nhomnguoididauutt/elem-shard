@@ -56,6 +56,21 @@ namespace Arena.Networking.Unity
             return _clientIdToPlayerId.TryGetValue(clientNetworkId, out playerId);
         }
 
+        public bool TryGetClientNetworkId(PlayerId playerId, out ulong clientNetworkId)
+        {
+            foreach (var kv in _clientIdToPlayerId)
+            {
+                if (kv.Value == playerId)
+                {
+                    clientNetworkId = kv.Key;
+                    return true;
+                }
+            }
+
+            clientNetworkId = 0ul;
+            return false;
+        }
+
         public bool TryConsumeApprovedJoin(ulong clientNetworkId, out JoinResult result)
         {
             if (_pendingApprovedJoins.TryGetValue(clientNetworkId, out result))

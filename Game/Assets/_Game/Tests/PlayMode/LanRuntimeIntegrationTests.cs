@@ -638,6 +638,113 @@ namespace Arena.Tests.PlayMode
             Assert.IsTrue(_client.ClientSyncedProjectiles.Any(p => p.Id == dangerousLastId && Mathf.Abs(p.X - 0.5f) < 0.05f), "Dangerous last projectile ID #60 must be visible at Client.");
         }
 
+        [UnityTest]
+        public IEnumerator PrivateHearts_TwoSimultaneousGhosts_AreIsolatedPerClientOverUdp()
+        {
+            const ushort port = 17787;
+            _host = CreateRuntime("HostPrivHearts", out _hostGo);
+            _client = CreateRuntime("ClientPrivHearts", out _clientGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            Assert.IsTrue(_host.StartHost(hostId, "HostH", "HeartRoom", 7, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(_host.ConfigureBots(1, autoFillEmptySlots: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "ClientH", ep));
+            yield return WaitUntilConnected(_client, 5f);
+            Assert.IsTrue(_client.IsConnected);
+
+            // Start 3-participant match (Host + Client + Bot) so revives are active.
+            _client.ToggleLocalReady();
+            yield return new WaitForSecondsRealtime(0.25f);
+            Assert.IsTrue(_host.StartMatch());
+
+            float waitPlaying = 0f;
+            while (waitPlaying < 6f && _host.HostSession.State != RoomState.Playing)
+            {
+                waitPlaying += Time.unscaledDeltaTime;
+                yield return null;
+            }
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+
+            // Kill both Host and Client simultaneously -> each receives strictly their own 5 private hearts.
+            _host.Simulation.Combat.KillForTest(hostId, PlayerId.Empty);
+            _host.Simulation.Combat.KillForTest(clientId, PlayerId.Empty);
+            _host.Simulation.Step(0.05f);
+
+            float waitHearts = 0f;
+            while (waitHearts < 3f && (_host.LocalPrivateHearts.Count < 5 || _client.LocalPrivateHearts.Count < 5))
+            {
+                waitHearts += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(5, _host.LocalPrivateHearts.Count, "Host must receive strictly its own 5 private hearts.");
+            Assert.AreEqual(5, _client.LocalPrivateHearts.Count, "Client must receive strictly its own 5 private hearts.");
+            Assert.AreEqual(0, _client.LatestWorldProps.Hearts.Count, "Broadcast WorldProps must NOT expose private hearts.");
+
+            var hostHeartIds = new System.Collections.Generic.HashSet<uint>(_host.LocalPrivateHearts.Select(h => h.HeartId));
+            var clientHeartIds = new System.Collections.Generic.HashSet<uint>(_client.LocalPrivateHearts.Select(h => h.HeartId));
+            Assert.IsFalse(hostHeartIds.Overlaps(clientHeartIds), "Host and Client private heart IDs must be strictly disjoint.");
+        }
+
+        [UnityTest]
+        public IEnumerator SceneNavigation_MainMenuToTestArenaAndBack_HasSingleInstanceAndZeroNre()
+        {
+            CleanupRuntime(ref _client, ref _clientGo);
+            CleanupRuntime(ref _host, ref _hostGo);
+
+            int nreCount = 0;
+            void OnLog(string condition, string stackTrace, LogType type)
+            {
+                if (type == LogType.Exception && condition.Contains("NullReferenceException"))
+                {
+                    nreCount++;
+                }
+            }
+
+            Application.logMessageReceived += OnLog;
+            try
+            {
+                UnityEngine.SceneManagement.SceneManager.LoadScene("MainMenu");
+                yield return null;
+                yield return null;
+                Assert.AreEqual("MainMenu", UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+                Assert.AreEqual(0, TestArenaController.ActiveInstanceCount);
+
+                UnityEngine.SceneManagement.SceneManager.LoadScene("TestArena");
+                yield return null;
+                yield return null;
+                Assert.AreEqual("TestArena", UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+                Assert.AreEqual(1, TestArenaController.ActiveInstanceCount);
+
+                var arenaCtrl = Object.FindFirstObjectByType<TestArenaController>();
+                Assert.IsNotNull(arenaCtrl);
+                arenaCtrl.ReturnToMainMenu();
+                yield return null;
+                yield return null;
+                Assert.AreEqual("MainMenu", UnityEngine.SceneManagement.SceneManager.GetActiveScene().name);
+                Assert.AreEqual(0, TestArenaController.ActiveInstanceCount, "DontDestroyOnLoad LanTestRoot must be destroyed when returning to MainMenu.");
+
+                UnityEngine.SceneManagement.SceneManager.LoadScene("TestArena");
+                yield return null;
+                yield return null;
+                Assert.AreEqual(1, TestArenaController.ActiveInstanceCount, "Re-entering TestArena must keep strictly 1 active controller.");
+
+                arenaCtrl = Object.FindFirstObjectByType<TestArenaController>();
+                Assert.IsNotNull(arenaCtrl);
+                arenaCtrl.ReturnToMainMenu();
+                yield return null;
+                yield return null;
+                Assert.AreEqual(0, TestArenaController.ActiveInstanceCount);
+                Assert.AreEqual(0, nreCount, "Scene cycle must produce zero NullReferenceException logs.");
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+            }
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;

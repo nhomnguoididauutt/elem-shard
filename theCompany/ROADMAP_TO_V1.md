@@ -50,12 +50,9 @@ Giữ nguyên các đường dẫn riêng của Codex: `Tools/build_status.py` v
   - Đủ 3 scene đúng thứ tự: `Bootstrap.unity` → `MainMenu.unity` → `TestArena.unity` (mở trực tiếp trên Android luôn vào `MainMenu`).
   - Xác minh đủ dual-ABI (`lib/arm64-v8a/libil2cpp.so`, `lib/armeabi-v7a/libil2cpp.so`) + `AndroidManifest.xml`; giữ nguyên 5 APK cũ.
   - Post-Android-build EditMode: **`112/112 Passed`** (`20261219-232855-085.xml`). Tài liệu bàn giao: `Docs/RELEASE_CANDIDATE_V1_0_0_RC1.md`.
-- **Milestone 6C — Nối Runtime Còn Lại (theo review `b421076` của Codex — Pending):**
-  - Camera quét QR thật + decoder từ ảnh mã + fallback IP khi `ERR_CAMERA_PERMISSION_DENIED`; sửa nhãn nút `MainMenu` cho đúng tính năng thực.
-  - Áp dụng thực tế `JoystickSensitivity`, `ButtonScale`, `VibrationEnabled`, `QualityLevel` vào `TestArenaController` và kiểm tra sau khởi động lại.
-  - Nối `ClientMotionPredictor` (sát tường + sửa sai sau reconnect) và `VfxRingPool` (trả pool khi `Rematch`).
-  - Nối đủ 5/10 nhóm SFX còn lại (`BasicRanged`, `ExpPickup`, `LevelUp`, `BossSpawn`, `Revive`) và chống phát lặp khi nhận snapshot trùng.
-  - Giữ nguyên Pending kiểm thử thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM/60m, RTT steady-state, Wi-Fi reconnect 30s, camera/rung, review mỹ thuật).
+- **Milestone 6C + UX-001..003, UX-005..008 — ĐÃ XONG PHẦN PC & RUNTIME WIRING (Chưa Build APK):**
+  - Đã hoàn tất & kiểm chứng trên PC (`120/120` EditMode, `14/14` PlayMode `0 NRE`, PC 2-instance smoke `2/2` `60 FPS` `0 NRE`): `UX-001`, `UX-002`, `UX-003`, `UX-005` (root-cause Boss 0.00 dmg + test x7 & x70 chain + config Boss/Bot thử nghiệm), `UX-006`, `UX-007` (5 tim riêng/người qua `Arena.PrivateHearts`), `UX-008` (18 tường nhỏ `<=4.0m`), `6C-Settings`, `6C-Pred-VfxPool`, `6C-Sfx-Dedupe` (10/10 SFX), nhãn QR trung thực.
+  - **Giữ nguyên Pending:** `UX-004` (chờ chốt thiết kế), `6C-QR-Camera` (quét camera QR trực tiếp trên Android), build lại Android APK RC mới, và kiểm thử thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM/60m, RTT steady-state, Wi-Fi reconnect 30s, camera/rung, review mỹ thuật & cảm giác Boss/Bot).
 
 ## Quyết định kỹ thuật / tạm cân bằng đã được Codex phân xử (2026-12-19 — để người dùng review sau)
 1. **8 hệ & 4 cặp tương khắc K2 (theo BA 4.3):** `Hỏa↔Băng`, `Lôi↔Phong`, `Độc↔Thổ`, `Ánh sáng↔Bóng tối`. Ánh xạ thẻ `Mộc → Độc`, `Quang → Ánh sáng`, `Ám → Bóng tối` (không tạo thêm hệ).

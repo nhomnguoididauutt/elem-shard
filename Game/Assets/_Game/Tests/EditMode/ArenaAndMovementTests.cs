@@ -50,15 +50,15 @@ namespace Arena.Tests.EditMode
 
             float x = startX;
             float z = startZ;
-            // Slide for 15 ticks (~2.65m in Z, remaining alongside the 5m half-depth wall face).
-            for (int i = 0; i < 15; i++)
+            // Slide for 8 ticks (~1.41m in Z, remaining alongside the compact 2.0m half-depth wall face).
+            for (int i = 0; i < 8; i++)
             {
                 (x, z) = _map.MoveWithSweptCollision(x, z, nx * 5f * 0.05f, nz * 5f * 0.05f, r, ignoreWalls: false);
             }
 
             Assert.IsFalse(_map.OverlapsAnyWall(x, z, r - 0.001f), "Living character penetrated a wall.");
             Assert.LessOrEqual(x, wall.CenterX - wall.HalfWidth - r + 0.002f);
-            Assert.Greater(z, startZ + 1.0f, "Character should slide cleanly along the wall face.");
+            Assert.Greater(z, startZ + 0.8f, "Character should slide cleanly along the wall face.");
         }
 
         [Test]
