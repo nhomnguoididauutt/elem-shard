@@ -765,7 +765,8 @@ namespace Arena.Networking.Unity
             GUILayout.EndArea();
 
             float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 390f);
-            GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, Mathf.Min(virtualHeight * 0.48f, 300f)), _panelStyle);
+            float rightHudHeight = inLobby ? Mathf.Min(virtualHeight * 0.48f, 300f) : 88f;
+            GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, rightHudHeight), _panelStyle);
             GUILayout.BeginHorizontal();
             Color prevRoomBtnBg = GUI.backgroundColor;
             if (_runtime.Role == LanRuntimeRole.Host)
@@ -873,12 +874,21 @@ namespace Arena.Networking.Unity
                     GUI.Box(new Rect(barX, barY, barW, 30f), bossContent, _panelStyle);
                 }
 
-                // Bottom-center EXP bar separated from top-left diagnostic & character info.
+                // Bottom-center EXP bar separated from top-left info, with explicit icon+label layout (no bottom clipping).
                 float expRatio = activeSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)activeSlot.CurrentExp / activeSlot.ExpToNextLevel) : 0f;
-                GUIContent expBarContent = ArenaIconRegistry.BuildContent(
-                    ArenaIconRegistry.IconExp,
-                    $"Lv.{activeSlot.Level}  EXP {activeSlot.CurrentExp}/{activeSlot.ExpToNextLevel} ({Mathf.RoundToInt(expRatio * 100f)}%)");
-                GUI.Box(new Rect((virtualWidth - 270f) * 0.5f, virtualHeight - 40f, 270f, 28f), expBarContent, _panelStyle);
+                var expRect = new Rect((virtualWidth - 280f) * 0.5f, virtualHeight - 48f, 280f, 36f);
+                GUI.Box(expRect, string.Empty, _panelStyle);
+                Texture2D expIcon = ArenaIconRegistry.Get(ArenaIconRegistry.IconExp);
+                float expTextX = expRect.x + 10f;
+                if (expIcon != null)
+                {
+                    GUI.DrawTexture(new Rect(expRect.x + 8f, expRect.y + 7f, 22f, 22f), expIcon, ScaleMode.ScaleToFit);
+                    expTextX = expRect.x + 36f;
+                }
+                GUI.Label(
+                    new Rect(expTextX, expRect.y + 6f, expRect.xMax - expTextX - 8f, 24f),
+                    $"Lv.{activeSlot.Level}  EXP {activeSlot.CurrentExp}/{activeSlot.ExpToNextLevel} ({Mathf.RoundToInt(expRatio * 100f)}%)",
+                    _smallLabelStyle);
 
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
@@ -902,7 +912,8 @@ namespace Arena.Networking.Unity
             }
 
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
-            if (GUI.Button(new Rect(Mathf.Max(8f, virtualWidth - 102f), Mathf.Max(8f, virtualHeight - 44f), 90f, 32f), _devPanelOpen ? "DEV [X]" : "DEV (F1)", _buttonStyle))
+            float devY = inLobby ? Mathf.Max(8f, virtualHeight - 76f) : 108f;
+            if (GUI.Button(new Rect(Mathf.Max(8f, virtualWidth - 104f), devY, 90f, 32f), _devPanelOpen ? "DEV [X]" : "DEV (F1)", _buttonStyle))
             {
                 _devPanelOpen = !_devPanelOpen;
             }
@@ -920,7 +931,8 @@ namespace Arena.Networking.Unity
             float k1W = 86f * btnScale;
             float k2W = 104f * btnScale;
             float btnH = 78f * btnScale;
-            float baseX = Mathf.Max(12f, virtualWidth - (k1W + k2W + 126f));
+            float aimLeftEdge = virtualWidth - 236f;
+            float baseX = Mathf.Max(12f, aimLeftEdge - k1W - k2W - 18f);
             float baseY = virtualHeight - btnH - 22f;
 
             string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1 {localSlot.K1Cooldown:F1}s" : "K1 (Q)";
@@ -1366,19 +1378,31 @@ namespace Arena.Networking.Unity
                 ? _runtime.LocalCharacterId
                 : (_runtime != null ? _runtime.LocalCharacterId : CharacterCatalog.DefaultCharacterId);
 
-            GUILayout.BeginHorizontal();
+            int count = CharacterCatalog.All.Count;
+            if (count == 0) return;
+            Rect row = GUILayoutUtility.GetRect(0f, 46f, GUILayout.ExpandWidth(true));
+            const float gap = 4f;
+            float width = Mathf.Max(1f, (row.width - gap * (count - 1)) / count);
             for (int i = 0; i < CharacterCatalog.All.Count; i++)
             {
                 CharacterDefinition def = CharacterCatalog.All[i];
                 bool selected = string.Equals(currentChar, def.Id, StringComparison.OrdinalIgnoreCase);
-                string label = $"{def.DisplayName}\n{def.Id}";
-                GUIContent charContent = ArenaIconRegistry.BuildContent(def.Id, label);
-                if (GUILayout.Button(charContent, selected ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(46f)))
+                Rect cell = new Rect(row.x + i * (width + gap), row.y, width, row.height);
+                GUIStyle style = selected ? _selectedButtonStyle : _buttonStyle;
+                if (GUI.Button(cell, GUIContent.none, style))
                 {
                     _runtime?.SelectLocalCharacter(def.Id);
                 }
+                if (Event.current.type != EventType.Repaint) continue;
+                Texture2D icon = ArenaIconRegistry.Get(def.Id);
+                bool showIcon = icon != null && width >= 116f;
+                if (showIcon)
+                    GUI.DrawTexture(new Rect(cell.x + 5f, cell.y + 7f, 32f, 32f), icon, ScaleMode.ScaleToFit);
+                float inset = showIcon ? 38f : 0f;
+                string label = width < 94f ? def.Id : $"{def.DisplayName}\n{def.Id}";
+                GUI.Label(new Rect(cell.x + inset, cell.y, width - inset, cell.height), label,
+                    selected ? _selectedButtonStyle : _buttonStyle);
             }
-            GUILayout.EndHorizontal();
         }
 
         private void DrawWorldOverlays(float scale)
