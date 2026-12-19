@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 using Arena.Core;
 using Arena.Core.Unity;
 using Arena.Gameplay;
@@ -103,6 +105,10 @@ namespace Arena.Networking.Unity
 
         private Vector2 _roomsScrollPos;
         private float _ipRefreshTimer;
+        private LanLaunchArgs _launchArgs;
+        private bool _autoReadySent;
+        private bool _autoStartTriggered;
+        private float _stateWriteTimer;
 
         private bool _stylesInitialized;
         private GUIStyle _panelStyle;
@@ -120,8 +126,14 @@ namespace Arena.Networking.Unity
 
         private void Awake()
         {
+            if (!Application.isMobilePlatform)
+            {
+                Application.runInBackground = true;
+            }
+
             _config = _gameConfigAsset != null ? _gameConfigAsset.ToConfig() : GameConfig.CreateDefault();
             _arenaMap = ArenaMap.CreateDefault(_config);
+            _launchArgs = LanLaunchArgs.Parse(Environment.GetCommandLineArgs());
             _localPlayerId = PlayerId.NewId();
             _displayName = $"P_{_localPlayerId.ToString().Substring(0, 4)}";
             _ipInput = LanNetworkAddressHelper.GetDefaultClientIp(Application.isMobilePlatform);
@@ -188,7 +200,11 @@ namespace Arena.Networking.Unity
         {
             if (_runtime != null)
             {
-                EnsureDiscoveryStartedIfPermitted();
+                if (_launchArgs == null || !_launchArgs.DisableDiscovery)
+                {
+                    EnsureDiscoveryStartedIfPermitted();
+                }
+
                 ApplyCommandLineArgsIfPresent();
             }
         }
@@ -198,11 +214,15 @@ namespace Arena.Networking.Unity
             _frameTimeTracker.RecordFrame(Time.unscaledDeltaTime);
             UpdateLocalIpPeriodically();
 
-            if (_runtime != null && _runtime.Role == LanRuntimeRole.None && _permissionStatus == LanPermissionStatus.Granted)
+            if (_runtime != null &&
+                _runtime.Role == LanRuntimeRole.None &&
+                _permissionStatus == LanPermissionStatus.Granted &&
+                (_launchArgs == null || !_launchArgs.DisableDiscovery))
             {
                 EnsureDiscoveryStartedIfPermitted();
             }
 
+            UpdatePcAutomationAndStateDump(Time.unscaledDeltaTime);
             UpdateDualInputs();
             UpdateActiveVfx(Time.unscaledDeltaTime);
         }
@@ -657,6 +677,16 @@ namespace Arena.Networking.Unity
                 if (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed) move.x += 1f;
                 if (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) move.x -= 1f;
                 if (keyboard.spaceKey.wasPressedThisFrame) aimTap = true;
+                if (keyboard.rKey.wasPressedThisFrame && _runtime.HasSnapshot && _runtime.LatestSnapshot.State == RoomState.Lobby)
+                {
+                    if (_runtime.Role == LanRuntimeRole.Client) _runtime.ToggleLocalReady();
+                    else if (_runtime.Role == LanRuntimeRole.Host) _runtime.StartMatch();
+                }
+
+                if (keyboard.f5Key.wasPressedThisFrame && _runtime.Role == LanRuntimeRole.Host && _runtime.HasSnapshot && _runtime.LatestSnapshot.State != RoomState.Lobby)
+                {
+                    _runtime.ReturnToLobby();
+                }
             }
 
             Mouse mouse = Mouse.current;
@@ -1404,35 +1434,150 @@ namespace Arena.Networking.Unity
 
         private void ApplyCommandLineArgsIfPresent()
         {
-            string[] args = Environment.GetCommandLineArgs();
-            string mode = ReadArg(args, "-lanMode");
-            if (string.IsNullOrEmpty(mode)) return;
+            LanLaunchArgs args = _launchArgs ?? LanLaunchArgs.Parse(Environment.GetCommandLineArgs());
+            if (args.Mode == LanLaunchMode.None) return;
 
-            string nameArg = ReadArg(args, "-lanName");
-            if (!string.IsNullOrEmpty(nameArg)) _displayName = nameArg;
+            if (!string.IsNullOrEmpty(args.DisplayName)) _displayName = args.DisplayName;
+            if (!string.IsNullOrEmpty(args.RoomName)) _roomName = args.RoomName;
+            _ipInput = args.IpAddress;
+            _portInput = args.GamePort.ToString();
 
-            string ipArg = ReadArg(args, "-lanIp") ?? "127.0.0.1";
-            int portArg = int.TryParse(ReadArg(args, "-lanPort"), out int p) ? p : LanTransportConfigurator.DefaultGamePort;
-
-            if (string.Equals(mode, "host", StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(args.CharacterId))
             {
-                _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, string.Empty, (ushort)portArg);
+                _runtime.SelectLocalCharacter(args.CharacterId);
             }
-            else if (string.Equals(mode, "client", StringComparison.OrdinalIgnoreCase) &&
-                     LanConnectionEndpoint.TryParse(ipArg, portArg, out LanConnectionEndpoint ep))
+
+            if (args.Mode == LanLaunchMode.Host)
+            {
+                _runtime.StartHost(
+                    _localPlayerId,
+                    _displayName,
+                    _roomName,
+                    args.MaxPlayers,
+                    string.Empty,
+                    (ushort)args.GamePort,
+                    args.BroadcastPort,
+                    enableBroadcast: !args.DisableDiscovery
+                );
+            }
+            else if (args.Mode == LanLaunchMode.Client &&
+                     LanConnectionEndpoint.TryParse(args.IpAddress, args.GamePort, out LanConnectionEndpoint ep))
             {
                 _runtime.StartClient(_localPlayerId, _displayName, ep);
             }
         }
 
-        private static string ReadArg(string[] args, string flag)
+        private void UpdatePcAutomationAndStateDump(float dt)
         {
-            for (int i = 0; i < args.Length - 1; i++)
+            if (_runtime == null || _launchArgs == null)
             {
-                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
+                return;
             }
 
-            return null;
+            if (_runtime.HasSnapshot)
+            {
+                RoomSnapshotMessage snap = _runtime.LatestSnapshot;
+                if (snap.State != RoomState.Lobby)
+                {
+                    _autoReadySent = false;
+                    _autoStartTriggered = false;
+                }
+                else
+                {
+                    if (_launchArgs.AutoReady && _runtime.Role == LanRuntimeRole.Client && _runtime.IsConnected && !_runtime.LocalReady && !_autoReadySent)
+                    {
+                        _autoReadySent = true;
+                        _runtime.ToggleLocalReady();
+                    }
+
+                    if (_launchArgs.AutoStart && _runtime.Role == LanRuntimeRole.Host && !_autoStartTriggered && snap.Slots.Count >= 2)
+                    {
+                        bool allReady = true;
+                        for (int i = 0; i < snap.Slots.Count; i++)
+                        {
+                            if (!snap.Slots[i].IsHost && !snap.Slots[i].IsBot && !snap.Slots[i].IsReady)
+                            {
+                                allReady = false;
+                                break;
+                            }
+                        }
+
+                        if (allReady)
+                        {
+                            _autoStartTriggered = true;
+                            _runtime.StartMatch();
+                        }
+                    }
+                }
+            }
+
+            if (string.IsNullOrEmpty(_launchArgs.StateFilePath))
+            {
+                return;
+            }
+
+            _stateWriteTimer += dt;
+            if (_stateWriteTimer < 0.25f)
+            {
+                return;
+            }
+
+            _stateWriteTimer = 0f;
+            WriteStateFile(_launchArgs.StateFilePath);
+        }
+
+        private void WriteStateFile(string path)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+
+                string stateName = _runtime.HasSnapshot ? _runtime.LatestSnapshot.State.ToString() : "None";
+                int slotCount = _runtime.HasSnapshot ? _runtime.LatestSnapshot.Slots.Count : 0;
+                int maxPlayers = _runtime.HasSnapshot ? _runtime.LatestSnapshot.MaxPlayers : _config.MaxRoomPlayers;
+                float hp = 0f, maxHp = 0f, px = 0f, pz = 0f, dmg = 0f;
+                int kills = 0;
+                string charId = _runtime.LocalCharacterId;
+                if (TryFindLocalSlot(out SyncedSlotState localSlot))
+                {
+                    hp = localSlot.CurrentHp;
+                    maxHp = localSlot.MaxHp;
+                    px = localSlot.PosX;
+                    pz = localSlot.PosZ;
+                    dmg = localSlot.TotalPlayerDamageDealt;
+                    kills = localSlot.Kills;
+                    charId = localSlot.CharacterId;
+                }
+
+                string json = string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"roomState\":\"{4}\",\"slotCount\":{5},\"maxPlayers\":{6},\"characterId\":\"{7}\",\"hp\":{8:F2},\"maxHp\":{9:F2},\"posX\":{10:F2},\"posZ\":{11:F2},\"kills\":{12},\"dmgDealt\":{13:F2},\"fps\":{14},\"pingMs\":{15}}}",
+                    _runtime.Role,
+                    _localPlayerId,
+                    _displayName.Replace("\"", string.Empty),
+                    _runtime.IsConnected ? "true" : "false",
+                    stateName,
+                    slotCount,
+                    maxPlayers,
+                    charId,
+                    hp,
+                    maxHp,
+                    px,
+                    pz,
+                    kills,
+                    dmg,
+                    _frameTimeTracker.CurrentFps,
+                    _runtime.PingMs
+                );
+                File.WriteAllText(path, json);
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 }

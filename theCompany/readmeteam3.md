@@ -104,6 +104,24 @@ Bee backend4 traceevents:
 PRESERVED: Arena_Team3_Combat.apk (134.86 MB), Arena_Team2_6_LanHotfix.apk (134.81 MB), Arena_Team2_5_LanTest.apk (107.05 MB)
 ```
 
+### Task 3.9: Team 3.2 — Môi trường Test LAN 2 Instance trên PC (Windows Mono + Launcher PowerShell, không build APK)
+**Status:** `[x]` Done
+**Terminal Evidence:** [2026-12-19 21:32]
+```text
+Added: LanLaunchArgs.cs, WindowsTestPlayerBuilder.cs, Tools/Start-LanPcTest.ps1, Tools/Stop-LanPcTest.ps1, Docs/PC_LAN_TEST_GUIDE.md
+Updated: TestArenaController.cs (runInBackground on PC, -lanNoDiscovery, -lanAutoReady/-lanAutoStart/-lanStateFile, R/F5 shortcuts)
+EditMode (post-Windows-build Android settings check): result: Passed | total: 80 | passed: 80 | failed: 0 | skipped: 0
+Report: D:\du an\appandroi\Builds\Tests\20261219-213115-293.xml
+PlayMode (Game.Tests.PlayMode): result: Passed | total: 8 | passed: 8 | failed: 0 | skipped: 0
+  - HostAndClient_FullPcLoop_DuplicateChar_Damage_Rematch_AndReconnect : Passed
+Report: D:\du an\appandroi\Builds\Tests\team3_2_playmode.xml
+Windows Mono build (first-time target switch): Built ArenaPcTest.exe in 873.13s
+Real 2-process smoke test (Start-LanPcTest.ps1 -NoBuild -SmokeTest -HostChar NV02 -ClientChar NV02):
+  [SMOKE CYCLE 1 PASSED] launchToPlaying=12.63s | slots=2/7 | hostChar=NV02 | clientChar=NV02 | hostFps=309 | clientFps=318 | clientPing=163ms
+  [SMOKE CYCLE 2 PASSED] launchToPlaying=12.58s | slots=2/7 | hostChar=NV02 | clientChar=NV02 | hostFps=313 | clientFps=307 | clientPing=114ms
+PC SMOKE EXIT: 0
+```
+
 ---
 
 ## Merge Notes
@@ -118,6 +136,12 @@ PRESERVED: Arena_Team3_Combat.apk (134.86 MB), Arena_Team2_6_LanHotfix.apk (134.
   4. Thêm `FrameTimeTracker` nhẹ (cửa sổ `1.0s`, ngưỡng `34ms`) hiển thị `FPS | Max | Slow | Ping` trên HUD bản Development/Editor.
   5. Ghi nhận hiệu năng build 3.1 (`1955.25s`, nhanh hơn 3.0 là `3103.53s`): `C_Android_arm64` 470 file (`cpu_sum 6637.1s`) và `C_Android_arm32` 470 file (`cpu_sum 6607.2s`) chạy song song chồng lấp `1727.0s` (`[0.8s, 1727.8s]`), Burst ARM `259.0s` + ARM64 `250.0s`, Gradle `50.5s`.
   6. **Chưa xác nhận hết giật trên điện thoại thật** (chủ dự án mới xác nhận bản 3.0 chơi được sau READY/START nhưng Host giật; bản 3.1 giữ trạng thái **Pending** chờ test thực tế).
+- **Team 3.2 (PC 2-instance LAN test env, không build APK Android):**
+  - Đóng gói riêng `Builds/Windows/LanPcTest/ArenaPcTest.exe` (`StandaloneWindows64`, `Mono2x`) — **không** thay đổi cấu hình Android (`AndroidProjectTests` trong 80/80 EditMode xác nhận `IL2CPP` + `ARM64|ARMv7` giữ nguyên).
+  - Launcher `Tools/Start-LanPcTest.ps1` tự kiểm tra SHA-256 fingerprint nguồn để biết khi nào cần build lại, tránh đụng cổng discovery `47777` (`-lanNoDiscovery`), đặt 2 cửa sổ cạnh nhau, hỗ trợ `runInBackground = true`, shortcut `R` (Ready/Start) & `F5` (Rematch), dừng sạch bằng `Tools/Stop-LanPcTest.ps1`.
+  - Thời gian build Windows lần đầu (`873.13s`) do chuyển target `StandaloneWindows64` lần đầu; khởi chạy 2 cửa sổ thực tế tới `[Playing]` chỉ mất **`12.58–12.63s`**.
+  - **Đã sửa lỗi quoting trong `Start-LanPcTest.ps1`** (đường dẫn có khoảng trắng `d:\du an\appandroi\...` trước đó làm không ghi được state file).
+  - Hướng dẫn tiếng Việt đầy đủ tại `Docs/PC_LAN_TEST_GUIDE.md`.
 - **Các hạng mục vật lý CHƯA kiểm chứng (giữ Pending):**
   - Kiểm thử chiến đấu Module 3 (tường, 2 joystick đa điểm, 4 nhân vật trùng mẫu, đánh thường, HP/Kills/Dmg) trên **2 điện thoại Android thật** bằng `Arena_Team3_Combat.apk`.
   - Kiểm thử reconnect 30s trên thiết bị Android thật.
@@ -137,17 +161,18 @@ Date: 2026-12-19
 | TC-304 | Data Integrity | 2 Kiếm sĩ chọn trùng (`A` +1 đạn/+20% dmg/+1.5 range/+1 pierce, `B` giữ gốc); PlayMode UDP thật: Host + Client cùng chọn `NV02`, Ready, Start -> `Playing`, Client `aimTap` bắn trúng Host | Chỉ số độc lập 100%, Host mất HP & `TotalPlayerDamageDealt > 0` đồng bộ UDP thật | Đạt cả EditMode & PlayMode | PASSED | `PLAYMODE EXIT: 0; HostAndClient_DuplicateCharacter_StartMatch_AndCombatDamageSyncsOverUdp: Passed` | Report `team3_1_playmode.xml` |
 | TC-311 | Hotfix SmoothHost | EditMode `HostSmoothnessRegressionTests` (pose Host giữa 20 Hz ticks, `DrainVisualEvents` buffer, `FrameTimeTracker`, `CachedBroadcastEndpointProvider`) + PlayMode `HostLocalPose_UpdatesImmediatelyBetween20HzSnapshots` | Pose cập nhật ngay sau 1 frame (`< 50ms`), cache chỉ resolve 1 lần, tracker báo đúng `Max`/`Slow` | Tất cả đạt, 77/77 EditMode & 7/7 PlayMode | PASSED | `TEST-CORE EXIT: 0 (77/77); PLAYMODE EXIT: 0 (7/7); CS0618=0` | Android 3.1 test thật: Pending |
 | TC-312 | Hotfix APK Verification | `Arena_Team3_1_SmoothHost.apk` dual-ABI (`ARM64` + `ARMv7`), phân tích `backend4.traceevents` | Build thành công `Errors=0`, đủ 2 `libil2cpp.so`, giữ APK cũ 2.5/2.6/3.0 | `135.41 MB`, `DurationSec=1955.25`, 470+470 C++ files chồng lấp `1727.0s` | PASSED | `TEAM3_1 APK BUILD EXIT: 0; Errors=0; Warnings=2; IL2CPP_Libs=arm64-v8a, armeabi-v7a` | Chưa kết luận hết giật trước khi test máy thật |
+| TC-321 | PC LAN Full Loop | EditMode `PcLanLaunchTests` + PlayMode `HostAndClient_FullPcLoop_DuplicateChar_Damage_Rematch_AndReconnect` + post-Windows-build `Test-Core.ps1` | Đọc đúng CLI flags/clamp, 2/7 giữ 5 slot cho Bot, full loop UDP thật (trùng `NV02`, tường, sát thương, rematch, reconnect) và cấu hình Android nguyên vẹn | 80/80 EditMode, 8/8 PlayMode đều Passed | PASSED | `FINAL TEST-CORE EXIT: 0 (80/80); PLAYMODE EXIT: 0 (8/8)` | Không làm AI/EXP/K2 sớm |
+| TC-322 | PC 2-Process Real Launch | `Start-LanPcTest.ps1 -NoBuild -SmokeTest -HostChar NV02 -ClientChar NV02` qua 2 chu kỳ tắt/mở lại | Cả 2 tiến trình OS thật nối UDP `127.0.0.1:7777`, `2/7`, trùng `NV02`, vào `[Playing]`, ID riêng, tắt sạch | Cycle 1: `12.63s` (309/318 FPS); Cycle 2: `12.58s` (313/307 FPS) | PASSED | `PC SMOKE EXIT: 0; SMOKE CYCLE 1 & 2 PASSED` | Chưa test điều khiển thủ công 2 tay & Android 3.1 vẫn Pending |
 
 ### Kết Luận
-**AUTOMATED TEAM 3.1 HOTFIX VERIFIED — PHYSICAL 2-ANDROID RETEST PENDING** — Toàn bộ **6/6 test matrix rows**, **77/77 EditMode**, **7/7 PlayMode**, và **APK Android Team 3.1 SmoothHost** (`IL2CPP`, `ARM64` + `ARMv7`) đều đạt `PASSED` với log terminal thực tế:
+**TEAM 3.1 & 3.2 AUTOMATED + PC 2-PROCESS VERIFIED — ANDROID 3.1 RETEST PENDING** — Toàn bộ **8/8 test matrix rows**, **80/80 EditMode**, **8/8 PlayMode**, **2/2 chu kỳ OS process PC thật** và **APK Android Team 3.1 SmoothHost** (`IL2CPP`, `ARM64` + `ARMv7`) đều đạt `PASSED` với log terminal thực tế:
 ```text
-EDITMODE: 77/77 Passed (failed: 0, skipped: 0) | CS0618=0 | TEST-CORE EXIT: 0
-PLAYMODE: 7/7 Passed (failed: 0, skipped: 0) | PLAYMODE EXIT: 0
+EDITMODE: 80/80 Passed (failed: 0, skipped: 0) | FINAL TEST-CORE EXIT: 0
+PLAYMODE: 8/8 Passed (failed: 0, skipped: 0) | PLAYMODE EXIT: 0
+PC 2-PROCESS SMOKE: 2/2 Cycles Passed (12.63s / 12.58s launchToPlaying, 2/7, NV02/NV02, 307-318 FPS)
 ANDROID TEAM 3.1 APK: Arena_Team3_1_SmoothHost.apk (135.41 MB) | arm64-v8a & armeabi-v7a libil2cpp.so
-BUILD DURATION: 1955.25s (C++ arm64: 470 files, arm32: 470 files, overlap 1727.0s, Burst 259s+250s, Gradle 50.5s)
-PRESERVED APKS: Arena_Team3_Combat.apk (134.86 MB), Arena_Team2_6_LanHotfix.apk (134.81 MB), Arena_Team2_5_LanTest.apk (107.05 MB)
 ```
-*(Kiểm thử trên điện thoại thật bản 3.0 chơi được nhưng Host giật; bản 3.1 giữ trạng thái **Pending** chờ retest. Tự động chuyển sang **Team 3.2** PC 2-instance test env theo chỉ đạo mới.)*
+*(Android 3.1 retest, reconnect vật lý, tải 7 máy thật và review mỹ thuật giữ trạng thái **Pending**. Tự động chuyển sang **Module 4 — EXP, Thẻ bài, K1 & K2** theo lộ trình `ROADMAP_TO_V1.md`.)*
 
 ---
-*Status tổng thể: HOTFIX 3.1 SẴN SÀNG TEST ANDROID — 8/8 tasks tự động (77/77 EditMode, 7/7 PlayMode, APK 3.1 sẵn sàng)*
+*Status tổng thể: HOÀN TẤT TEAM 3.1 & 3.2 — 9/9 tasks tự động (80/80 EditMode, 8/8 PlayMode, PC 2-process 2/2 Passed)*

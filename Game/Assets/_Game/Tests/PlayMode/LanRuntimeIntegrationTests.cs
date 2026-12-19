@@ -273,6 +273,117 @@ namespace Arena.Tests.PlayMode
             Assert.Greater(movedPose.PosX, startPose.PosX, "Host local pose must move immediately before next 20 Hz snapshot.");
         }
 
+        [UnityTest]
+        public IEnumerator HostAndClient_FullPcLoop_DuplicateChar_Damage_Rematch_AndReconnect()
+        {
+            const ushort port = 17776;
+            _host = CreateRuntime("HostPcLoop", out _hostGo);
+            _client = CreateRuntime("ClientPcLoop", out _clientGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+
+            _host.SelectLocalCharacter("NV02");
+            Assert.IsTrue(_host.StartHost(hostId, "HostPC", "PcLoopRoom", 7, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "ClientPC", ep));
+
+            yield return WaitUntilConnected(_client, 5f);
+            Assert.IsTrue(_client.IsConnected);
+            Assert.AreEqual(2, _host.HostSession.Slots.Count);
+            Assert.AreEqual(7, _host.HostSession.MaxPlayers);
+            int originalSlot = _client.LocalSlotIndex;
+            string validToken = _client.SavedReconnectToken;
+
+            _client.SelectLocalCharacter("NV02");
+            yield return new WaitForSecondsRealtime(0.2f);
+            _client.ToggleLocalReady();
+
+            float wait = 0f;
+            while (wait < 2f && !_host.HostSession.FindSlot(clientId).IsReady)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.IsTrue(_host.HostSession.FindSlot(clientId).IsReady);
+            Assert.AreEqual("NV02", _host.HostSession.FindSlot(hostId).CharacterId);
+            Assert.AreEqual("NV02", _host.HostSession.FindSlot(clientId).CharacterId);
+
+            Assert.IsTrue(_host.StartMatch());
+            wait = 0f;
+            while (wait < 6f && _host.HostSession.State != RoomState.Playing)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+            Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(hostId, out var hostC));
+            Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(clientId, out var clientC));
+
+            // Test movement + wall clamping on Host.
+            hostC.SetPosition(-14.2f, 0f);
+            _host.SetMoveInput(1f, 0f);
+            yield return new WaitForSecondsRealtime(0.25f);
+            _host.SetMoveInput(0f, 0f);
+            Assert.IsFalse(_host.Simulation.Map.OverlapsAnyWall(hostC.PosX, hostC.PosZ, 0.54f), "Host must not penetrate wall.");
+
+            // Test ranged damage & HP sync from Client -> Host -> Client snapshot.
+            hostC.SetPosition(0f, 0f);
+            clientC.SetPosition(4f, 0f);
+            float startHp = hostC.CurrentHp;
+            _client.SetAimInput(0f, 0f, aimTap: true);
+
+            wait = 0f;
+            while (wait < 3f && hostC.CurrentHp >= startHp)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.Less(hostC.CurrentHp, startHp);
+            Assert.Greater(clientC.TotalPlayerDamageDealt, 0f);
+
+            // Test Rematch -> Lobby -> reset HP -> Start again -> Playing.
+            Assert.IsTrue(_host.ReturnToLobby());
+            Assert.AreEqual(RoomState.Lobby, _host.HostSession.State);
+            Assert.AreEqual(hostC.MaxHp, hostC.CurrentHp, 0.01f);
+
+            yield return new WaitForSecondsRealtime(0.2f);
+            _client.ToggleLocalReady();
+            wait = 0f;
+            while (wait < 2f && !_host.HostSession.FindSlot(clientId).IsReady)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.IsTrue(_host.StartMatch());
+            wait = 0f;
+            while (wait < 6f && _host.HostSession.State != RoomState.Playing)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+
+            // Test disconnect + valid token reconnect restores exact slot without duplicate avatar.
+            _client.StopSession();
+            yield return new WaitForSecondsRealtime(0.6f);
+            Assert.AreEqual(ConnectionState.ReconnectingBot, _host.HostSession.FindSlot(clientId).ConnectionState);
+
+            _client = CreateRuntime("ClientPcLoopRec", out _clientGo);
+            Assert.IsTrue(_client.StartClient(clientId, "ClientPC", ep, reconnectToken: validToken));
+            yield return WaitUntilConnected(_client, 5f);
+
+            Assert.IsTrue(_client.IsConnected);
+            Assert.AreEqual(originalSlot, _client.LocalSlotIndex);
+            Assert.AreEqual(2, _host.HostSession.Slots.Count);
+            Assert.AreEqual(2, _host.Simulation.ActiveAvatarCount);
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;

@@ -1,0 +1,99 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace Arena.Editor
+{
+    public static class WindowsTestPlayerBuilder
+    {
+        private const string LanTestScenePath = "Assets/_Game/Scenes/TestArena.unity";
+        private const string RelativeOutputExe = "../Builds/Windows/LanPcTest/ArenaPcTest.exe";
+        private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PC LAN Test Player (Windows Mono)")]
+        public static void BuildPcTestPlayer()
+        {
+            if (!File.Exists(LanTestScenePath))
+            {
+                TestArenaSceneBuilder.BuildScene();
+            }
+
+            // Configure Standalone ONLY — never alter Android IL2CPP / ARM64|ARMv7 settings.
+            PlayerSettings.SetScriptingBackend(NamedBuildTarget.Standalone, ScriptingImplementation.Mono2x);
+            PlayerSettings.runInBackground = true;
+            PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
+            PlayerSettings.resizableWindow = true;
+
+            string exePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeOutputExe));
+            string outputDir = Path.GetDirectoryName(exePath);
+            if (!string.IsNullOrEmpty(outputDir))
+            {
+                Directory.CreateDirectory(outputDir);
+            }
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = new[] { LanTestScenePath },
+                locationPathName = exePath,
+                target = BuildTarget.StandaloneWindows64,
+                options = BuildOptions.Development
+            };
+
+            BuildReport report = BuildPipeline.BuildPlayer(options);
+            BuildSummary summary = report.summary;
+
+            Debug.Log(
+                $"[WindowsTestPlayerBuilder] Result={summary.result} Scene={LanTestScenePath} " +
+                $"SizeBytes={summary.totalSize} DurationSec={summary.totalTime.TotalSeconds:F2} " +
+                $"Errors={summary.totalErrors} Warnings={summary.totalWarnings} Output={exePath}"
+            );
+
+            if (summary.result != BuildResult.Succeeded)
+            {
+                throw new InvalidOperationException($"Windows PC test build failed: {summary.result} ({summary.totalErrors} errors).");
+            }
+
+            string stampPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeStampFile));
+            string stampJson = $"{{\"builtUtc\":\"{DateTime.UtcNow:O}\",\"exePath\":\"{exePath.Replace("\\", "\\\\")}\",\"durationSec\":{summary.totalTime.TotalSeconds:F2}}}";
+            File.WriteAllText(stampPath, stampJson);
+        }
+
+        [MenuItem("Arena/Test/Launch 2-Instance PC LAN Test")]
+        public static void LaunchTwoInstancePcTest()
+        {
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, "..", ".."));
+            string exePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeOutputExe));
+            string scriptPath = Path.Combine(projectRoot, "Tools", "Start-LanPcTest.ps1");
+
+            if (!File.Exists(exePath))
+            {
+                EditorUtility.DisplayDialog(
+                    "PC LAN Test Player chưa tồn tại",
+                    "Hãy chạy menu Arena > Test > Build PC LAN Test Player (Windows Mono) trước, hoặc chạy Tools/Start-LanPcTest.ps1 từ terminal.",
+                    "OK"
+                );
+                return;
+            }
+
+            if (!File.Exists(scriptPath))
+            {
+                EditorUtility.DisplayDialog("Thiếu script", $"Không tìm thấy {scriptPath}", "OK");
+                return;
+            }
+
+            var psi = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = $"-ExecutionPolicy Bypass -File \"{scriptPath}\" -NoBuild",
+                UseShellExecute = true,
+                WorkingDirectory = projectRoot
+            };
+            Process.Start(psi);
+        }
+    }
+}

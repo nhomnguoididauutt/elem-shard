@@ -11,17 +11,16 @@ Giữ nguyên các đường dẫn riêng của Codex: `Tools/build_status.py` v
 5. **Tách kiến trúc chuẩn & zero hardcode:** Mọi thông số cân bằng đặt trong `GameConfig` / `ScriptableObject`; không thêm `TODO` hack hay `UnityEngine.Input` cũ (`activeInputHandler: 1`).
 
 ## Trình tự mốc thực thi đến v1.0 nội bộ
-- **Team 3.1 — Smooth Host Hotfix (`[/]` Đang build `task-998`):**
+- **Team 3.1 — Smooth Host Hotfix (`[x]` Đã hoàn tất mã/APK `8bd186d` | Android 3.1 test thật: Pending):**
   - Tách hiển thị pose/aim/đạn cục bộ của Host khỏi nhịp mạng 20 Hz, đồng bộ + camera `LateUpdate`.
   - Cache `GetBroadcastEndpoints` + payload, ngừng quét `NetworkInterface` khi đang trận.
   - Zero-alloc `DrainVisualEvents` + reusable snapshot buffers.
   - `FrameTimeTracker` HUD dev (`FPS | Max | Slow | Ping`).
-  - Xác minh `77/77 EditMode`, `7/7 PlayMode`, APK `Arena_Team3_1_SmoothHost.apk` dual-ABI, thống kê số file C++/ABI + cửa sổ biên dịch song song. Android 3.1 giữ **Pending** (người dùng mới thử 3.0 chơi được nhưng Host giật).
-- **Team 3.2 — Môi trường Test LAN 2 Instance trên PC (không build APK):**
-  - Tận dụng `WindowsStandaloneSupport` (Mono, build nhanh, không IL2CPP/Android overhead) + launcher PowerShell một lệnh (`Tools/Start-LanPcTest.ps1`, `Tools/Stop-LanPcTest.ps1`).
-  - Chạy Host + Client riêng biệt qua UDP loopback thật, tự kiểm tra khi cần build lại Client, hỗ trợ `Application.runInBackground = true`, riêng `PlayerId`, tránh đụng cổng discovery, điều khiển/quan sát rõ 2 cửa sổ.
-  - Test tự động & chạy thử thực tế 2 instance: 2/7, chọn trùng, Ready/Start, di chuyển, tường, sát thương/HP, rematch, reconnect, tắt/mở lại, chừa khung tối đa 7 slot cho Bot (không làm AI/EXP/K2 sớm).
-  - Tài liệu hướng dẫn tiếng Việt (`Docs/PC_LAN_TEST_GUIDE.md`).
+  - Xác minh `77/77 EditMode`, `7/7 PlayMode`, APK `Arena_Team3_1_SmoothHost.apk` (`135.41 MB`) dual-ABI (`1955.25s`, 470+470 C++ files, overlap `1727.0s`).
+- **Team 3.2 — Môi trường Test LAN 2 Instance trên PC (`[x]` Hoàn tất, không build APK):**
+  - `WindowsStandaloneSupport` Mono (`ArenaPcTest.exe`) + `Tools/Start-LanPcTest.ps1` / `Stop-LanPcTest.ps1` + `Docs/PC_LAN_TEST_GUIDE.md`.
+  - `80/80 EditMode`, `8/8 PlayMode`, smoke test 2 chu kỳ OS process thật (`12.63s` & `12.58s` từ khởi chạy tới `[Playing]`, `2/7`, chọn trùng `NV02`, ~307–318 FPS).
+  - Chừa sẵn 7 slot cho Bot ở Module 5; chưa triển khai AI/EXP/K2 sớm.
 - **Module 4 (Team 4) — EXP, Bộ thẻ, K1 & K2 đồng bộ Host:**
   - `ExpOrbTable` (`ExpCap = 250 + 550×N`, `ExpRequired = 40 + 15×(L-1)` từ `GameConfig`, atomic pickup, không trùng).
   - `CardDatabase` SO (5 phẩm chất, `May mắn`/`Tiên tri`, bảo hiểm K2 chu kỳ `6→4`, lõi Legendary `Người hồi quy`, `Kẻ chuyển sinh`, `Kho dự trữ`, `Song tuyển`).
