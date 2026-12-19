@@ -196,7 +196,20 @@ Total=14 Passed=14 Failed=0 Skipped=0
 Log_NRE_or_Overflow=0 CS0618=0
 ```
 
-### 4. Hạng mục giữ trạng thái Pending
-- `UX-004` (thao tác thả-cast/hủy K2, ngắm K2 PC, preview self-aura) — chờ người dùng chốt thiết kế.
-- Kiểm thử camera QR trực tiếp trên thiết bị Android thật (`WebCamTexture` + quyền Android runtime).
-- Build lại Android APK RC mới & nghiệm thu thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM, cảm giác Boss/Bot thử nghiệm, rung/camera).
+### 4. Gói Nâng Cấp Đồ Họa, UI Tiếng Việt & Ổn Định PC (`09151eb` → `5e47265` — Chưa Build APK)
+- **Đã hoàn tất & kiểm chứng trên PC:**
+  - Tạo hình 3D low-poly rõ nét từ góc nhìn 90° cho `NV01–NV04`, `Boss Golem`, vũ khí (`LowPolyVisualFactory.cs`) + tích hợp đủ **56 icon PNG** (`Game/Assets/Resources/ArenaIcons/*.png`, `ArenaIconRegistry.cs`).
+  - Hiệu ứng chiến đấu 8 hệ (`ElementalVfxProfile.cs`), bản đồ Bước 5.3 (sàn lát nhẹ, tường vát cạnh, tinh thể EXP, tim 2 thùy, tế đàn 3 tầng) và hoạt ảnh nhân vật Bước 5.2 (`ProceduralCharacterAnimator.cs`).
+  - Hoàn thiện HUD & UI tiếng Việt trên `MainMenu`, `Settings`, `Lobby`, `Find LAN` (che mật khẩu `*`, 0 rò rỉ log), `CardOffer` (1280×720 & 1600×720), `Results` (cô lập nền che mờ, bỏ nút trùng) & `Rematch`.
+  - Đồng bộ `Arena.K2ChainSync` per-client qua UDP với `SyncVersion` đơn điệu, chống gửi lặp FNV-1a, `ReliableFragmentedSequenced` cho chuỗi dài, không cắt 1024 lá.
+```text
+# Tổng kết kiểm chứng tự động PC (5e47265)
+EditMode : 129/129 PASSED (Builds/Tests/20261220-021457-592.xml)
+PlayMode : 19/19 PASSED, Log_NRE_or_Overflow=0, PasswordLeakInLog=0 (Builds/Tests/team6c_cardflow_playmode.xml)
+Perf 7-slot (mô phỏng 4s -nographics, KHÔNG suy ra FPS Android): AvgFrameMs=0.70 | P95FrameMs=0.97 | AvgRttMs=3
+PC 2-Instance Smoke (NV03 vs NV01): 2/2 PASSED (hostFps=60 | clientFps=60 | clientPing=129ms/133ms)
+```
+
+### 5. Hạng mục giữ trạng thái Pending (Chưa thử Android / Chờ quyết định mở)
+- **Quyết định thiết kế đang mở (chờ người dùng chốt):** `UX-004` (thao tác thả-cast/hủy K2 mobile, ngắm K2 PC, preview self-aura), duyệt bộ thông số Boss & Bot thử nghiệm trong `GameConfig`.
+- **Android thực nghiệm (chưa thử):** Build lại APK RC mới và kiểm thử thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM/60m, camera QR `WebCamTexture` + quyền runtime, rung phản hồi, Wi-Fi reconnect 30s, tối ưu Release `< 100 MB`).

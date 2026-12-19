@@ -74,8 +74,8 @@ appandroi/
 │           ├── [x] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow Bootstrap->MainMenu->TestArena, -lanMode auto-redirect)
 │           ├── [x] Scenes/ (Bootstrap.unity, MainMenu.unity, TestArena.unity URP Unlit + EditorBuildSettings)
 │           └── Tests/
-│               ├── [x] EditMode/ (Done: 123/123 Passed, 0 CS0618 — gồm 6C-QR-Camera decoder/gate, UX-004 preview model & UX-003/005/006/007/008)
-│               ├── [x] PlayMode/ (Done: 14/14 Passed, 0 NRE/Overflow — gồm PrivateHearts isolation & MainMenu<->TestArena nav)
+│               ├── [x] EditMode/ (Done: 129/129 Passed — gồm 6C, UX-003/005/006/007/008, QR offline, K2 preview, low-poly/VFX/anim)
+│               ├── [x] PlayMode/ (Done: 19/19 Passed, 0 NRE/Overflow — gồm PrivateHearts, K2ChainSync, Rematch, CardOffer, Password no-leak, 7-slot nographics)
 │               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + PC 2-Process Smoke 2/2 60FPS 0 NRE + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: test bản 6C/UX trên 2-7 Android thật, Reconnect thật, camera QR)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
 ├── [/] Builds/ (Done: Android Minimal/2.5/2.6/3.0/3.1 + Arena_v1_0_0_rc1.apk 135.12MB 3-scene dual-ABI + Windows PC LAN Test ArenaPcTest.exe mới | Pending: build APK RC mới sau 6C/UX, test 2-7 Android thật & tối ưu Release <100 MB)
