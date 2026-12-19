@@ -43,12 +43,14 @@ namespace Arena.Networking.Unity
         private sealed class AvatarView
         {
             public GameObject Root;
+            public Transform VisualRig;
             public Renderer BodyRenderer;
             public GameObject SelfRing;
             public Transform FacingPivot;
             public string CharacterId;
             public Color BaseColor;
             public RemotePoseInterpolator Interpolator;
+            public ProceduralAnimState AnimState;
         }
 
         private sealed class ActiveVfxInstance
@@ -1706,10 +1708,31 @@ namespace Arena.Networking.Unity
                     view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
                 }
 
+                ProceduralAnimPose animPose = ProceduralCharacterAnimator.Step(
+                    ref view.AnimState,
+                    slot.PosX,
+                    slot.PosZ,
+                    slot.CurrentHp,
+                    slot.K1Cooldown,
+                    slot.K2Cooldown,
+                    Time.deltaTime);
+
+                if (view.VisualRig != null)
+                {
+                    view.VisualRig.localPosition = animPose.LocalOffset;
+                    view.VisualRig.localScale = animPose.LocalScale;
+                    view.VisualRig.localRotation = Quaternion.Euler(animPose.PitchTiltDeg, 0f, 0f);
+                }
+
+                if (view.BodyRenderer != null && animPose.HitFlashAmount > 0.01f)
+                {
+                    SetRendererColor(view.BodyRenderer, Color.Lerp(view.BaseColor, Color.white, animPose.HitFlashAmount * 0.75f));
+                }
+
                 if (view.FacingPivot != null && ((slot.AimX * slot.AimX) + (slot.AimZ * slot.AimZ)) > 0.01f)
                 {
                     float yawDeg = Mathf.Atan2(slot.AimX, slot.AimZ) * Mathf.Rad2Deg;
-                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg + animPose.WeaponSwingDeg, 0f);
                 }
 
                 bool isEliminated = slot.LifeState == (byte)LifeState.Eliminated;
@@ -2189,7 +2212,7 @@ namespace Arena.Networking.Unity
             Material sharedMat = ResolveAvatarMaterial();
             CharacterDefinition charDef = CharacterCatalog.GetOrDefault(slot.CharacterId, null, out _);
 
-            LowPolyVisualFactory.CreateCharacterSilhouette(charDef.Id, root.transform, sharedMat, SetRendererColor, out Renderer bodyRenderer);
+            GameObject visualRig = LowPolyVisualFactory.CreateCharacterSilhouette(charDef.Id, root.transform, sharedMat, SetRendererColor, out Renderer bodyRenderer);
 
             var facingPivot = new GameObject("FacingPivot");
             facingPivot.transform.SetParent(root.transform, false);
@@ -2214,6 +2237,7 @@ namespace Arena.Networking.Unity
             var view = new AvatarView
             {
                 Root = root,
+                VisualRig = visualRig != null ? visualRig.transform : null,
                 BodyRenderer = bodyRenderer,
                 SelfRing = selfRing,
                 FacingPivot = facingPivot.transform,

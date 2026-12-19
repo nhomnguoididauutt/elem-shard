@@ -695,6 +695,30 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void VisualUpgrade_ProceduralCharacterAnimator_RespondsToMoveAttackAndHit_WithoutMovingSimulationRoot()
+        {
+            var anim = new ProceduralAnimState();
+            ProceduralAnimPose initPose = ProceduralCharacterAnimator.Step(ref anim, 0f, 0f, 100f, 0f, 0f, 0.05f);
+            Assert.AreEqual(Vector3.zero, initPose.LocalOffset);
+            Assert.AreEqual(0f, initPose.PitchTiltDeg, 0.01f);
+
+            // Moving triggers walk-bob and forward pitch tilt.
+            ProceduralAnimPose movePose = ProceduralCharacterAnimator.Step(ref anim, 0.35f, 0f, 100f, 0f, 0f, 0.05f);
+            Assert.Greater(movePose.PitchTiltDeg, 0f, "Moving must apply subtle forward tilt.");
+            Assert.Greater(movePose.LocalOffset.y, 0f, "Moving must apply vertical walk-bob.");
+
+            // Casting K1/K2 triggers attack lunge + weapon swing.
+            ProceduralAnimPose atkPose = ProceduralCharacterAnimator.Step(ref anim, 0.35f, 0f, 100f, 5f, 0f, 0.05f);
+            Assert.Greater(atkPose.LocalOffset.z, 0f, "Attacking must apply forward lunge visual offset.");
+            Assert.Greater(atkPose.WeaponSwingDeg, 0f, "Attacking must swing weapon pivot.");
+
+            // Taking damage triggers hit-flash + squash/stretch recoil.
+            ProceduralAnimPose hitPose = ProceduralCharacterAnimator.Step(ref anim, 0.35f, 0f, 80f, 4.95f, 0f, 0.05f);
+            Assert.Greater(hitPose.HitFlashAmount, 0.5f, "Taking damage must trigger hit flash.");
+            Assert.Greater(hitPose.LocalScale.x, 1f, "Taking damage must apply squash/stretch recoil.");
+        }
+
+        [Test]
         public void Milestone6C_QrOfflineCamera_OffCenterWithLobbyClutter_LightingVariants_AndMisdecodeSafety()
         {
             var payload = new RoomQrPayload("192.168.1.99", 7777, "lobby-qr-99", "0.1.0", hasPassword: false);
