@@ -63,6 +63,8 @@ namespace Arena.Networking.Unity
         private readonly List<SyncedHeartState> _localPrivateHearts = new List<SyncedHeartState>(8);
         private readonly List<SyncedK2ChainEntry> _localSyncedK2Chain = new List<SyncedK2ChainEntry>(16);
         private readonly Dictionary<ulong, ulong> _lastSentK2ChainHash = new Dictionary<ulong, ulong>(8);
+        private uint _hostK2ChainSyncVersion;
+        private uint _clientLastAcceptedK2ChainVersion;
         private readonly Dictionary<uint, ExpOrbRecord> _sentOrbSnapshot = new Dictionary<uint, ExpOrbRecord>(200);
         private readonly List<uint> _deltaRemovedBuffer = new List<uint>(16);
         private readonly List<ExpOrbRecord> _deltaAddedBuffer = new List<ExpOrbRecord>(16);
@@ -556,6 +558,8 @@ namespace Arena.Networking.Unity
             _localSyncedK2Chain.Clear();
             _lastSentK2ChainHash.Clear();
             K2ChainSyncMessagesSent = 0;
+            _hostK2ChainSyncVersion = 0u;
+            _clientLastAcceptedK2ChainVersion = 0u;
             HasWorldProps = false;
             LatestWorldProps = default;
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
@@ -739,6 +743,8 @@ namespace Arena.Networking.Unity
             _localSyncedK2Chain.Clear();
             _lastSentK2ChainHash.Clear();
             K2ChainSyncMessagesSent = 0;
+            _hostK2ChainSyncVersion = 0u;
+            _clientLastAcceptedK2ChainVersion = 0u;
             _sentOrbSnapshot.Clear();
             _projectileAssembler.Reset();
             _projectileTickSeq = 0u;
@@ -845,6 +851,8 @@ namespace Arena.Networking.Unity
             _localSyncedK2Chain.Clear();
             _lastSentK2ChainHash.Clear();
             K2ChainSyncMessagesSent = 0;
+            _hostK2ChainSyncVersion = 0u;
+            _clientLastAcceptedK2ChainVersion = 0u;
                         _sentOrbSnapshot.Clear();
                         HasWorldProps = false;
                         LatestWorldProps = default;
@@ -1536,6 +1544,8 @@ namespace Arena.Networking.Unity
             _localSyncedK2Chain.Clear();
             _lastSentK2ChainHash.Clear();
             K2ChainSyncMessagesSent = 0;
+            _hostK2ChainSyncVersion = 0u;
+            _clientLastAcceptedK2ChainVersion = 0u;
             for (int i = 0; i < hostMsg.Hearts.Count; i++)
             {
                 _localPrivateHearts.Add(hostMsg.Hearts[i]);
@@ -1584,15 +1594,17 @@ namespace Arena.Networking.Unity
 
         private void SendK2ChainToClient(ulong clientId, PlayerId ownerId, bool forceSend)
         {
-            SyncedK2ChainMessage msg = _simulation.BuildK2ChainForPlayer(ownerId);
-            ulong hash = ComputeK2ChainHash(msg);
+            SyncedK2ChainMessage preview = _simulation.BuildK2ChainForPlayer(ownerId);
+            ulong hash = ComputeK2ChainHash(preview);
             if (!forceSend && _lastSentK2ChainHash.TryGetValue(clientId, out ulong prevHash) && prevHash == hash)
             {
                 return;
             }
 
             _lastSentK2ChainHash[clientId] = hash;
-            byte[] payload = K2ChainSyncCodec.Encode(msg);
+            _hostK2ChainSyncVersion++;
+            var versionedMsg = new SyncedK2ChainMessage(preview.OwnerPlayerId, preview.Entries, _hostK2ChainSyncVersion);
+            byte[] payload = K2ChainSyncCodec.Encode(versionedMsg);
             NetworkDelivery delivery = payload.Length > 1000
                 ? NetworkDelivery.ReliableFragmentedSequenced
                 : NetworkDelivery.ReliableSequenced;
@@ -1633,6 +1645,11 @@ namespace Arena.Networking.Unity
             }
 
             if (msg.OwnerPlayerId != LocalPlayerId)
+            {
+                return;
+            }
+
+            if (!K2ChainSyncCodec.TryAcceptInOrder(msg, ref _clientLastAcceptedK2ChainVersion))
             {
                 return;
             }

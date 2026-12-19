@@ -382,11 +382,11 @@ namespace Arena.Networking
             return new SyncedPrivateHeartsMessage(playerId, collected, _config.HeartsRequired, synced);
         }
 
-        public SyncedK2ChainMessage BuildK2ChainForPlayer(PlayerId playerId)
+        public SyncedK2ChainMessage BuildK2ChainForPlayer(PlayerId playerId, uint syncVersion = 0u)
         {
             if (!_combat.TryGetCombatant(playerId, out CombatantState c) || c.K2Chain == null)
             {
-                return new SyncedK2ChainMessage(playerId, Array.Empty<SyncedK2ChainEntry>());
+                return new SyncedK2ChainMessage(playerId, Array.Empty<SyncedK2ChainEntry>(), syncVersion);
             }
 
             IReadOnlyList<K2ChainEntry> src = c.K2Chain.Entries;
@@ -397,7 +397,7 @@ namespace Arena.Networking
                 entries.Add(new SyncedK2ChainEntry(e.EntryId, e.Card.Id, e.IsPlayerChosen));
             }
 
-            return new SyncedK2ChainMessage(playerId, entries);
+            return new SyncedK2ChainMessage(playerId, entries, syncVersion);
         }
 
         public void TickBots(RoomSession session, float dt)

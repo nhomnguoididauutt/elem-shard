@@ -554,11 +554,32 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(120, dec120.Entries.Count);
             Assert.AreEqual(219u, dec120.Entries[119].EntryId);
 
-            byte[] bytesEmpty = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, Array.Empty<SyncedK2ChainEntry>()));
+            byte[] bytesEmpty = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, Array.Empty<SyncedK2ChainEntry>(), syncVersion: 5u));
             Assert.IsTrue(K2ChainSyncCodec.TryDecode(bytesEmpty, out SyncedK2ChainMessage decEmpty));
             Assert.AreEqual(0, decEmpty.Entries.Count);
+            Assert.AreEqual(5u, decEmpty.SyncVersion);
 
-            TestContext.Out.WriteLine($"[K2ChainSyncCodec] 0_entries={bytesEmpty.Length}B | 70_entries={bytes70.Length}B | 120_entries={bytes120.Length}B");
+            // 9. Out-of-order cross-channel protection: newer empty reset (v5) arrives before stale 70-card packet (v4) -> v4 rejected.
+            byte[] bytes70Stale = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, list70, syncVersion: 4u));
+            Assert.IsTrue(K2ChainSyncCodec.TryDecode(bytes70Stale, out SyncedK2ChainMessage dec70Stale));
+            uint acceptedVersion = 0u;
+            Assert.IsTrue(K2ChainSyncCodec.TryAcceptInOrder(decEmpty, ref acceptedVersion), "Newer reset packet (v5) must be accepted.");
+            Assert.AreEqual(5u, acceptedVersion);
+            Assert.IsFalse(K2ChainSyncCodec.TryAcceptInOrder(dec70Stale, ref acceptedVersion), "Stale fragmented packet (v4) must be rejected after reset (v5).");
+            Assert.AreEqual(5u, acceptedVersion);
+
+            // 10. No silent truncation above 1024 entries (1050 entries roundtrip intact).
+            var list1050 = new List<SyncedK2ChainEntry>(1050);
+            for (int i = 0; i < 1050; i++)
+            {
+                list1050.Add(new SyncedK2ChainEntry((uint)(i + 1), "K2_FIREBALL", true));
+            }
+            byte[] bytes1050 = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, list1050, syncVersion: 6u));
+            Assert.IsTrue(K2ChainSyncCodec.TryDecode(bytes1050, out SyncedK2ChainMessage dec1050));
+            Assert.AreEqual(1050, dec1050.Entries.Count, "K2ChainSyncCodec must NOT silently truncate above 1024 entries.");
+            Assert.AreEqual(1050u, dec1050.Entries[1049].EntryId);
+
+            TestContext.Out.WriteLine($"[K2ChainSyncCodec] 0_entries={bytesEmpty.Length}B | 70_entries={bytes70.Length}B | 120_entries={bytes120.Length}B | 1050_entries={bytes1050.Length}B");
         }
 
         [Test]

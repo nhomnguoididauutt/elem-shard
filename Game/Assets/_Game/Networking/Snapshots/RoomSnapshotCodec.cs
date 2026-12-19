@@ -1130,26 +1130,43 @@ namespace Arena.Networking
     public sealed class SyncedK2ChainMessage
     {
         public PlayerId OwnerPlayerId { get; }
+        public uint SyncVersion { get; }
         public IReadOnlyList<SyncedK2ChainEntry> Entries { get; }
 
-        public SyncedK2ChainMessage(PlayerId ownerPlayerId, IReadOnlyList<SyncedK2ChainEntry> entries)
+        public SyncedK2ChainMessage(PlayerId ownerPlayerId, IReadOnlyList<SyncedK2ChainEntry> entries, uint syncVersion = 0u)
         {
             OwnerPlayerId = ownerPlayerId;
+            SyncVersion = syncVersion;
             Entries = entries ?? Array.Empty<SyncedK2ChainEntry>();
         }
     }
 
     public static class K2ChainSyncCodec
     {
-        public const int MaxSyncedEntries = 1024;
+        public static bool TryAcceptInOrder(SyncedK2ChainMessage msg, ref uint lastAcceptedVersion)
+        {
+            if (msg == null) return false;
+            if (msg.SyncVersion != 0u && msg.SyncVersion <= lastAcceptedVersion)
+            {
+                return false;
+            }
+
+            if (msg.SyncVersion != 0u)
+            {
+                lastAcceptedVersion = msg.SyncVersion;
+            }
+
+            return true;
+        }
 
         public static byte[] Encode(SyncedK2ChainMessage msg)
         {
-            int count = msg?.Entries != null ? Math.Min(msg.Entries.Count, MaxSyncedEntries) : 0;
-            using var stream = new MemoryStream(40 + (count * 20));
+            int count = msg?.Entries != null ? msg.Entries.Count : 0;
+            using var stream = new MemoryStream(44 + (count * 20));
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
             writer.Write(msg != null ? msg.OwnerPlayerId.ToString() : string.Empty);
-            writer.Write((ushort)count);
+            writer.Write(msg != null ? msg.SyncVersion : 0u);
+            writer.Write(count);
             for (int i = 0; i < count; i++)
             {
                 SyncedK2ChainEntry e = msg.Entries[i];
@@ -1165,7 +1182,7 @@ namespace Arena.Networking
         public static bool TryDecode(byte[] payload, out SyncedK2ChainMessage msg)
         {
             msg = null;
-            if (payload == null || payload.Length < 3) return false;
+            if (payload == null || payload.Length < 9) return false;
 
             try
             {
@@ -1173,8 +1190,9 @@ namespace Arena.Networking
                 using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
                 string rawId = reader.ReadString();
                 if (!PlayerId.TryParse(rawId, out PlayerId ownerId)) return false;
-                int count = reader.ReadUInt16();
-                if (count > MaxSyncedEntries) return false;
+                uint syncVersion = reader.ReadUInt32();
+                int count = reader.ReadInt32();
+                if (count < 0 || count > 100000) return false;
                 var entries = new List<SyncedK2ChainEntry>(count);
                 for (int i = 0; i < count; i++)
                 {
@@ -1184,7 +1202,7 @@ namespace Arena.Networking
                     entries.Add(new SyncedK2ChainEntry(entryId, cardId, isPlayerChosen));
                 }
 
-                msg = new SyncedK2ChainMessage(ownerId, entries);
+                msg = new SyncedK2ChainMessage(ownerId, entries, syncVersion);
                 return true;
             }
             catch (EndOfStreamException) { return false; }
