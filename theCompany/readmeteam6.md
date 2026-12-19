@@ -74,6 +74,19 @@ Module6PresentationAndStressTests.Stress_ST002_ST005_ST010_SevenDuplicateMages_T
   - ST-010: 1200 fast-forward bot/combat ticks (0 NaN PosX/PosZ/CurrentHp, 0 exceptions)
 ```
 
+### Task 6.7: Đóng gói APK Nội Bộ `Arena_v1_0_0_rc1.apk` (3 Scene, IL2CPP Dual-ABI) & Hồi Quy Sau Build
+**Status:** `[x]` Done
+**Terminal Evidence:** [2026-12-19 23:30]
+```text
+[AndroidBuildBuilder] Result=Succeeded Scenes=Assets/_Game/Scenes/Bootstrap.unity,Assets/_Game/Scenes/MainMenu.unity,Assets/_Game/Scenes/TestArena.unity
+Output: D:\du an\appandroi\Builds\Android\Development\Arena_v1_0_0_rc1.apk (141,683,082 bytes / 135.12 MB)
+DurationSec=3495.61 | Errors=0 | Warnings=8 | Log: Builds/Reports/android_v1_0_0_rc1_build.log
+APK contents verified: lib/arm64-v8a/libil2cpp.so=True | lib/armeabi-v7a/libil2cpp.so=True | AndroidManifest.xml=True
+All 5 prior APKs preserved untouched.
+Post-Android-build EditMode (Tools\Test-Core.ps1): result: Passed | total: 112 | passed: 112 | failed: 0 | skipped: 0
+Report: D:\du an\appandroi\Builds\Tests\20261219-232855-085.xml
+```
+
 ---
 
 ## Merge Notes
@@ -81,7 +94,12 @@ Module6PresentationAndStressTests.Stress_ST002_ST005_ST010_SevenDuplicateMages_T
 - Tách sạch đồ thị assembly (`Game.Presentation` độc lập với `Game.Networking.Unity`, cầu nối `PendingSceneLaunch` trong `Game.Presentation`), 0 circular dependency.
 - Smoke test 3 scene trên PC cho thấy `hostFps=60 | clientFps=60` (từ `59–60 FPS`), chứng minh `Bootstrap.unity` đã chạy đầu tiên, nạp `SaveSettings` (`FpsCap=60`), phát hiện `-lanMode` và tự chuyển thẳng vào `TestArena.unity`.
 - Ghi nhận đầy đủ nguồn và giấy phép trong `Docs/THIRD_PARTY_LICENSES.md` (100% first-party/Unity official, 0 asset trả phí).
-- **Chưa build APK Android ở mốc 6A** — sẽ gom toàn bộ Modules 1–6A vào **1 lần build nội bộ `Arena_v1_0_0_rc1.apk` ở Milestone 6B**.
+- **Chưa nối runtime (ghi rõ Pending — chuyển sang Milestone 6C theo review `b421076` của Codex, KHÔNG quảng cáo trước):**
+  1. Quét QR bằng camera thật (`WebCamTexture` + decoder + fallback `ERR_CAMERA_PERMISSION_DENIED`) — RC1 mới có tạo QR `Texture2D`, sao chép và dán chuỗi payload kèm hộp mật khẩu.
+  2. Áp dụng thực tế `JoystickSensitivity`, `ButtonScale`, `VibrationEnabled`, `QualityLevel` vào `TestArenaController` (mới lưu/đọc JSON, áp dụng `FpsCap` và shadows).
+  3. Nối `ClientMotionPredictor` vào di chuyển Client cục bộ và `VfxRingPool` vào spawning VFX thực tế (mới có unit test).
+  4. Nối 5/10 nhóm SFX còn lại (`BasicRanged`, `ExpPickup`, `LevelUp`, `BossSpawn`, `Revive` — đã nối `BasicMelee`, `HitImpact`, `K1Cast`, `K2Cast`, `UiClick`).
+- **Đã hoàn tất đóng gói APK nội bộ `Arena_v1_0_0_rc1.apk`** (`135.12 MB`, dual-ABI, 3 scene, không ký phát hành, không push). Xem `Docs/RELEASE_CANDIDATE_V1_0_0_RC1.md`.
 - **Giữ nguyên Pending trên thiết bị Android thật:** đo FPS/RAM/60 phút trên Galaxy A12, tải 7 điện thoại thật, Wi-Fi reconnect 30s thật, cảm ứng UI Module 4–6, camera quét QR thật, RTT steady-state (`109–114 ms` trên PC loopback là mẫu khởi động), và đánh giá mỹ thuật/âm thanh từ chủ dự án.
 
 ## QA Verification

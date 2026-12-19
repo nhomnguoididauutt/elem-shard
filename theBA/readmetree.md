@@ -78,4 +78,4 @@ appandroi/
 │               ├── [x] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose + FullPcLoop + Mod4 EXP/Card/K1-Client/K2 + 4p/7p Fragmented EXP/Boss/Reconnect/DevHostOnly 10/10)
 │               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + PC 2-Process Smoke 2/2 + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: Retest Host mượt Team 3.1 trên 2 Android thật, Reconnect thật, tải 7 máy thật, QR Join)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
-└── [/] Builds/ (Done: Android Minimal/2.5/2.6/3.0/3.1 + Windows PC LAN Test ArenaPcTest.exe | Pending: retest 3.1 trên 2 Android thật & tối ưu Release <100 MB)
+└── [/] Builds/ (Done: Android Minimal/2.5/2.6/3.0/3.1 + Arena_v1_0_0_rc1.apk 135.12MB 3-scene dual-ABI + Windows PC LAN Test ArenaPcTest.exe | Pending: 6C runtime wiring, test RC1 trên 2-7 Android thật & tối ưu Release <100 MB)

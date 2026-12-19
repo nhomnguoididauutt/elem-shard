@@ -16,6 +16,7 @@ namespace Arena.Editor
         private const string RelativeLanHotfixApk = "../Builds/Android/Development/Arena_Team2_6_LanHotfix.apk";
         private const string RelativeTeam3CombatApk = "../Builds/Android/Development/Arena_Team3_Combat.apk";
         private const string RelativeTeam3_1SmoothHostApk = "../Builds/Android/Development/Arena_Team3_1_SmoothHost.apk";
+        private const string RelativeInternalRc1Apk = "../Builds/Android/Development/Arena_v1_0_0_rc1.apk";
 
         [MenuItem("Arena/Build/Build Minimal Android APK")]
         public static void BuildMinimalApk()
@@ -55,7 +56,27 @@ namespace Arena.Editor
             BuildApkInternal(LanTestScenePath, RelativeTeam3_1SmoothHostApk);
         }
 
+        [MenuItem("Arena/Build/Build Internal RC v1.0.0-rc1 Android APK")]
+        public static void BuildInternalRc1Apk()
+        {
+            GameSceneFlowBuilder.BuildAllScenes();
+            BuildApkInternal(
+                new[]
+                {
+                    GameSceneFlowBuilder.BootstrapScenePath,
+                    GameSceneFlowBuilder.MainMenuScenePath,
+                    LanTestScenePath
+                },
+                RelativeInternalRc1Apk
+            );
+        }
+
         private static void BuildApkInternal(string scenePath, string relativeOutputApk)
+        {
+            BuildApkInternal(new[] { scenePath }, relativeOutputApk);
+        }
+
+        private static void BuildApkInternal(string[] scenePaths, string relativeOutputApk)
         {
             ProjectSettingsConfigurator.ApplyDefaults();
 
@@ -82,7 +103,7 @@ namespace Arena.Editor
 
             var options = new BuildPlayerOptions
             {
-                scenes = new[] { scenePath },
+                scenes = scenePaths,
                 locationPathName = apkPath,
                 target = BuildTarget.Android,
                 options = BuildOptions.Development
@@ -92,7 +113,7 @@ namespace Arena.Editor
             BuildSummary summary = report.summary;
 
             Debug.Log(
-                $"[AndroidBuildBuilder] Result={summary.result} Scene={scenePath} SizeBytes={summary.totalSize} " +
+                $"[AndroidBuildBuilder] Result={summary.result} Scenes={string.Join(",", scenePaths)} SizeBytes={summary.totalSize} " +
                 $"DurationSec={summary.totalTime.TotalSeconds:F2} Errors={summary.totalErrors} " +
                 $"Warnings={summary.totalWarnings} Output={apkPath}"
             );

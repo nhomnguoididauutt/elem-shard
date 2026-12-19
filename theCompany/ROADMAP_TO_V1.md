@@ -45,9 +45,17 @@ Giữ nguyên các đường dẫn riêng của Codex: `Tools/build_status.py` v
   - `LowPolyVisualFactory` (`< 300 tris`/nhân vật, bóng giả phẳng, Boss Golem đội vương miện) + `ProceduralSfxBank`/`AudioManager` (10 nhóm SFX PCM nội bộ) + `Docs/THIRD_PARTY_LICENSES.md`.
   - Scene flow đầy đủ: `Bootstrap.unity` → `MainMenu.unity` (Chơi đơn `1+6 Bot` / Tạo phòng LAN + QR / Tham gia LAN / Cài đặt) → `TestArena.unity` (tự chuyển `-lanMode` cho test PC).
   - Stress tests tự động `ST-002/003`, `ST-005`, `ST-010`: **`112/112 EditMode`**, **`12/12 PlayMode`** (`0 OverflowException`), 3-scene Windows Mono rebuild **`118.57s`**, PC 2-process smoke `2/2` (`FinalDuel`, `60 FPS` cap hoạt động thật).
-- **Milestone 6B — Batched Internal RC APK (`Arena_v1_0_0_rc1.apk`) & Bàn giao v1.0 nội bộ:**
-  - Gom toàn bộ Modules 1–6A vào **1 lần build Android dual-ABI** duy nhất (không ký phát hành, không push).
-  - Giữ nguyên Pending kiểm thử thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM/60m, RTT steady-state, Wi-Fi reconnect 30s, review mỹ thuật).
+- **Milestone 6B — Batched Internal RC APK (`Arena_v1_0_0_rc1.apk`) (`[x]` Đã đóng gói nội bộ, không ký phát hành, không push):**
+  - `Builds/Android/Development/Arena_v1_0_0_rc1.apk` (`141,683,082` bytes / `135.12 MB`), `DurationSec=3495.61s`, `Errors=0`, `Warnings=8`.
+  - Đủ 3 scene đúng thứ tự: `Bootstrap.unity` → `MainMenu.unity` → `TestArena.unity` (mở trực tiếp trên Android luôn vào `MainMenu`).
+  - Xác minh đủ dual-ABI (`lib/arm64-v8a/libil2cpp.so`, `lib/armeabi-v7a/libil2cpp.so`) + `AndroidManifest.xml`; giữ nguyên 5 APK cũ.
+  - Post-Android-build EditMode: **`112/112 Passed`** (`20261219-232855-085.xml`). Tài liệu bàn giao: `Docs/RELEASE_CANDIDATE_V1_0_0_RC1.md`.
+- **Milestone 6C — Nối Runtime Còn Lại (theo review `b421076` của Codex — Pending):**
+  - Camera quét QR thật + decoder từ ảnh mã + fallback IP khi `ERR_CAMERA_PERMISSION_DENIED`; sửa nhãn nút `MainMenu` cho đúng tính năng thực.
+  - Áp dụng thực tế `JoystickSensitivity`, `ButtonScale`, `VibrationEnabled`, `QualityLevel` vào `TestArenaController` và kiểm tra sau khởi động lại.
+  - Nối `ClientMotionPredictor` (sát tường + sửa sai sau reconnect) và `VfxRingPool` (trả pool khi `Rematch`).
+  - Nối đủ 5/10 nhóm SFX còn lại (`BasicRanged`, `ExpPickup`, `LevelUp`, `BossSpawn`, `Revive`) và chống phát lặp khi nhận snapshot trùng.
+  - Giữ nguyên Pending kiểm thử thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM/60m, RTT steady-state, Wi-Fi reconnect 30s, camera/rung, review mỹ thuật).
 
 ## Quyết định kỹ thuật / tạm cân bằng đã được Codex phân xử (2026-12-19 — để người dùng review sau)
 1. **8 hệ & 4 cặp tương khắc K2 (theo BA 4.3):** `Hỏa↔Băng`, `Lôi↔Phong`, `Độc↔Thổ`, `Ánh sáng↔Bóng tối`. Ánh xạ thẻ `Mộc → Độc`, `Quang → Ánh sáng`, `Ám → Bóng tối` (không tạo thêm hệ).
