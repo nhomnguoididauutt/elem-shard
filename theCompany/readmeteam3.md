@@ -85,6 +85,25 @@ APK26_Exists=True (134.81 MB) | APK25_Exists=True (107.05 MB)
 Build breakdown: Burst ARM=276.7s, Burst ARM64=280.7s, Bee backend4 (IL2CPP+Burst)=47m43s, Gradle=62.8s
 ```
 
+### Task 3.8: Team 3.1 Hotfix (Tách pose/camera Host sang LateUpdate, cache broadcast/IP, zero-alloc visual events, dev FrameTimeTracker HUD)
+**Status:** `[x]` Done
+**Terminal Evidence:** [2026-12-19 21:08]
+```text
+EditMode (Tools\Test-Core.ps1): result: Passed | total: 77 | passed: 77 | failed: 0 | skipped: 0 | CS0618=0
+Report: D:\du an\appandroi\Builds\Tests\20261219-203303-076.xml
+PlayMode (Game.Tests.PlayMode): result: Passed | total: 7 | passed: 7 | failed: 0 | skipped: 0
+  - HostLocalPose_UpdatesImmediatelyBetween20HzSnapshots : Passed
+Report: D:\du an\appandroi\Builds\Tests\team3_1_playmode.xml
+TEAM3_1 APK BUILD EXIT: 0 | [AndroidBuildBuilder] Result=Succeeded DurationSec=1955,25 Errors=0 Warnings=2
+APK31: d:\du an\appandroi\Builds\Android\Development\Arena_Team3_1_SmoothHost.apk (135.41 MB)
+IL2CPP_Libs=lib/arm64-v8a/libil2cpp.so, lib/armeabi-v7a/libil2cpp.so
+Bee backend4 traceevents:
+  C_Android_arm64: files=470, cpu_sum=6637.1s, window=[0.8s, 1727.8s] (28m47s)
+  C_Android_arm32: files=470, cpu_sum=6607.2s, window=[0.8s, 1728.2s] (28m47s)
+  PARALLEL_OVERLAP: 1727.0s ([0.8s, 1727.8s]) | Burst ARM=259.0s | Burst ARM64=250.0s | Gradle=50.5s
+PRESERVED: Arena_Team3_Combat.apk (134.86 MB), Arena_Team2_6_LanHotfix.apk (134.81 MB), Arena_Team2_5_LanTest.apk (107.05 MB)
+```
+
 ---
 
 ## Merge Notes
@@ -92,6 +111,13 @@ Build breakdown: Burst ARM=276.7s, Burst ARM64=280.7s, Bee backend4 (IL2CPP+Burs
 - Mọi thông số cân bằng Module 3 được đưa về `GameConfigDefaults` / `GameConfig` / `DefaultGameConfig.asset` và 4 asset `CharacterDefinitionAsset`.
 - Bảo toàn 100% tính năng tìm/vào phòng LAN của Team 2.6 (UDP subnet+broadcast, `MulticastLock`, `SDK_INT` guard, timeout `5s`, 1-tap join, nhập IP thủ công).
 - Lưu ý hiệu năng build: lần build dual-ABI này mất `3103.53s` (~51m44s; wall 52m30s) do thêm 2 assembly mới (`Game.Gameplay`, `Game.Gameplay.Unity`) và sửa `Game.Core`/`Game.Networking` khiến Burst ARM/ARM64 compile lại (`276.7s` + `280.7s`) và IL2CPP compile lại C++ cho cả 2 ABI (`47m43s`). Gradle chỉ mất `62.8s`. Không thay đổi cấu hình build mặc định; cache `Library/Bee`, `BurstCache`, `Gradle` vẫn được giữ nguyên.
+- **Team 3.1 Hotfix (tối ưu giật/khựng trên Host, phạm vi Module 3):**
+  1. Tách hiển thị cục bộ trên Host (pose + aim + đạn) khỏi nhịp gửi mạng 20 Hz: `LanNetworkRuntime` mở `TryGetHostAvatarPose`, `CopyHostAvatarPoses` và `HostActiveProjectiles`; `TestArenaController.LateUpdate()` đọc trực tiếp sau mô phỏng mỗi frame và bám camera trong cùng `LateUpdate()`, tránh snapshot 20 Hz cũ ghi đè. Giữ nguyên tốc độ, luật chơi và nhịp mạng 20 Hz.
+  2. Cache địa chỉ broadcast & payload trong `UdpLanDiscoveryService` qua `CachedBroadcastEndpointProvider` (chỉ làm mới khi lỗi toàn bộ socket hoặc `Refresh`), và ngừng gọi `UpdateLocalIpPeriodically()` trong khi đang trận (`Playing`).
+  3. Giảm GC trên đường nóng Host: thêm zero-alloc `CombatSystem.DrainVisualEvents(List<CombatVisualEvent>)`, tái sử dụng `_visualEventBuffer`, `_snapshotSlotsBuffer`, `_snapshotProjectilesBuffer`.
+  4. Thêm `FrameTimeTracker` nhẹ (cửa sổ `1.0s`, ngưỡng `34ms`) hiển thị `FPS | Max | Slow | Ping` trên HUD bản Development/Editor.
+  5. Ghi nhận hiệu năng build 3.1 (`1955.25s`, nhanh hơn 3.0 là `3103.53s`): `C_Android_arm64` 470 file (`cpu_sum 6637.1s`) và `C_Android_arm32` 470 file (`cpu_sum 6607.2s`) chạy song song chồng lấp `1727.0s` (`[0.8s, 1727.8s]`), Burst ARM `259.0s` + ARM64 `250.0s`, Gradle `50.5s`.
+  6. **Chưa xác nhận hết giật trên điện thoại thật** (chủ dự án mới xác nhận bản 3.0 chơi được sau READY/START nhưng Host giật; bản 3.1 giữ trạng thái **Pending** chờ test thực tế).
 - **Các hạng mục vật lý CHƯA kiểm chứng (giữ Pending):**
   - Kiểm thử chiến đấu Module 3 (tường, 2 joystick đa điểm, 4 nhân vật trùng mẫu, đánh thường, HP/Kills/Dmg) trên **2 điện thoại Android thật** bằng `Arena_Team3_Combat.apk`.
   - Kiểm thử reconnect 30s trên thiết bị Android thật.
@@ -108,18 +134,20 @@ Date: 2026-12-19
 | TC-301 | Happy Path | `ArenaMap` 80×80 + `CharacterCatalog` (4 MVP chars) + `RuntimeStats` 19 stats pipeline (`Base->Flat->Percent->Special->Legendary`) + `AimTap` nearest enemy | Kích thước khớp config, spawn sạch tường, 19 chỉ số đúng thứ tự & dùng dirty-flag cache, tự ngắm mục tiêu gần nhất | Tất cả đạt, 73/73 EditMode Passed | PASSED | `TEST-CORE EXIT: 0; result=Passed total=73 passed=73 failed=0` | Report `20261219-184323-726.xml` |
 | TC-302 | Boundary | Di chuyển chéo trượt dọc tường (`15 ticks`), tốc độ cao qua tường (`swept collision`), `Ghost` xuyên tường nhưng kẹp biên, `Armor = 90` (trần `75%`), bất tử chặn sát thương & hủy khi tấn công | Không xuyên tường, không tunnel, `Ghost` kẹp biên, nhận đúng `25` sát thương từ `100` | Tất cả đạt đúng biên | PASSED | `ArenaAndMovementTests + CharactersStatsAndCombatTests: Passed (in 73/73)` | Đã chỉnh bài trượt chéo từ 40 xuống 15 bước để giữ sát mặt tường |
 | TC-303 | Security | `CharacterId` sai fallback `NV01` + ghi `ERR_INVALID_CHARACTER_ID`; sát thương âm `ERR_DAMAGE_NEGATIVE`; Boss không cộng `TotalPlayerDamageDealt`; `Loading`/`Ghost`/`Eliminated` chặn đánh `ERR_ACTION_FORBIDDEN_IN_STATE`; 0 legacy `UnityEngine.Input` | Mọi trường hợp vi phạm bị từ chối rõ mã lỗi, `activeInputHandler = 1` | Tất cả đạt, giữ nguyên bảo mật Team 2 (`EvaluateJoin`) | PASSED | `LanHotfixRegressionTests + Security tests: Passed (in 73/73)` | Không dùng Input Both |
-| TC-304 | Data Integrity | 2 Kiếm sĩ chọn trùng (`A` +1 đạn/+20% dmg/+1.5 range/+1 pierce, `B` giữ gốc); PlayMode UDP thật: Host + Client cùng chọn `NV02`, Ready, Start -> `Playing`, Client `aimTap` bắn trúng Host | Chỉ số độc lập 100%, Host mất HP & `TotalPlayerDamageDealt > 0` đồng bộ UDP thật | Đạt cả EditMode & PlayMode 6/6 | PASSED | `PLAYMODE EXIT: 0; HostAndClient_DuplicateCharacter_StartMatch_AndCombatDamageSyncsOverUdp: Passed` | Report `team3_playmode.xml` |
+| TC-304 | Data Integrity | 2 Kiếm sĩ chọn trùng (`A` +1 đạn/+20% dmg/+1.5 range/+1 pierce, `B` giữ gốc); PlayMode UDP thật: Host + Client cùng chọn `NV02`, Ready, Start -> `Playing`, Client `aimTap` bắn trúng Host | Chỉ số độc lập 100%, Host mất HP & `TotalPlayerDamageDealt > 0` đồng bộ UDP thật | Đạt cả EditMode & PlayMode | PASSED | `PLAYMODE EXIT: 0; HostAndClient_DuplicateCharacter_StartMatch_AndCombatDamageSyncsOverUdp: Passed` | Report `team3_1_playmode.xml` |
+| TC-311 | Hotfix SmoothHost | EditMode `HostSmoothnessRegressionTests` (pose Host giữa 20 Hz ticks, `DrainVisualEvents` buffer, `FrameTimeTracker`, `CachedBroadcastEndpointProvider`) + PlayMode `HostLocalPose_UpdatesImmediatelyBetween20HzSnapshots` | Pose cập nhật ngay sau 1 frame (`< 50ms`), cache chỉ resolve 1 lần, tracker báo đúng `Max`/`Slow` | Tất cả đạt, 77/77 EditMode & 7/7 PlayMode | PASSED | `TEST-CORE EXIT: 0 (77/77); PLAYMODE EXIT: 0 (7/7); CS0618=0` | Android 3.1 test thật: Pending |
+| TC-312 | Hotfix APK Verification | `Arena_Team3_1_SmoothHost.apk` dual-ABI (`ARM64` + `ARMv7`), phân tích `backend4.traceevents` | Build thành công `Errors=0`, đủ 2 `libil2cpp.so`, giữ APK cũ 2.5/2.6/3.0 | `135.41 MB`, `DurationSec=1955.25`, 470+470 C++ files chồng lấp `1727.0s` | PASSED | `TEAM3_1 APK BUILD EXIT: 0; Errors=0; Warnings=2; IL2CPP_Libs=arm64-v8a, armeabi-v7a` | Chưa kết luận hết giật trước khi test máy thật |
 
 ### Kết Luận
-**AUTOMATED MODULE 3 VERIFIED — PHYSICAL 2-ANDROID COMBAT TEST PENDING** — Toàn bộ **4/4 suites ISTQB tự động**, **73/73 EditMode**, **6/6 PlayMode**, dựng `TestArena.unity` (0 lỗi, 0 `CS0618`) và **APK Android Team 3** (`IL2CPP`, `ARM64` + `ARMv7`) đều đạt `PASSED` với log terminal thực tế:
+**AUTOMATED TEAM 3.1 HOTFIX VERIFIED — PHYSICAL 2-ANDROID RETEST PENDING** — Toàn bộ **6/6 test matrix rows**, **77/77 EditMode**, **7/7 PlayMode**, và **APK Android Team 3.1 SmoothHost** (`IL2CPP`, `ARM64` + `ARMv7`) đều đạt `PASSED` với log terminal thực tế:
 ```text
-EDITMODE: 73/73 Passed (failed: 0, skipped: 0) | TEST-CORE EXIT: 0
-PLAYMODE: 6/6 Passed (failed: 0, skipped: 0) | PLAYMODE EXIT: 0
-ANDROID TEAM 3 APK: Arena_Team3_Combat.apk (134.86 MB) | arm64-v8a & armeabi-v7a libil2cpp.so
-BUILD DURATION: 3103.53s (Burst ARM 276.7s, Burst ARM64 280.7s, Bee backend4 47m43s, Gradle 62.8s)
-PRESERVED APKS: Arena_Team2_6_LanHotfix.apk (134.81 MB), Arena_Team2_5_LanTest.apk (107.05 MB)
+EDITMODE: 77/77 Passed (failed: 0, skipped: 0) | CS0618=0 | TEST-CORE EXIT: 0
+PLAYMODE: 7/7 Passed (failed: 0, skipped: 0) | PLAYMODE EXIT: 0
+ANDROID TEAM 3.1 APK: Arena_Team3_1_SmoothHost.apk (135.41 MB) | arm64-v8a & armeabi-v7a libil2cpp.so
+BUILD DURATION: 1955.25s (C++ arm64: 470 files, arm32: 470 files, overlap 1727.0s, Burst 259s+250s, Gradle 50.5s)
+PRESERVED APKS: Arena_Team3_Combat.apk (134.86 MB), Arena_Team2_6_LanHotfix.apk (134.81 MB), Arena_Team2_5_LanTest.apk (107.05 MB)
 ```
-*(Kiểm thử chiến đấu Team 3 trên 2 điện thoại Android thật, reconnect thật và tải 7 máy thật giữ trạng thái **Pending**. Dừng chờ nghiệm thu, chưa triển khai Team 4.)*
+*(Kiểm thử trên điện thoại thật bản 3.0 chơi được nhưng Host giật; bản 3.1 giữ trạng thái **Pending** chờ retest. Tự động chuyển sang **Team 3.2** PC 2-instance test env theo chỉ đạo mới.)*
 
 ---
-*Status tổng thể: SẴN SÀNG TEST ANDROID TEAM 3 — 7/7 tasks tự động (73/73 EditMode, 6/6 PlayMode, APK Team 3 sẵn sàng)*
+*Status tổng thể: HOTFIX 3.1 SẴN SÀNG TEST ANDROID — 8/8 tasks tự động (77/77 EditMode, 7/7 PlayMode, APK 3.1 sẵn sàng)*

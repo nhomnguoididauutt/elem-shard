@@ -1,6 +1,6 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 19:38:00
+Cập nhật lần cuối: 2026-12-19 21:09:00
 Trạng thái tổng quan: [22/53 Tasks Completed - 42%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
@@ -74,8 +74,8 @@ appandroi/
 │           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
 │           ├── [/] Scenes/ (Done: TestArena.unity URP Unlit + Walls 80x80 + 4 Chars + Dual Joysticks | Pending: Bootstrap, MainMenu, Lobby, Arena)
 │           └── Tests/
-│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfixRegression, Arena, Characters, Stats, Combat 73/73 | Pending: EXP, Cards 100k, K2, Revival, Boss, EndOfTick)
-│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat 6/6 | Pending: Bot6v1, DevConsoleHostOnly)
-│               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: Combat 2 Android Team 3, Reconnect thật, tải 7 máy thật, QR Join)
+│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfixRegression, Arena, Characters, Stats, Combat, HostSmoothness 77/77 | Pending: EXP, Cards 100k, K2, Revival, Boss, EndOfTick)
+│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose 7/7 | Pending: Bot6v1, DevConsoleHostOnly)
+│               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: Retest Host mượt Team 3.1 trên 2 Android thật, Reconnect thật, tải 7 máy thật, QR Join)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
-└── [/] Builds/ (Done: Minimal 75.68 MB + Team 2.5 107.05 MB + Team 2.6 Hotfix 134.81 MB + Team 3 Combat 134.86 MB IL2CPP ARM64+ARMv7 | Pending: test combat 2 Android thật & tối ưu Release <100 MB)
+└── [/] Builds/ (Done: Minimal 75.68 MB + Team 2.5 107.05 MB + Team 2.6 134.81 MB + Team 3.0 134.86 MB + Team 3.1 SmoothHost 135.41 MB IL2CPP ARM64+ARMv7 | Pending: retest 3.1 trên 2 Android thật & tối ưu Release <100 MB)

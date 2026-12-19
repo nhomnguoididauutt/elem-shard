@@ -6,6 +6,35 @@ using System.Net.Sockets;
 
 namespace Arena.Networking
 {
+    public sealed class CachedBroadcastEndpointProvider
+    {
+        private readonly Func<int, IReadOnlyList<IPEndPoint>> _resolver;
+        private IReadOnlyList<IPEndPoint> _cached;
+        private int _cachedPort = -1;
+
+        public CachedBroadcastEndpointProvider(Func<int, IReadOnlyList<IPEndPoint>> resolver = null)
+        {
+            _resolver = resolver ?? LanNetworkAddressHelper.GetBroadcastEndpoints;
+        }
+
+        public IReadOnlyList<IPEndPoint> GetEndpoints(int broadcastPort)
+        {
+            if (_cached == null || _cachedPort != broadcastPort)
+            {
+                _cachedPort = broadcastPort;
+                _cached = _resolver(broadcastPort) ?? Array.Empty<IPEndPoint>();
+            }
+
+            return _cached;
+        }
+
+        public void Invalidate()
+        {
+            _cached = null;
+            _cachedPort = -1;
+        }
+    }
+
     public static class LanNetworkAddressHelper
     {
         private static readonly IPAddress DefaultSubnetMask = new IPAddress(new byte[] { 255, 255, 255, 0 });

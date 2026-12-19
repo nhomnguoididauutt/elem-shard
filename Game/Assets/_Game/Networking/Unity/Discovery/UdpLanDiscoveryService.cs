@@ -10,8 +10,18 @@ namespace Arena.Networking.Unity
         public const int DefaultBroadcastPort = 47777;
 
         private readonly int _broadcastPort;
+        private readonly CachedBroadcastEndpointProvider _endpointCache = new CachedBroadcastEndpointProvider();
         private UdpClient _client;
         private bool _disposed;
+        private string _lastBroadcastRoomId = string.Empty;
+        private string _lastBroadcastRoomName = string.Empty;
+        private int _lastBroadcastCount = -1;
+        private int _lastBroadcastMaxPlayers = -1;
+        private bool _lastBroadcastHasPassword;
+        private Arena.Session.RoomState _lastBroadcastState;
+        private string _lastBroadcastVersion = string.Empty;
+        private int _lastBroadcastGamePort = -1;
+        private byte[] _cachedBroadcastPayload;
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         private UnityEngine.AndroidJavaObject _multicastLock;
@@ -50,10 +60,32 @@ namespace Arena.Networking.Unity
                 _client.EnableBroadcast = true;
             }
 
-            byte[] payload = LanBroadcastCodec.Encode(dto);
-            IReadOnlyList<IPEndPoint> targets = LanNetworkAddressHelper.GetBroadcastEndpoints(_broadcastPort);
+            byte[] payload = GetOrEncodeBroadcastPayload(dto);
+            int sentCount = SendToCachedEndpoints(payload, out SocketException lastException);
+
+            // If all sends failed (for example after Wi-Fi switched subnet), refresh endpoints once and retry.
+            if (sentCount == 0 && lastException != null)
+            {
+                _endpointCache.Invalidate();
+                sentCount = SendToCachedEndpoints(payload, out lastException);
+            }
+
+            if (sentCount == 0 && lastException != null)
+            {
+                throw lastException;
+            }
+        }
+
+        public void InvalidateEndpointCache()
+        {
+            _endpointCache.Invalidate();
+        }
+
+        private int SendToCachedEndpoints(byte[] payload, out SocketException lastException)
+        {
+            lastException = null;
+            IReadOnlyList<IPEndPoint> targets = _endpointCache.GetEndpoints(_broadcastPort);
             int sentCount = 0;
-            SocketException lastException = null;
 
             for (int i = 0; i < targets.Count; i++)
             {
@@ -68,10 +100,34 @@ namespace Arena.Networking.Unity
                 }
             }
 
-            if (sentCount == 0 && lastException != null)
+            return sentCount;
+        }
+
+        private byte[] GetOrEncodeBroadcastPayload(RoomBroadcastDto dto)
+        {
+            if (_cachedBroadcastPayload != null &&
+                _lastBroadcastCount == dto.CurrentCount &&
+                _lastBroadcastMaxPlayers == dto.MaxPlayers &&
+                _lastBroadcastHasPassword == dto.HasPassword &&
+                _lastBroadcastState == dto.State &&
+                _lastBroadcastGamePort == dto.GamePort &&
+                string.Equals(_lastBroadcastRoomId, dto.RoomId, StringComparison.Ordinal) &&
+                string.Equals(_lastBroadcastRoomName, dto.RoomName, StringComparison.Ordinal) &&
+                string.Equals(_lastBroadcastVersion, dto.ProtocolVersion, StringComparison.Ordinal))
             {
-                throw lastException;
+                return _cachedBroadcastPayload;
             }
+
+            _lastBroadcastRoomId = dto.RoomId;
+            _lastBroadcastRoomName = dto.RoomName;
+            _lastBroadcastCount = dto.CurrentCount;
+            _lastBroadcastMaxPlayers = dto.MaxPlayers;
+            _lastBroadcastHasPassword = dto.HasPassword;
+            _lastBroadcastState = dto.State;
+            _lastBroadcastVersion = dto.ProtocolVersion;
+            _lastBroadcastGamePort = dto.GamePort;
+            _cachedBroadcastPayload = LanBroadcastCodec.Encode(dto);
+            return _cachedBroadcastPayload;
         }
 
         public int PollIncoming(LanRoomRegistry registry)

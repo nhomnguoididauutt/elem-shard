@@ -255,6 +255,24 @@ namespace Arena.Tests.PlayMode
             Assert.Greater(clientCombatant.TotalPlayerDamageDealt, 0f);
         }
 
+        [UnityTest]
+        public IEnumerator HostLocalPose_UpdatesImmediatelyBetween20HzSnapshots()
+        {
+            const ushort port = 17775;
+            _host = CreateRuntime("HostSmooth", out _hostGo);
+            var hostId = PlayerId.NewId();
+
+            Assert.IsTrue(_host.StartHost(hostId, "SmoothHost", "SmoothRoom", 4, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(_host.TryGetHostAvatarPose(hostId, out HostAvatarPose startPose));
+            _host.SetMoveInput(1f, 0f);
+            _host.SetAimInput(0f, 1f, false);
+
+            // Advance a single frame (< 50ms 20 Hz snapshot interval) and verify live Host pose moved immediately.
+            yield return null;
+            Assert.IsTrue(_host.TryGetHostAvatarPose(hostId, out HostAvatarPose movedPose));
+            Assert.Greater(movedPose.PosX, startPose.PosX, "Host local pose must move immediately before next 20 Hz snapshot.");
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;

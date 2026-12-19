@@ -6,6 +6,50 @@ using Arena.Session;
 
 namespace Arena.Networking
 {
+    public readonly struct HostAvatarPose
+    {
+        public PlayerId PlayerId { get; }
+        public int SlotIndex { get; }
+        public string DisplayName { get; }
+        public string CharacterId { get; }
+        public float PosX { get; }
+        public float PosZ { get; }
+        public float AimX { get; }
+        public float AimZ { get; }
+        public float CurrentHp { get; }
+        public float MaxHp { get; }
+        public byte LifeState { get; }
+        public bool IsInvulnerable { get; }
+
+        public HostAvatarPose(
+            PlayerId playerId,
+            int slotIndex,
+            string displayName,
+            string characterId,
+            float posX,
+            float posZ,
+            float aimX,
+            float aimZ,
+            float currentHp,
+            float maxHp,
+            byte lifeState,
+            bool isInvulnerable)
+        {
+            PlayerId = playerId;
+            SlotIndex = slotIndex;
+            DisplayName = displayName ?? string.Empty;
+            CharacterId = characterId ?? CharacterCatalog.DefaultCharacterId;
+            PosX = posX;
+            PosZ = posZ;
+            AimX = aimX;
+            AimZ = aimZ;
+            CurrentHp = currentHp;
+            MaxHp = maxHp;
+            LifeState = lifeState;
+            IsInvulnerable = isInvulnerable;
+        }
+    }
+
     public sealed class LanArenaSimulation
     {
         private readonly GameConfig _config;
@@ -13,6 +57,8 @@ namespace Arena.Networking
         private readonly GameClock _clock;
         private readonly IGameLogger _logger;
         private readonly CombatSystem _combat;
+        private readonly List<SyncedSlotState> _snapshotSlotsBuffer = new List<SyncedSlotState>(7);
+        private readonly List<SyncedProjectileState> _snapshotProjectilesBuffer = new List<SyncedProjectileState>(64);
 
         public ArenaMap Map => _map;
         public CombatSystem Combat => _combat;
@@ -50,6 +96,8 @@ namespace Arena.Networking
         public void Clear()
         {
             _combat.Clear();
+            _snapshotSlotsBuffer.Clear();
+            _snapshotProjectilesBuffer.Clear();
         }
 
         public GuardResult ApplyMovementCommand(PlayerSlot slot, CharacterCommandDto command, RoomState roomState = RoomState.Lobby)
@@ -83,6 +131,11 @@ namespace Arena.Networking
             _combat.Step(deltaSeconds);
         }
 
+        public int DrainVisualEvents(List<CombatVisualEvent> target)
+        {
+            return _combat.DrainVisualEvents(target);
+        }
+
         public List<CombatVisualEvent> DrainVisualEvents()
         {
             return _combat.DrainVisualEvents();
@@ -102,15 +155,118 @@ namespace Arena.Networking
             return false;
         }
 
+        public bool TryGetAvatarPose(PlayerId playerId, out HostAvatarPose pose)
+        {
+            if (_combat.TryGetCombatant(playerId, out CombatantState c))
+            {
+                double now = _clock.ElapsedSeconds;
+                pose = new HostAvatarPose(
+                    c.PlayerId,
+                    c.SlotIndex,
+                    c.DisplayName,
+                    c.CharacterId,
+                    c.PosX,
+                    c.PosZ,
+                    c.AimX,
+                    c.AimZ,
+                    c.CurrentHp,
+                    c.MaxHp,
+                    (byte)c.LifeState,
+                    c.IsInvulnerable(now)
+                );
+                return true;
+            }
+
+            pose = default;
+            return false;
+        }
+
+        public int CopyAvatarPoses(RoomSession session, List<HostAvatarPose> target)
+        {
+            if (target == null)
+            {
+                throw new ArgumentNullException(nameof(target));
+            }
+
+            target.Clear();
+            if (session == null)
+            {
+                return 0;
+            }
+
+            double now = _clock.ElapsedSeconds;
+            for (int i = 0; i < session.Slots.Count; i++)
+            {
+                PlayerSlot slot = session.Slots[i];
+                if (!_combat.TryGetCombatant(slot.PlayerId, out CombatantState c))
+                {
+                    continue;
+                }
+
+                target.Add(new HostAvatarPose(
+                    c.PlayerId,
+                    c.SlotIndex,
+                    c.DisplayName,
+                    c.CharacterId,
+                    c.PosX,
+                    c.PosZ,
+                    c.AimX,
+                    c.AimZ,
+                    c.CurrentHp,
+                    c.MaxHp,
+                    (byte)c.LifeState,
+                    c.IsInvulnerable(now)
+                ));
+            }
+
+            return target.Count;
+        }
+
+        public int CopyAvatarPoses(List<HostAvatarPose> target)
+        {
+            if (target == null)
+            {
+                throw new ArgumentNullException(nameof(target));
+            }
+
+            target.Clear();
+            double now = _clock.ElapsedSeconds;
+            IReadOnlyList<PlayerId> keys = _combat.CombatantKeys;
+            for (int i = 0; i < keys.Count; i++)
+            {
+                if (!_combat.TryGetCombatant(keys[i], out CombatantState c))
+                {
+                    continue;
+                }
+
+                target.Add(new HostAvatarPose(
+                    c.PlayerId,
+                    c.SlotIndex,
+                    c.DisplayName,
+                    c.CharacterId,
+                    c.PosX,
+                    c.PosZ,
+                    c.AimX,
+                    c.AimZ,
+                    c.CurrentHp,
+                    c.MaxHp,
+                    (byte)c.LifeState,
+                    c.IsInvulnerable(now)
+                ));
+            }
+
+            return target.Count;
+        }
+
         public RoomSnapshotMessage BuildSnapshot(RoomSession session)
         {
-            var synced = new List<SyncedSlotState>(session.Slots.Count);
+            _snapshotSlotsBuffer.Clear();
             double now = _clock.ElapsedSeconds;
             for (int i = 0; i < session.Slots.Count; i++)
             {
                 PlayerSlot slot = session.Slots[i];
                 CombatantState c = _combat.AddOrUpdateCombatant(slot.PlayerId, slot.SlotIndex, slot.DisplayName, slot.CharacterId, session.State);
-                synced.Add(new SyncedSlotState(
+                _snapshotSlotsBuffer.Add(new SyncedSlotState(
                     slot.SlotIndex,
                     slot.PlayerId,
                     slot.DisplayName,
@@ -132,12 +288,12 @@ namespace Arena.Networking
                 ));
             }
 
+            _snapshotProjectilesBuffer.Clear();
             IReadOnlyList<ActiveProjectile> activeProjectiles = _combat.ActiveProjectiles;
-            var syncedProjectiles = new List<SyncedProjectileState>(activeProjectiles.Count);
             for (int i = 0; i < activeProjectiles.Count; i++)
             {
                 ActiveProjectile p = activeProjectiles[i];
-                syncedProjectiles.Add(new SyncedProjectileState(
+                _snapshotProjectilesBuffer.Add(new SyncedProjectileState(
                     p.Id,
                     p.OwnerSlot,
                     (byte)p.Kind,
@@ -155,8 +311,8 @@ namespace Arena.Networking
                 session.State,
                 session.MaxPlayers,
                 session.ProtocolVersion,
-                synced,
-                syncedProjectiles
+                _snapshotSlotsBuffer,
+                _snapshotProjectilesBuffer
             );
         }
     }

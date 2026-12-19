@@ -46,6 +46,7 @@ namespace Arena.Networking.Unity
         private LanClientReconnectController _reconnectController;
         private NetworkTickAccumulator _networkTicks;
 
+        private readonly List<CombatVisualEvent> _visualEventBuffer = new List<CombatVisualEvent>(16);
         private bool _messagesRegistered;
         private bool _clientCallbacksAttached;
         private bool _isManualDisconnect;
@@ -89,6 +90,35 @@ namespace Arena.Networking.Unity
         public LanRoomRegistry RoomRegistry => _roomRegistry;
         public RoomSnapshotMessage LatestSnapshot { get; private set; }
         public bool HasSnapshot { get; private set; }
+        public IReadOnlyList<ActiveProjectile> HostActiveProjectiles =>
+            Role == LanRuntimeRole.Host && _simulation != null ? _simulation.Combat.ActiveProjectiles : Array.Empty<ActiveProjectile>();
+
+        public bool TryGetHostAvatarPose(PlayerId playerId, out HostAvatarPose pose)
+        {
+            if (Role == LanRuntimeRole.Host && _simulation != null)
+            {
+                return _simulation.TryGetAvatarPose(playerId, out pose);
+            }
+
+            pose = default;
+            return false;
+        }
+
+        public int CopyHostAvatarPoses(List<HostAvatarPose> target)
+        {
+            if (Role == LanRuntimeRole.Host && _simulation != null)
+            {
+                return _simulation.CopyAvatarPoses(target);
+            }
+
+            target?.Clear();
+            return 0;
+        }
+
+        public void RefreshBroadcastEndpointCache()
+        {
+            _discoveryService?.InvalidateEndpointCache();
+        }
 
         public ulong PingMs
         {
@@ -662,20 +692,20 @@ namespace Arena.Networking.Unity
 
         private void FlushCombatVisualEvents()
         {
-            List<CombatVisualEvent> events = _simulation.DrainVisualEvents();
-            if (events.Count == 0)
+            int eventCount = _simulation.DrainVisualEvents(_visualEventBuffer);
+            if (eventCount == 0)
             {
                 return;
             }
 
-            CombatEventsReceived?.Invoke(events);
+            CombatEventsReceived?.Invoke(_visualEventBuffer);
 
             if (_networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening || _networkManager.ConnectedClientsIds.Count <= 1)
             {
                 return;
             }
 
-            byte[] payload = CombatVisualEventCodec.EncodeBatch(events);
+            byte[] payload = CombatVisualEventCodec.EncodeBatch(_visualEventBuffer);
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
             _networkManager.CustomMessagingManager.SendNamedMessageToAll(CombatEventsMessageName, writer, NetworkDelivery.Unreliable);

@@ -103,6 +103,7 @@ namespace Arena.Gameplay
         public int CombatantCount => _combatants.Count;
         public int ActiveProjectileCount => _projectiles.Count;
         public IReadOnlyList<ActiveProjectile> ActiveProjectiles => _projectiles;
+        public IReadOnlyList<PlayerId> CombatantKeys => _combatantKeys;
 
         public CombatSystem(GameConfig config, ArenaMap map, GameClock clock, GameRandom random, IGameLogger logger)
         {
@@ -179,10 +180,33 @@ namespace Arena.Gameplay
             _pendingVisualEvents.Clear();
         }
 
+        public int DrainVisualEvents(List<CombatVisualEvent> target)
+        {
+            if (target == null)
+            {
+                throw new ArgumentNullException(nameof(target));
+            }
+
+            target.Clear();
+            int count = _pendingVisualEvents.Count;
+            if (count == 0)
+            {
+                return 0;
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                target.Add(_pendingVisualEvents[i]);
+            }
+
+            _pendingVisualEvents.Clear();
+            return count;
+        }
+
         public List<CombatVisualEvent> DrainVisualEvents()
         {
-            var copy = new List<CombatVisualEvent>(_pendingVisualEvents);
-            _pendingVisualEvents.Clear();
+            var copy = new List<CombatVisualEvent>(_pendingVisualEvents.Count);
+            DrainVisualEvents(copy);
             return copy;
         }
 

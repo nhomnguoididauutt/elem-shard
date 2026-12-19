@@ -18,7 +18,7 @@ namespace Arena.Networking.Unity
     {
         private const string UrpUnlitShaderName = "Universal Render Pipeline/Unlit";
         private const float VirtualReferenceHeight = 720f;
-        private const float LocalIpRefreshSeconds = 3.0f;
+        private const float LocalIpRefreshSeconds = 8.0f;
 
         private static readonly int BaseColorShaderId = Shader.PropertyToID("_BaseColor");
         private static readonly int LegacyColorShaderId = Shader.PropertyToID("_Color");
@@ -61,6 +61,8 @@ namespace Arena.Networking.Unity
         private readonly List<GameObject> _projectilePool = new List<GameObject>();
         private readonly List<ActiveVfxInstance> _activeVfx = new List<ActiveVfxInstance>();
         private readonly Stack<ActiveVfxInstance> _vfxPool = new Stack<ActiveVfxInstance>();
+        private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
+        private readonly FrameTimeTracker _frameTimeTracker = new FrameTimeTracker(1.0f, 34.0f);
 
         private PlayerId _localPlayerId;
         private GameConfig _config;
@@ -100,9 +102,6 @@ namespace Arena.Networking.Unity
         private bool _pendingAimTap;
 
         private Vector2 _roomsScrollPos;
-        private float _fpsTimer;
-        private int _fpsFrames;
-        private int _currentFps;
         private float _ipRefreshTimer;
 
         private bool _stylesInitialized;
@@ -196,7 +195,7 @@ namespace Arena.Networking.Unity
 
         private void Update()
         {
-            UpdateFps();
+            _frameTimeTracker.RecordFrame(Time.unscaledDeltaTime);
             UpdateLocalIpPeriodically();
 
             if (_runtime != null && _runtime.Role == LanRuntimeRole.None && _permissionStatus == LanPermissionStatus.Granted)
@@ -205,8 +204,18 @@ namespace Arena.Networking.Unity
             }
 
             UpdateDualInputs();
-            UpdateCameraTracking();
             UpdateActiveVfx(Time.unscaledDeltaTime);
+        }
+
+        private void LateUpdate()
+        {
+            // Keep Host avatar poses, projectiles, and camera synchronized on the exact same post-simulation frame.
+            if (_runtime != null && _runtime.Role == LanRuntimeRole.Host)
+            {
+                SyncHostVisualsFromSimulation();
+            }
+
+            UpdateCameraTracking();
         }
 
         private void OnDestroy()
@@ -278,7 +287,7 @@ namespace Arena.Networking.Unity
             float panelHeight = Mathf.Max(320f, virtualHeight - margin * 2f);
 
             GUILayout.BeginArea(new Rect(margin, margin, leftWidth, panelHeight), _panelStyle);
-            GUILayout.Label($"Arena LAN (Module 3)  |  FPS: {_currentFps}  |  Ping: 0 ms", _titleStyle);
+            GUILayout.Label($"Arena LAN (Module 3.1)  |  FPS: {_frameTimeTracker.CurrentFps}  |  Ping: 0 ms", _titleStyle);
             GUILayout.Label($"My IP: {_localLanIp}  |  ID: {_localPlayerId.ToString().Substring(0, 8)}", _labelStyle);
             GUILayout.Label(FormatPermissionSummary(), _smallLabelStyle);
 
@@ -406,7 +415,11 @@ namespace Arena.Networking.Unity
             float leftHudHeight = inLobby ? 148f : 158f;
             GUILayout.BeginArea(new Rect(margin, margin, leftHudWidth, leftHudHeight), _panelStyle);
             ulong pingMs = _runtime != null ? _runtime.PingMs : 0ul;
-            GUILayout.Label($"FPS: {_currentFps} | Ping: {pingMs} ms | {_runtime.Role}", _titleStyle);
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | Max: {_frameTimeTracker.LastWindowMaxMs:F1}ms | Slow: {_frameTimeTracker.LastWindowSlowFrames} | Ping: {pingMs}ms | {_runtime.Role}", _titleStyle);
+#else
+            GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | Ping: {pingMs} ms | {_runtime.Role}", _titleStyle);
+#endif
 
             string addr = _runtime.Role == LanRuntimeRole.Host
                 ? $"Host IP: {_runtime.HostLanIpAddress}:{_runtime.ActiveGamePort}"
@@ -792,6 +805,12 @@ namespace Arena.Networking.Unity
 
         private void HandleSnapshotUpdated(RoomSnapshotMessage snapshot)
         {
+            if (_runtime != null && _runtime.Role == LanRuntimeRole.Host)
+            {
+                SyncHostAvatarRoster(snapshot);
+                return;
+            }
+
             _seenInSnapshot.Clear();
             for (int i = 0; i < snapshot.Slots.Count; i++)
             {
@@ -815,7 +834,7 @@ namespace Arena.Networking.Unity
 
                 if (!string.Equals(view.CharacterId, slot.CharacterId, StringComparison.OrdinalIgnoreCase))
                 {
-                    ApplyAvatarColor(view, slot);
+                    ApplyAvatarColor(view, slot.CharacterId);
                 }
                 else if (slot.LifeState == (byte)LifeState.Ghost)
                 {
@@ -827,6 +846,70 @@ namespace Arena.Networking.Unity
                 }
             }
 
+            RemoveMissingAvatars();
+            SyncProjectileVisuals(snapshot.Projectiles);
+        }
+
+        private void SyncHostAvatarRoster(RoomSnapshotMessage snapshot)
+        {
+            _seenInSnapshot.Clear();
+            for (int i = 0; i < snapshot.Slots.Count; i++)
+            {
+                SyncedSlotState slot = snapshot.Slots[i];
+                _seenInSnapshot.Add(slot.PlayerId);
+                GetOrCreateAvatar(slot);
+            }
+
+            RemoveMissingAvatars();
+        }
+
+        private void SyncHostVisualsFromSimulation()
+        {
+            int count = _runtime.CopyHostAvatarPoses(_hostPoseBuffer);
+            for (int i = 0; i < count; i++)
+            {
+                HostAvatarPose pose = _hostPoseBuffer[i];
+                if (!_avatars.TryGetValue(pose.PlayerId, out AvatarView view))
+                {
+                    view = GetOrCreateAvatar(new SyncedSlotState(
+                        pose.SlotIndex, pose.PlayerId, pose.DisplayName, ConnectionState.Connected,
+                        pose.PlayerId == _localPlayerId, false, pose.PosX, pose.PosZ, pose.CharacterId));
+                }
+
+                view.Root.transform.position = new Vector3(pose.PosX, 0.5f, pose.PosZ);
+
+                if (view.FacingPivot != null && ((pose.AimX * pose.AimX) + (pose.AimZ * pose.AimZ)) > 0.01f)
+                {
+                    float yawDeg = Mathf.Atan2(pose.AimX, pose.AimZ) * Mathf.Rad2Deg;
+                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                }
+
+                bool isEliminated = pose.LifeState == (byte)LifeState.Eliminated;
+                view.Root.SetActive(!isEliminated);
+                if (view.SelfRing != null)
+                {
+                    view.SelfRing.SetActive(pose.PlayerId == _localPlayerId && !isEliminated);
+                }
+
+                if (!string.Equals(view.CharacterId, pose.CharacterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyAvatarColor(view, pose.CharacterId);
+                }
+                else if (pose.LifeState == (byte)LifeState.Ghost)
+                {
+                    SetRendererColor(view.BodyRenderer, GhostTint);
+                }
+                else
+                {
+                    SetRendererColor(view.BodyRenderer, view.BaseColor);
+                }
+            }
+
+            SyncHostProjectileVisuals(_runtime.HostActiveProjectiles);
+        }
+
+        private void RemoveMissingAvatars()
+        {
             _avatarsToRemove.Clear();
             foreach (var kv in _avatars)
             {
@@ -846,8 +929,49 @@ namespace Arena.Networking.Unity
 
                 _avatars.Remove(id);
             }
+        }
 
-            SyncProjectileVisuals(snapshot.Projectiles);
+        private void SyncHostProjectileVisuals(IReadOnlyList<ActiveProjectile> projectiles)
+        {
+            int count = projectiles != null ? projectiles.Count : 0;
+            EnsureProjectilePoolSize(count);
+
+            for (int i = 0; i < _projectilePool.Count; i++)
+            {
+                GameObject go = _projectilePool[i];
+                if (i < count)
+                {
+                    ActiveProjectile p = projectiles[i];
+                    go.SetActive(true);
+                    float diameter = Mathf.Max(0.35f, p.Radius * 2f);
+                    go.transform.position = new Vector3(p.X, 0.55f, p.Z);
+                    go.transform.localScale = new Vector3(diameter, diameter, diameter);
+                    Renderer r = go.GetComponent<Renderer>();
+                    Color color = p.Kind == AttackKind.RangedExplosiveOrb
+                        ? new Color(0.68f, 0.32f, 1.0f, 1f)
+                        : new Color(1.0f, 0.88f, 0.25f, 1f);
+                    SetRendererColor(r, color);
+                }
+                else
+                {
+                    go.SetActive(false);
+                }
+            }
+        }
+
+        private void EnsureProjectilePoolSize(int required)
+        {
+            while (_projectilePool.Count < required)
+            {
+                GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                sphere.name = $"Proj_{_projectilePool.Count}";
+                sphere.transform.SetParent(_projectilesRoot.transform, false);
+                Collider col = sphere.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                Renderer r = sphere.GetComponent<Renderer>();
+                if (r != null) r.sharedMaterial = ResolveAvatarMaterial();
+                _projectilePool.Add(sphere);
+            }
         }
 
         private void HandleCombatEventsReceived(List<CombatVisualEvent> events)
@@ -882,17 +1006,7 @@ namespace Arena.Networking.Unity
         private void SyncProjectileVisuals(IReadOnlyList<SyncedProjectileState> projectiles)
         {
             int count = projectiles != null ? projectiles.Count : 0;
-            while (_projectilePool.Count < count)
-            {
-                GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                sphere.name = $"Proj_{_projectilePool.Count}";
-                sphere.transform.SetParent(_projectilesRoot.transform, false);
-                Collider col = sphere.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-                Renderer r = sphere.GetComponent<Renderer>();
-                if (r != null) r.sharedMaterial = ResolveAvatarMaterial();
-                _projectilePool.Add(sphere);
-            }
+            EnsureProjectilePoolSize(count);
 
             for (int i = 0; i < _projectilePool.Count; i++)
             {
@@ -1013,14 +1127,14 @@ namespace Arena.Networking.Unity
                 SelfRing = selfRing,
                 FacingPivot = facingPivot.transform
             };
-            ApplyAvatarColor(view, slot);
+            ApplyAvatarColor(view, slot.CharacterId);
             _avatars[slot.PlayerId] = view;
             return view;
         }
 
-        private void ApplyAvatarColor(AvatarView view, SyncedSlotState slot)
+        private void ApplyAvatarColor(AvatarView view, string characterId)
         {
-            CharacterDefinition def = CharacterCatalog.GetOrDefault(slot.CharacterId, null, out _);
+            CharacterDefinition def = CharacterCatalog.GetOrDefault(characterId, null, out _);
             view.CharacterId = def.Id;
             if (!ColorUtility.TryParseHtmlString(def.PrimaryColorHex, out Color parsed))
             {
@@ -1252,25 +1366,20 @@ namespace Arena.Networking.Unity
             if (!_runtime.IsDiscoveryListening) _runtime.StartDiscoveryListener();
         }
 
-        private void UpdateFps()
-        {
-            _fpsFrames += 1;
-            _fpsTimer += Time.unscaledDeltaTime;
-            if (_fpsTimer >= 0.5f)
-            {
-                _currentFps = Mathf.RoundToInt(_fpsFrames / _fpsTimer);
-                _fpsFrames = 0;
-                _fpsTimer = 0f;
-            }
-        }
-
         private void UpdateLocalIpPeriodically()
         {
+            // Never scan NetworkInterface synchronously on the main thread during active matches.
+            if (_runtime != null && _runtime.Role != LanRuntimeRole.None && _runtime.HasSnapshot && _runtime.LatestSnapshot.State != RoomState.Lobby)
+            {
+                return;
+            }
+
             _ipRefreshTimer += Time.unscaledDeltaTime;
             if (_ipRefreshTimer >= LocalIpRefreshSeconds)
             {
                 _ipRefreshTimer = 0f;
                 _localLanIp = LanNetworkAddressHelper.GetPrimaryLanIpv4();
+                _runtime?.RefreshBroadcastEndpointCache();
             }
         }
 

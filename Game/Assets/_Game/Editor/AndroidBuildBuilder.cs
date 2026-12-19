@@ -15,6 +15,7 @@ namespace Arena.Editor
         private const string RelativeLanTestApk = "../Builds/Android/Development/Arena_Team2_5_LanTest.apk";
         private const string RelativeLanHotfixApk = "../Builds/Android/Development/Arena_Team2_6_LanHotfix.apk";
         private const string RelativeTeam3CombatApk = "../Builds/Android/Development/Arena_Team3_Combat.apk";
+        private const string RelativeTeam3_1SmoothHostApk = "../Builds/Android/Development/Arena_Team3_1_SmoothHost.apk";
 
         [MenuItem("Arena/Build/Build Minimal Android APK")]
         public static void BuildMinimalApk()
@@ -45,6 +46,13 @@ namespace Arena.Editor
         {
             TestArenaSceneBuilder.BuildScene();
             BuildApkInternal(LanTestScenePath, RelativeTeam3CombatApk);
+        }
+
+        [MenuItem("Arena/Build/Build Team 3.1 Smooth Host Android APK")]
+        public static void BuildTeam3_1SmoothHostApk()
+        {
+            TestArenaSceneBuilder.BuildScene();
+            BuildApkInternal(LanTestScenePath, RelativeTeam3_1SmoothHostApk);
         }
 
         private static void BuildApkInternal(string scenePath, string relativeOutputApk)
