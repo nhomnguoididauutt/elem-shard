@@ -943,6 +943,74 @@ namespace Arena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator Performance_SevenSlotHostClientFiveBots_SteadyStateFrameTimeAndRtt()
+        {
+            const ushort port = 7868;
+            LanNetworkRuntime host = CreateRuntime("HostPerf7", out GameObject hostGo);
+            LanNetworkRuntime client = CreateRuntime("ClientPerf7", out GameObject clientGo);
+            try
+            {
+                var hostId = PlayerId.NewId();
+                var clientId = PlayerId.NewId();
+                Assert.IsTrue(host.StartHost(hostId, "HostP7", "Perf7Room", 7, string.Empty, port, enableBroadcast: false));
+                Assert.IsTrue(host.ConfigureBots(5, autoFillEmptySlots: false), "Must configure 5 bots for 7/7 slot match.");
+                Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+                Assert.IsTrue(client.StartClient(clientId, "ClientP7", ep));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected);
+
+                client.ToggleLocalReady();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(host.StartMatch());
+
+                float waitActive = 0f;
+                while (waitActive < 6f && host.HostSession.State != RoomState.Playing)
+                {
+                    waitActive += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.AreEqual(RoomState.Playing, host.HostSession.State);
+                Assert.AreEqual(7, host.HostSession.Slots.Count, "Match must have full 7/7 slots (Host + Client + 5 Bots).");
+
+                // Warmup 1.5s after startup before measuring steady-state frame time and RTT.
+                yield return new WaitForSecondsRealtime(1.5f);
+
+                var frameTimesMs = new System.Collections.Generic.List<float>(300);
+                var rttSamplesMs = new System.Collections.Generic.List<int>(300);
+                float measureElapsed = 0f;
+                while (measureElapsed < 4.0f)
+                {
+                    float dt = Time.unscaledDeltaTime;
+                    measureElapsed += dt;
+                    frameTimesMs.Add(dt * 1000f);
+                    rttSamplesMs.Add((int)client.PingMs);
+                    yield return null;
+                }
+
+                frameTimesMs.Sort();
+                float avgFrameMs = frameTimesMs.Average();
+                float p95FrameMs = frameTimesMs[Mathf.Clamp((int)(frameTimesMs.Count * 0.95f), 0, frameTimesMs.Count - 1)];
+                float maxFrameMs = frameTimesMs[frameTimesMs.Count - 1];
+                int avgRtt = rttSamplesMs.Count > 0 ? Mathf.RoundToInt((float)rttSamplesMs.Average()) : 0;
+                int maxRtt = rttSamplesMs.Count > 0 ? rttSamplesMs.Max() : 0;
+
+                UnityEngine.Debug.Log(
+                    $"[PERF 7-SLOT STEADY-STATE] Slots=7/7 Samples={frameTimesMs.Count} " +
+                    $"AvgFrameMs={avgFrameMs:F2} P95FrameMs={p95FrameMs:F2} MaxFrameMs={maxFrameMs:F2} " +
+                    $"AvgRttMs={avgRtt} MaxRttMs={maxRtt}");
+
+                Assert.Greater(frameTimesMs.Count, 30, "Must collect steady-state frame samples.");
+                Assert.Less(p95FrameMs, 50f, "PC 7-slot P95 frame time must stay well under 50ms.");
+                Assert.Less(avgRtt, 250, "Localhost UDP 7-slot steady-state RTT must stay under 250ms.");
+            }
+            finally
+            {
+                CleanupRuntime(ref client, ref clientGo);
+                CleanupRuntime(ref host, ref hostGo);
+            }
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;
