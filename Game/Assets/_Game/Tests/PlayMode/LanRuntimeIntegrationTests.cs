@@ -864,6 +864,85 @@ namespace Arena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator MatchEndResults_RematchToLobby_AndMatch2Start_ResetsStateOverUdp()
+        {
+            const ushort port = 7866;
+            LanNetworkRuntime host = CreateRuntime("HostRematch", out GameObject hostGo);
+            LanNetworkRuntime client = CreateRuntime("ClientRematch", out GameObject clientGo);
+            try
+            {
+                var hostId = PlayerId.NewId();
+                var clientId = PlayerId.NewId();
+                Assert.IsTrue(host.StartHost(hostId, "HostR", "RematchRoom", 7, string.Empty, port, enableBroadcast: false));
+                Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+                Assert.IsTrue(client.StartClient(clientId, "ClientR", ep));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected);
+
+                // Match 1: 2 players -> FinalDuel.
+                client.ToggleLocalReady();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(host.StartMatch());
+
+                float waitActive = 0f;
+                while (waitActive < 6f && host.HostSession.State != RoomState.FinalDuel && host.HostSession.State != RoomState.Playing)
+                {
+                    waitActive += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.AreEqual(RoomState.FinalDuel, host.HostSession.State, "2-player match must enter FinalDuel.");
+
+                // Kill Client in FinalDuel -> Match ends -> Results state synced to both Host and Client.
+                host.Simulation.Combat.KillForTest(clientId, hostId);
+                host.Simulation.Step(0.05f);
+
+                float waitResults = 0f;
+                while (waitResults < 4f && (!client.HasSnapshot || client.LatestSnapshot.State != RoomState.Results))
+                {
+                    waitResults += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.AreEqual(RoomState.Results, host.HostSession.State, "Host must transition to Results.");
+                Assert.AreEqual(RoomState.Results, client.LatestSnapshot.State, "Client must receive Results state over UDP.");
+                Assert.IsTrue(client.HasWorldProps && client.LatestWorldProps.Rankings.Count >= 2, "Client must receive match rankings in Results.");
+
+                // Host clicks Rematch (ReturnToLobby) -> both Host and Client return to Lobby.
+                Assert.IsTrue(host.ReturnToLobby(), "Host ReturnToLobby must succeed from Results.");
+                float waitLobby = 0f;
+                while (waitLobby < 4f && (!client.HasSnapshot || client.LatestSnapshot.State != RoomState.Lobby))
+                {
+                    waitLobby += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.AreEqual(RoomState.Lobby, host.HostSession.State, "Host must return to Lobby.");
+                Assert.AreEqual(RoomState.Lobby, client.LatestSnapshot.State, "Client must return to Lobby over UDP.");
+
+                // Match 2: Client readies up again -> Host starts Match 2 -> HP/Level/K2Chain cleanly reset.
+                client.ToggleLocalReady();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(host.StartMatch(), "Host must start Match 2 after Rematch.");
+
+                float waitMatch2 = 0f;
+                while (waitMatch2 < 6f && (!client.HasSnapshot || (client.LatestSnapshot.State != RoomState.FinalDuel && client.LatestSnapshot.State != RoomState.Playing)))
+                {
+                    waitMatch2 += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.AreEqual(RoomState.FinalDuel, client.LatestSnapshot.State, "Match 2 must reach active FinalDuel on Client.");
+                SyncedSlotState clientSlotM2 = client.LatestSnapshot.Slots.First(s => s.PlayerId == clientId);
+                Assert.AreEqual((byte)LifeState.Alive, clientSlotM2.LifeState, "Client must be Alive in Match 2.");
+                Assert.Greater(clientSlotM2.CurrentHp, 0f, "Client HP must be restored in Match 2.");
+                Assert.AreEqual(1, clientSlotM2.Level, "Client Level must reset to 1 in Match 2.");
+                Assert.AreEqual(0, client.LocalSyncedK2Chain.Count, "Client K2Chain must reset to 0 in Match 2.");
+            }
+            finally
+            {
+                CleanupRuntime(ref client, ref clientGo);
+                CleanupRuntime(ref host, ref hostGo);
+            }
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;
