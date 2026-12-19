@@ -151,6 +151,12 @@ namespace Arena.Networking.Unity
         private bool _autoReadySent;
         private bool _autoStartTriggered;
         private float _stateWriteTimer;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+        private bool _pcSmokeRematch;
+        private bool _pcSmokeRematchKillSent;
+        private bool _pcSmokeRematchReturnSent;
+        private float _pcSmokeStateTimer;
+#endif
 
         private bool _stylesInitialized;
         private GUIStyle _panelStyle;
@@ -191,6 +197,17 @@ namespace Arena.Networking.Unity
             int vfxCap = GetVfxPoolCapacity(GetSettings().QualityLevel);
             _vfxRingPool = new VfxRingPool<ActiveVfxInstance>(vfxCap);
             _launchArgs = LanLaunchArgs.Parse(Environment.GetCommandLineArgs());
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+            string[] rawArgs = Environment.GetCommandLineArgs();
+            for (int i = 0; i < rawArgs.Length; i++)
+            {
+                if (string.Equals(rawArgs[i], "-lanSmokeRematch", StringComparison.OrdinalIgnoreCase))
+                {
+                    _pcSmokeRematch = true;
+                    break;
+                }
+            }
+#endif
             _localPlayerId = PlayerId.NewId();
             _displayName = $"P_{_localPlayerId.ToString().Substring(0, 4)}";
             _ipInput = LanNetworkAddressHelper.GetDefaultClientIp(Application.isMobilePlatform);
@@ -2715,6 +2732,12 @@ namespace Arena.Networking.Unity
 
                     if (_launchArgs.AutoStart && _runtime.Role == LanRuntimeRole.Host && !_autoStartTriggered && snap.Slots.Count >= 2)
                     {
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+                        if (_pcSmokeRematch && _pcSmokeRematchReturnSent)
+                        {
+                            goto SkipAutoStart;
+                        }
+#endif
                         bool allReady = true;
                         for (int i = 0; i < snap.Slots.Count; i++)
                         {
@@ -2730,8 +2753,43 @@ namespace Arena.Networking.Unity
                             _autoStartTriggered = true;
                             _runtime.StartMatch();
                         }
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+                        SkipAutoStart: ;
+#endif
                     }
                 }
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+                if (_pcSmokeRematch && _runtime.Role == LanRuntimeRole.Host)
+                {
+                    if (snap.State == RoomState.FinalDuel && !_pcSmokeRematchKillSent)
+                    {
+                        _pcSmokeStateTimer += dt;
+                        if (_pcSmokeStateTimer >= 3.0f)
+                        {
+                            _pcSmokeRematchKillSent = true;
+                            _pcSmokeStateTimer = 0f;
+                            for (int i = 0; i < snap.Slots.Count; i++)
+                            {
+                                if (snap.Slots[i].PlayerId != _localPlayerId && snap.Slots[i].LifeState == (byte)LifeState.Alive)
+                                {
+                                    _runtime.Simulation.Combat.KillForTest(snap.Slots[i].PlayerId, _localPlayerId);
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    else if (snap.State == RoomState.Results && !_pcSmokeRematchReturnSent)
+                    {
+                        _pcSmokeStateTimer += dt;
+                        if (_pcSmokeStateTimer >= 3.5f)
+                        {
+                            _pcSmokeRematchReturnSent = true;
+                            _pcSmokeStateTimer = 0f;
+                            _runtime.ReturnToLobby();
+                        }
+                    }
+                }
+#endif
             }
 
             if (string.IsNullOrEmpty(_launchArgs.StateFilePath))
