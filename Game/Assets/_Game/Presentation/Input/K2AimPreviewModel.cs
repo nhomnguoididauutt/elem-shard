@@ -1,4 +1,3 @@
-using System;
 using Arena.Gameplay;
 
 namespace Arena.Presentation
@@ -23,20 +22,73 @@ namespace Arena.Presentation
         }
     }
 
-    // Shared UX-004 preview model: selects the last-added K2 skill, computes its own range, and pauses basic auto-fire while aiming.
+    // Shared UX-004 preview model: selects the player's most recently chosen K2 skill still in the chain
+    // (ignoring random counter-bonus cards while a player-chosen card exists), keeps DominantElement separate,
+    // computes skill-specific range, and pauses basic auto-fire while aiming.
     public static class K2AimPreviewModel
     {
         public static bool TrySelectPreviewSkill(K2ChainState chain, out CardDefinition selectedSkill)
+            => TrySelectPreviewSkill(chain, out selectedSkill, out _);
+
+        public static bool TrySelectPreviewSkill(K2ChainState chain, out CardDefinition selectedSkill, out uint selectedEntryId)
         {
-            selectedSkill = default;
+            selectedSkill = null;
+            selectedEntryId = 0u;
             if (chain == null || chain.Entries.Count == 0)
             {
                 return false;
             }
 
-            K2ChainEntry lastEntry = chain.Entries[chain.Entries.Count - 1];
-            selectedSkill = lastEntry.Card;
-            return selectedSkill != null && !string.IsNullOrEmpty(selectedSkill.Id);
+            for (int i = chain.Entries.Count - 1; i >= 0; i--)
+            {
+                K2ChainEntry entry = chain.Entries[i];
+                if (entry.IsPlayerChosen && entry.Card != null && !string.IsNullOrEmpty(entry.Card.Id))
+                {
+                    selectedSkill = entry.Card;
+                    selectedEntryId = entry.EntryId;
+                    return true;
+                }
+            }
+
+            K2ChainEntry fallback = chain.Entries[chain.Entries.Count - 1];
+            if (fallback.Card != null && !string.IsNullOrEmpty(fallback.Card.Id))
+            {
+                selectedSkill = fallback.Card;
+                selectedEntryId = fallback.EntryId;
+                return true;
+            }
+
+            return false;
+        }
+
+        public static bool TrySelectPreviewSkillAfterReconnect(
+            K2ChainState syncedChain,
+            uint preferredEntryId,
+            out CardDefinition selectedSkill,
+            out uint selectedEntryId)
+        {
+            selectedSkill = null;
+            selectedEntryId = 0u;
+            if (syncedChain == null || syncedChain.Entries.Count == 0)
+            {
+                return false;
+            }
+
+            if (preferredEntryId != 0u)
+            {
+                for (int i = syncedChain.Entries.Count - 1; i >= 0; i--)
+                {
+                    K2ChainEntry entry = syncedChain.Entries[i];
+                    if (entry.EntryId == preferredEntryId && entry.Card != null && !string.IsNullOrEmpty(entry.Card.Id))
+                    {
+                        selectedSkill = entry.Card;
+                        selectedEntryId = entry.EntryId;
+                        return true;
+                    }
+                }
+            }
+
+            return TrySelectPreviewSkill(syncedChain, out selectedSkill, out selectedEntryId);
         }
 
         public static K2AimPreviewSpec BuildPreview(CardDefinition skill)

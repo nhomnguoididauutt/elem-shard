@@ -448,6 +448,61 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void Ux004_K2AimPreviewModel_CounterBonus_LastCardLost_DuplicateIds_Reconnect_AndDominantElementSeparation()
+        {
+            CardDefinition fireball = CardCatalog.GetById("K2_FIREBALL");
+            CardDefinition iceNeedle = CardCatalog.GetById("K2_ICE_NEEDLE");
+            CardDefinition quake = CardCatalog.GetById("K2_QUAKE");
+
+            // 1. Elemental counter grants primary (player-chosen) + random bonusCompatible (not player-chosen).
+            var chain = new K2ChainState();
+            chain.ClearAndSet(iceNeedle, bonusCompatible: quake);
+            Assert.AreEqual(ElementType.Ice, chain.DominantElement, "DominantElement must remain primary (Ice).");
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(chain, out CardDefinition afterCounter, out uint counterEntryId));
+            Assert.AreEqual("K2_ICE_NEEDLE", afterCounter.Id, "Preview must select player-chosen card, not random counter-bonus card.");
+            Assert.AreEqual(chain.Entries[0].EntryId, counterEntryId);
+
+            // 2. Player chooses another skill (Earth Quake) -> preview updates to Quake while DominantElement stays Ice.
+            chain.Append(quake, isPlayerChosen: true);
+            Assert.AreEqual(ElementType.Ice, chain.DominantElement, "DominantElement must stay separate from preview skill.");
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(chain, out CardDefinition afterPick, out uint quakeEntryId));
+            Assert.AreEqual("K2_QUAKE", afterPick.Id);
+
+            // 3. Losing the last chosen card falls back to the previous player-chosen card still in chain.
+            chain.RemoveAt(chain.Entries.Count - 1);
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(chain, out CardDefinition afterLoss, out uint fallbackEntryId));
+            Assert.AreEqual("K2_ICE_NEEDLE", afterLoss.Id);
+            Assert.AreEqual(counterEntryId, fallbackEntryId);
+
+            // 4. Duplicate Card IDs: tracked by distinct EntryId; removing newest copy falls back to earlier copy.
+            var dupChain = new K2ChainState();
+            dupChain.Append(fireball, isPlayerChosen: true);
+            dupChain.Append(quake, isPlayerChosen: true);
+            dupChain.Append(fireball, isPlayerChosen: true);
+            uint firstFireId = dupChain.Entries[0].EntryId;
+            uint secondFireId = dupChain.Entries[2].EntryId;
+            Assert.AreNotEqual(firstFireId, secondFireId);
+
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(dupChain, out CardDefinition dupNewest, out uint dupNewestId));
+            Assert.AreEqual("K2_FIREBALL", dupNewest.Id);
+            Assert.AreEqual(secondFireId, dupNewestId);
+
+            dupChain.RemoveAt(2);
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(dupChain, out CardDefinition dupAfterRemove, out uint dupAfterRemoveId));
+            Assert.AreEqual("K2_QUAKE", dupAfterRemove.Id);
+            Assert.AreNotEqual(secondFireId, dupAfterRemoveId);
+
+            // 5. Reconnect: preserves preferred EntryId if still present; falls back cleanly if missing.
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkillAfterReconnect(dupChain, firstFireId, out CardDefinition reconKeep, out uint reconKeepId));
+            Assert.AreEqual("K2_FIREBALL", reconKeep.Id);
+            Assert.AreEqual(firstFireId, reconKeepId);
+
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkillAfterReconnect(dupChain, secondFireId, out CardDefinition reconFallback, out uint reconFallbackId));
+            Assert.AreEqual("K2_QUAKE", reconFallback.Id);
+            Assert.AreEqual(dupChain.Entries[1].EntryId, reconFallbackId);
+        }
+
+        [Test]
         public void Milestone6C_QrOfflineCamera_OffCenterWithLobbyClutter_LightingVariants_AndMisdecodeSafety()
         {
             var payload = new RoomQrPayload("192.168.1.99", 7777, "lobby-qr-99", "0.1.0", hasPassword: false);

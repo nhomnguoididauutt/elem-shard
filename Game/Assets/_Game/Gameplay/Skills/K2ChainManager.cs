@@ -9,11 +9,13 @@ namespace Arena.Gameplay
     {
         public uint EntryId { get; }
         public CardDefinition Card { get; }
+        public bool IsPlayerChosen { get; }
 
-        public K2ChainEntry(uint entryId, CardDefinition card)
+        public K2ChainEntry(uint entryId, CardDefinition card, bool isPlayerChosen = true)
         {
             EntryId = entryId;
             Card = card ?? throw new ArgumentNullException(nameof(card));
+            IsPlayerChosen = isPlayerChosen;
         }
     }
 
@@ -26,9 +28,9 @@ namespace Arena.Gameplay
         public IReadOnlyList<K2ChainEntry> Entries => _entries;
         public float CooldownRemaining { get; set; }
 
-        public void Append(CardDefinition card)
+        public void Append(CardDefinition card, bool isPlayerChosen = true)
         {
-            _entries.Add(new K2ChainEntry(_nextEntryId++, card));
+            _entries.Add(new K2ChainEntry(_nextEntryId++, card, isPlayerChosen));
         }
 
         public void ClearAndSet(CardDefinition primary, CardDefinition bonusCompatible = null)
@@ -36,12 +38,12 @@ namespace Arena.Gameplay
             _entries.Clear();
             if (primary != null)
             {
-                Append(primary);
+                Append(primary, isPlayerChosen: true);
             }
 
             if (bonusCompatible != null)
             {
-                Append(bonusCompatible);
+                Append(bonusCompatible, isPlayerChosen: false);
             }
         }
 
