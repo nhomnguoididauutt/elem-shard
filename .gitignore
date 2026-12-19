@@ -1,0 +1,59 @@
+# Unity project folders
+Game/Library/
+Game/Temp/
+Game/Obj/
+Game/Logs/
+Game/UserSettings/
+Game/MemoryCaptures/
+Game/Recordings/
+Game/.utmp/
+Game/*.slnx
+Game/*_BackUpThisFolder_ButDontShipItWithYourGame/
+Game/*_BurstDebugInformation_DoNotShip/
+
+# Asset meta & cache
+Game/Assets/AssetStoreTools*
+Game/Assets/Plugins/Editor/JetBrains*
+*.pidb.meta
+*.pdb.meta
+*.mdb.meta
+
+# Builds & Android secrets
+Builds/
+*.apk
+*.aab
+*.unitypackage
+*.app
+*.keystore
+*.jks
+
+# IDE & compiler artifacts
+.vs/
+.vscode/
+.idea/
+Game/.vscode/
+Game/.vsconfig
+*.csproj
+*.unityproj
+*.sln
+*.slnx
+*.suo
+*.tmp
+*.user
+*.userprefs
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+
+# Crash & temp files
+sysinfo.txt
+crashlytics-build.properties
+theCompany/*_results.xml
+theCompany/logs/team1/*.xml
+__pycache__/
+*.pyc
+*.log

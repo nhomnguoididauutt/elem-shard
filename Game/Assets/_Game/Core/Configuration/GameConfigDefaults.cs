@@ -1,0 +1,39 @@
+namespace Arena.Core
+{
+    public static class GameConfigDefaults
+    {
+        public const int AbsoluteMinRoomPlayers = 2;
+        public const int AbsoluteMaxRoomPlayers = 7;
+
+        public const int ExpBase = 250;
+        public const int ExpPerPlayer = 550;
+        public const int LevelExpBase = 40;
+        public const int LevelExpStep = 15;
+
+        public const float MaxArmorCap = 0.75f;
+        public const int HeartsRequired = 10;
+        public const float AltarDurationSeconds = 5.0f;
+        public const float ReviveInvulnerableSeconds = 2.0f;
+
+        public const float BossMinSpawnSeconds = 60.0f;
+        public const float BossMaxSpawnSeconds = 120.0f;
+        public const float BossEarlyExpRatio = 0.20f;
+
+        public const float ArenaWidth = 80.0f;
+        public const float ArenaHeight = 80.0f;
+        public const int MinRoomPlayers = AbsoluteMinRoomPlayers;
+        public const int MaxRoomPlayers = AbsoluteMaxRoomPlayers;
+        public const float CountdownSeconds = 3.0f;
+        public const float LoadingTimeoutSeconds = 15.0f;
+        public const float ReconnectHoldSeconds = 30.0f;
+
+        public const int K2PityTriggerDraws = 6;
+        public const int K2PityGuaranteedDraws = 4;
+        public const float LuckLegendaryBonusPerStack = 0.5f;
+
+        public static float[] CreateDefaultRarityWeights()
+        {
+            return new[] { 45f, 30f, 15f, 8f, 2f };
+        }
+    }
+}

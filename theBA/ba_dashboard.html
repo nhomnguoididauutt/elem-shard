@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Đấu Trường Tinh Thạch Nguyên Tố (Android LAN Multiplayer PvPvE Survival Arena) - theBA Architecture & Plan Dashboard</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-border: #334155;
+      --foreground: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: #f8fafc;
+        --card: #ffffff;
+        --card-border: #e2e8f0;
+        --foreground: #0f172a;
+        --muted: #64748b;
+        --accent: #0284c7;
+      }
+    }
+    .tab-btn.active {
+      background-color: var(--accent);
+      color: #ffffff;
+      border-color: var(--accent);
+    }
+    .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background-color: var(--card-border); border-radius: 9999px; }
+  </style>
+</head>
+<body class="bg-[var(--bg)] text-[var(--foreground)] antialiased p-3 m-0 font-sans text-xs">
+  <div class="max-w-6xl mx-auto space-y-3">
+
+    <!-- HEADER BANNER -->
+    <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch">
+      <div class="md:col-span-7 bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3 flex flex-col justify-between">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-sky-500/15 text-sky-400 border border-sky-500/30">
+              /theBA • Senior BA &amp; Solution Architect
+            </span>
+            <h1 class="text-base font-bold mt-1.5">Đấu Trường Tinh Thạch Nguyên Tố (Android LAN Multiplayer PvPvE Survival Arena)</h1>
+            <p class="text-[11px] text-[var(--muted)] mt-0.5">Cập nhật: 2026-12-19 15:51:48</p>
+          </div>
+          <span class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+            BA Lint: PASSED
+          </span>
+        </div>
+        <div class="grid grid-cols-4 gap-2 mt-3 pt-2.5 border-t border-[var(--card-border)]">
+          <div>
+            <div class="text-[10px] text-[var(--muted)]">Modules</div>
+            <div class="text-sm font-bold">6</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-[var(--muted)]">Chức năng</div>
+            <div class="text-sm font-bold">14</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-[var(--muted)]">Thực thể</div>
+            <div class="text-sm font-bold">8</div>
+          </div>
+          <div>
+            <div class="text-[10px] text-[var(--muted)]">Tree Tasks</div>
+            <div class="text-sm font-bold">7/53</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TREE PROGRESS BANNER -->
+      <div class="md:col-span-5 bg-gradient-to-br from-sky-600 to-indigo-700 text-white rounded-xl p-3 shadow-md flex flex-col justify-between border border-sky-400/30">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-xs font-bold uppercase tracking-wider text-sky-100">Tiến Độ Cây Kế Hoạch</h2>
+            <p class="text-[11px] text-white/90 mt-0.5">readmetree.md &amp; readmeplan.md</p>
+          </div>
+          <span class="text-2xl font-black tabular-nums">13%</span>
+        </div>
+        <div class="my-2 space-y-1">
+          <div class="w-full bg-black/25 rounded-full h-2.5 overflow-hidden p-0.5">
+            <div class="bg-white h-full rounded-full transition-all duration-500" style="width: 13%;"></div>
+          </div>
+          <div class="flex justify-between text-[10px] text-sky-100">
+            <span>Hoàn thành: 7 | Đang làm: 6 | Chờ: 40</span>
+          </div>
+        </div>
+        <div class="pt-1.5 border-t border-white/20 flex items-center justify-between text-[10px] text-sky-100">
+          <span>Kiểm định: <strong>Anti-Ambiguity</strong></span>
+          <span>Bàn giao: <strong>theactuallycompany ready</strong></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- NAVIGATION TABS -->
+    <div class="flex flex-wrap gap-1.5">
+      <button class="tab-btn active px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card)] font-semibold transition" onclick="switchTab('features', this)">Phân Rã Chức Năng</button>
+      <button class="tab-btn px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card)] font-semibold transition" onclick="switchTab('roadmap', this)">Lộ Trình 3 Phase &amp; Entities</button>
+      <button class="tab-btn px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card)] font-semibold transition" onclick="switchTab('diagrams', this)">Sơ Đồ Kiến Trúc (Mermaid)</button>
+      <button class="tab-btn px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card)] font-semibold transition" onclick="switchTab('tree', this)">Cây Tiến Độ (readmetree)</button>
+      <button class="tab-btn px-3 py-1.5 rounded-lg border border-[var(--card-border)] bg-[var(--card)] font-semibold transition" onclick="switchTab('lint', this)">Báo Cáo BA Lint</button>
+    </div>
+
+    <!-- TAB CONTENTS -->
+    <div id="tab-features" class="tab-panel bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Ma Trận Module &amp; Chức Năng</h3>
+      <div class="overflow-x-auto custom-scroll">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-[var(--card-border)] text-[10px] uppercase text-[var(--muted)]">
+              <th class="py-2 pr-3">Module</th>
+              <th class="py-2 pr-3">Chức năng</th>
+              <th class="py-2 pr-3">Đủ IPO</th>
+              <th class="py-2 pr-3">Edge &amp; Error</th>
+              <th class="py-2">Given-When-Then AC</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--card-border)]">
+            <tr><td class="py-2 pr-3 font-medium">1: Core Architecture (`Core` &amp; `Bootstrap`)</td><td class="py-2 pr-3">1.1: Hệ thống Định danh, Thời gian, Ngẫu nhiên &amp; Cấu hình Cân bằng tập trung</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">2: Quản lý Phòng, LAN &amp; Khôi phục Kết nối (`Session` &amp; `Networking`)</td><td class="py-2 pr-3">2.1: Tạo phòng, Tìm phòng LAN &amp; Xác thực kết nối</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">2: Quản lý Phòng, LAN &amp; Khôi phục Kết nối (`Session` &amp; `Networking`)</td><td class="py-2 pr-3">2.2: Vòng đời Trận đấu, Chọn nhân vật, Loading &amp; Hồi phục kết nối 30 giây</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">3: Bản đồ, Camera, Điều khiển &amp; Chiến đấu (`Gameplay` &amp; `Presentation`)</td><td class="py-2 pr-3">3.1: Bản đồ 80×80, Camera trực giao 90° &amp; Điều khiển 2 Joystick</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">3: Bản đồ, Camera, Điều khiển &amp; Chiến đấu (`Gameplay` &amp; `Presentation`)</td><td class="py-2 pr-3">3.2: 4 Nhân vật MVP, Khung 19 Chỉ số &amp; Công thức Chiến đấu</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">4: EXP Hữu hạn, Thẻ bài &amp; Hệ thống Kỹ năng K1/K2 (`Gameplay`)</td><td class="py-2 pr-3">4.1: Hệ thống EXP Hữu hạn &amp; Thăng cấp tích trữ lượt</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">4: EXP Hữu hạn, Thẻ bài &amp; Hệ thống Kỹ năng K1/K2 (`Gameplay`)</td><td class="py-2 pr-3">4.2: Bộ bài 5 Phẩm chất, Bảo hiểm K2 chu kỳ &amp; Lõi Legendary</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">4: EXP Hữu hạn, Thẻ bài &amp; Hệ thống Kỹ năng K1/K2 (`Gameplay`)</td><td class="py-2 pr-3">4.3: Hệ thống Chuỗi Kỹ năng K2 (8 Hệ Nguyên tố, Tiêu hao Ngang nhau &amp; Chống trùng Lệnh)</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">5: Tử vong, Hồi sinh, Boss, Final Duel, Bot AI &amp; Developer Mode (`Gameplay` &amp; `Developer`)</td><td class="py-2 pr-3">5.1: Hệ thống 3 Mạng (Linh hồn, 10 Tim, Tế đàn 5 giây &amp; Bất tử 2 giây)</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">5: Tử vong, Hồi sinh, Boss, Final Duel, Bot AI &amp; Developer Mode (`Gameplay` &amp; `Developer`)</td><td class="py-2 pr-3">5.2: Sự kiện Boss 1 lần, Final Duel &amp; Quy tắc Xử lý Cuối Tick (End-of-Tick Evaluation)</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">5: Tử vong, Hồi sinh, Boss, Final Duel, Bot AI &amp; Developer Mode (`Gameplay` &amp; `Developer`)</td><td class="py-2 pr-3">5.3: Hệ thống Bot AI dùng chung Lệnh điều khiển (`BotBrain`)</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">5: Tử vong, Hồi sinh, Boss, Final Duel, Bot AI &amp; Developer Mode (`Gameplay` &amp; `Developer`)</td><td class="py-2 pr-3">5.4: Developer Mode Tối thiểu phục vụ Kiểm thử Nội bộ</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">6: QR Code, Cài đặt, Mỹ thuật &amp; Tối ưu (`Presentation` &amp; `Developer`)</td><td class="py-2 pr-3">6.1: Mã QR phòng, Cài đặt cục bộ &amp; Thống kê Xác suất Dev</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+<tr><td class="py-2 pr-3 font-medium">6: QR Code, Cài đặt, Mỹ thuật &amp; Tối ưu (`Presentation` &amp; `Developer`)</td><td class="py-2 pr-3">6.2: Đồ họa 3D Low Poly, VFX 8 Hệ, UI Tiếng Việt &amp; Tối ưu Galaxy A12</td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2 pr-3"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td><td class="py-2"><span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">OK</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="tab-roadmap" class="tab-panel hidden grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Lộ Trình 3 Giai Đoạn</h3>
+        <div class="space-y-2 text-[11px] leading-relaxed"><div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><strong>Phase 1 (Core MVP — Graybox LAN PvPvE hoàn chỉnh trên Unity <code class="px-1 py-0.5 rounded bg-black/25 font-mono">6000.7.1f1 LTS</code>, phiên bản <code class="px-1 py-0.5 rounded bg-black/25 font-mono">0.0.1</code> đến <code class="px-1 py-0.5 rounded bg-black/25 font-mono">0.3.0</code>):</strong></div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Cài đặt Unity <code class="px-1 py-0.5 rounded bg-black/25 font-mono">6000.7.1f1 LTS</code> vào <code class="px-1 py-0.5 rounded bg-black/25 font-mono">D:\Unity\Editor\6000.7.1f1</code> (giữ <code class="px-1 py-0.5 rounded bg-black/25 font-mono">6000.6.7f1</code> dự phòng), khởi tạo project URP tại <code class="px-1 py-0.5 rounded bg-black/25 font-mono">D:\du an\appandroi\Game</code>, thiết lập Git/Git LFS, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">.asmdef</code>, Unity Test Framework và build APK rỗng chạy trên Android.</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Xây dựng <code class="px-1 py-0.5 rounded bg-black/25 font-mono">Core</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PlayerId</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">MatchId</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">EntityId</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">GameClock</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">GameRandom</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">GameConfig</code> Data-Driven) và <code class="px-1 py-0.5 rounded bg-black/25 font-mono">Session</code> (phòng 2–7 người, mật khẩu SHA-256, giữ chỗ 30s, vòng đời 7 trạng thái).</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Cột mốc kiểm chứng LAN 2 điện thoại thật không Internet (15 phút, cả Galaxy A12 làm Host và Client).</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Triển khai trọn vẹn gameplay Graybox: sân 80×80, camera 90°, 2 joystick (giữ đánh + tap tự ngắm), 4 nhân vật + 19 chỉ số + giáp % tối đa 75%, EXP hữu hạn (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">250 + 550×N</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">40 + (L-1)×15</code>) + thăng cấp, bộ bài 5 phẩm chất + bảo hiểm K2 lặp chu kỳ, chuỗi K2 8 hệ (1 kênh Reliable duy nhất, tiêu hao ngang nhau kể cả chủ đạo, chống trùng lệnh kể cả khi <code class="px-1 py-0.5 rounded bg-black/25 font-mono">cd = 0</code> và sau reconnect), 3 mạng (10 tim / tế đàn 5s / bất tử 2s), Boss 1 lần + Final Duel End-of-Tick (bao quát mọi trường hợp <code class="px-1 py-0.5 rounded bg-black/25 font-mono">ALIVE &gt;=3 / =2 / =1 / =0</code>), Bot AI V0–V10 và <strong>Developer Mode Phase 1</strong> (10 công cụ kiểm thử tối thiểu chỉ Host thực thi).</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><strong>Phase 2 (Expanded Features — Mỹ thuật, QR, Cài đặt &amp; Nội dung, phiên bản <code class="px-1 py-0.5 rounded bg-black/25 font-mono">0.4.0</code> đến <code class="px-1 py-0.5 rounded bg-black/25 font-mono">0.6.0</code>):</strong></div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Bổ sung tạo/quét mã QR (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ZXing.Net</code>), cài đặt lưu cục bộ (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">settings.json</code>) và mở rộng công cụ thống kê xác suất 100k trên Developer Console.</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Tích hợp mỹ thuật 3D Low Poly (KayKit, Ultimate Monsters, Crystals, VFX 8 hệ, Fantasy UI, font Be Vietnam Pro, 10 nhóm âm thanh SFX) theo quy trình kiểm chứng 1 mẫu trước khi làm hàng loạt.</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Mở rộng nội dung: từ 4 lên 7+ nhân vật, 20–40+ thẻ bị động, 12–24+ thẻ K2 và 3–8+ lõi Legendary.</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><strong>Phase 3 (Optimization, Stress Testing &amp; Release, phiên bản <code class="px-1 py-0.5 rounded bg-black/25 font-mono">0.7.0</code> đến <code class="px-1 py-0.5 rounded bg-black/25 font-mono">1.0.0</code>):</strong></div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Tối ưu hóa CPU/RAM/GPU/Network chuyên sâu cho Samsung Galaxy A12 (Object Pooling, Texture Atlas, Culling, giới hạn hạt trang trí).</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Chạy trọn bộ ma trận kiểm thử thiết bị (2 máy, 4 máy, 7 điện thoại thật, Hotspot, Router không WAN) và 15 kịch bản Stress Test (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ST-001</code> đến <code class="px-1 py-0.5 rounded bg-black/25 font-mono">ST-015</code>), kiểm thử 60 phút liên tục.</div>
+<div class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]">Đóng gói APK <code class="px-1 py-0.5 rounded bg-black/25 font-mono">Release Candidate</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">0.9.0</code>) và <code class="px-1 py-0.5 rounded bg-black/25 font-mono">Release</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">1.0.0</code>) sạch toàn bộ mã debug.</div></div>
+      </div>
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3">
+        <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Thực Thể Cốt Lõi (Core Entities)</h3>
+        <ul class="space-y-1.5 text-[11px] leading-relaxed"><li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">GameConfig</code> (Static ScriptableObject): <code class="px-1 py-0.5 rounded bg-black/25 font-mono">expBase</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">expPerPlayer</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">levelExpBase</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">levelExpStep</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">maxArmorCap</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT = 0.75</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">heartsRequired</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT = 10</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">altarDurationSec</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT = 5.0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">reviveInvulnSec</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT = 2.0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">bossMinTimeSec</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT = 60</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">bossMaxTimeSec</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT = 120</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">bossEarlyExpRatio</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT = 0.2</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">rarityWeights[]</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">IMMUTABLE</code> trong trận).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">RoomSession</code>: <code class="px-1 py-0.5 rounded bg-black/25 font-mono">roomId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UUID</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">IMMUTABLE</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">roomName</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">NOT NULL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">hostPlayerId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FK</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">maxPlayers</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">CHECK 2..7</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">passwordHash</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">NULLABLE</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">SHA-256</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">protocolVersion</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">NOT NULL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">roomState</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM: LOBBY, COUNTDOWN, LOADING, PLAYING, FINAL_DUEL, RESULTS</code>).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">PlayerSlot</code>: <code class="px-1 py-0.5 rounded bg-black/25 font-mono">playerId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UUID</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">roomId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FK</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">slotIndex</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">UNIQUE(roomId, slotIndex)</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">isBot</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">characterId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FK</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">isReady</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">connectionState</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM: CONNECTED, RECONNECTING_BOT, DISCONNECTED</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">reconnectDeadline</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">lastProcessedK2Seq</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">UINT32</code>).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">MatchRuntime</code>: <code class="px-1 py-0.5 rounded bg-black/25 font-mono">matchId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UUID</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">roomId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FK</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">sessionSeed</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT64</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">IMMUTABLE</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">expCap</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">expBase + expPerPlayer*N</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">IMMUTABLE</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">bossSpawned</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">bossDefeated</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">elapsedSeconds</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT</code>).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">CombatantState</code>: <code class="px-1 py-0.5 rounded bg-black/25 font-mono">entityId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UINT32</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">playerId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UNIQUE</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">lifeState</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM: ALIVE, GHOST, ELIMINATED</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">level</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT &gt;= 1</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">currentExp</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT &gt;= 0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">pendingUpgradeCount</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT &gt;= 0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">currentHp</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">kills</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT &gt;= 0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">totalPlayerDamageDealt</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT &gt;= 0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">usedHeartRevive</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">usedAltarRevive</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">heartsCollected</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT 0..10</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">altarProgressSec</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT 0..5</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">invulnerableUntil</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">drawsWithoutK2</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">guaranteedK2Remaining</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT</code>).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">K2ChainState</code>: <code class="px-1 py-0.5 rounded bg-black/25 font-mono">playerId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK/FK</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">dominantElement</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM: 8 hệ</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">skillIds</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ORDERED LIST</code>, phần tử chỉ số <code class="px-1 py-0.5 rounded bg-black/25 font-mono">0</code> là kỹ năng chủ đạo hiện tại), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">cooldownRemaining</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT &gt;= 0</code>).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">ExpOrbRecord</code>: <code class="px-1 py-0.5 rounded bg-black/25 font-mono">orbId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UINT32</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">matchId</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FK</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">posX</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT 0..80</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">posZ</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT 0..80</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">value</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">INT &gt; 0</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">isCollected</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">BOOL</code>).</li>
+<li class="p-2 rounded-lg bg-black/15 border border-[var(--card-border)]"><code class="px-1 py-0.5 rounded bg-black/25 font-mono">CardDefinition</code> &amp; <code class="px-1 py-0.5 rounded bg-black/25 font-mono">CharacterDefinition</code> (Static ScriptableObject): <code class="px-1 py-0.5 rounded bg-black/25 font-mono">id</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">PK</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">UNIQUE</code>, <code class="px-1 py-0.5 rounded bg-black/25 font-mono">IMMUTABLE</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">rarity</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM: 5 phẩm chất</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">cardType</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM: ACTIVE_K2, PASSIVE, LEGENDARY_CORE</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">element</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">ENUM</code>), <code class="px-1 py-0.5 rounded bg-black/25 font-mono">baseCooldown</code> (<code class="px-1 py-0.5 rounded bg-black/25 font-mono">FLOAT</code>).</li></ul>
+      </div>
+    </div>
+
+    <div id="tab-diagrams" class="tab-panel hidden space-y-3">
+      <div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3"><h4 class="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Sơ Đồ #1</h4><pre class="mermaid overflow-x-auto">erDiagram
+    GameConfig ||--o{ MatchRuntime : configures
+    RoomSession ||--|{ PlayerSlot : contains
+    RoomSession ||--o| MatchRuntime : runs
+    PlayerSlot ||--o| CombatantState : controls
+    CharacterDefinition ||--o{ PlayerSlot : selected_by
+    CombatantState ||--|| K2ChainState : owns
+    CombatantState }o--o{ CardDefinition : acquires
+    MatchRuntime ||--|{ ExpOrbRecord : tracks</pre></div>
+<div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3"><h4 class="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Sơ Đồ #2</h4><pre class="mermaid overflow-x-auto">sequenceDiagram
+    participant C as Client (Presentation)
+    participant N as Networking (NGO/UDP)
+    participant H as Host (Session &amp; Gameplay)
+    C-&gt;&gt;N: CharacterCommandDto (Move/Aim/K1 - Unreliable Seq)
+    C-&gt;&gt;N: TriggerK2Rpc (k2CommandSeq, aimDir - Reliable)
+    N-&gt;&gt;H: Chuyển lệnh kèm PlayerId &amp; Sequence
+    H-&gt;&gt;H: Session kiểm tra quyền, giai đoạn &amp; chống trùng k2CommandSeq
+    H-&gt;&gt;H: Gameplay xử lý toàn bộ sát thương/EXP/K2 trong tick
+    H-&gt;&gt;H: End-of-Tick Evaluation (ALIVE &gt;=3 / =2 / =1 / =0)
+    H-&gt;&gt;N: Phát kết quả chuẩn (Unreliable vị trí / Reliable sự kiện)
+    N-&gt;&gt;C: Đồng bộ trạng thái &amp; hiển thị VFX/UI</pre></div>
+<div class="bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3"><h4 class="text-[11px] font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Sơ Đồ #3</h4><pre class="mermaid overflow-x-auto">stateDiagram-v2
+    [*] --&gt; LOBBY
+    LOBBY --&gt; COUNTDOWN : Host Start (&gt;=2 người, All Ready)
+    COUNTDOWN --&gt; LOADING : Hết 3 giây
+    LOADING --&gt; PLAYING : Đủ máy hoặc Timeout 15s
+    PLAYING --&gt; FINAL_DUEL : Cuối tick ALIVE == 2
+    PLAYING --&gt; RESULTS : Cuối tick ALIVE &lt;= 1 (bỏ qua Final Duel)
+    FINAL_DUEL --&gt; RESULTS : Cuối tick ALIVE &lt;= 1
+    RESULTS --&gt; LOBBY : Quay lại phòng chờ cũ</pre></div>
+    </div>
+
+    <div id="tab-tree" class="tab-panel hidden bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">readmetree.md</h3>
+      <pre class="p-3 rounded-lg bg-black/25 border border-[var(--card-border)] overflow-x-auto custom-scroll text-[11px] font-mono leading-relaxed"># CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO &amp; TASKER CẬP NHẬT
+
+Cập nhật lần cuối: 2026-12-19 15:52:00
+Trạng thái tổng quan: [7/53 Tasks Completed - 13%]
+
+## Quy Tắc Đồng Bộ Dashboard:
+&gt; `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
+&gt; `python &quot;C:\Users\lamco\.gemini\config\skills\theba\scripts\render_ba_dashboard.py&quot; --plan &quot;d:\du an\appandroi\theBA\readmeplan.md&quot; --tree &quot;d:\du an\appandroi\theBA\readmetree.md&quot; --out &quot;d:\du an\appandroi\theBA\ba_dashboard.html&quot;`
+
+## Ký Hiệu Quy Ước:
+- [x] ĐÃ HOÀN THÀNH (Tester của đội nghiệm thu PASSED 100% kèm log thực tế)
+- [/] ĐANG THỰC HIỆN (Đội Swarm đang lập trình hoặc kiểm thử)
+- [ ] CHƯA THỰC HIỆN (Trong hàng đợi của Tasker)
+
+---
+
+## Cấu Trúc File &amp; Tiến Độ Thực Thi
+appandroi/
+├── theBA/
+│   ├── [x] readmeplan.md
+│   └── [/] readmetree.md
+├── [/] Game/
+│   ├── [/] Packages/manifest.json (Đã có Unity 6000.7.1f1 LTS, URP, Input System, Test Framework | Pending Team 2: NGO 3.3.1, Unity Transport)
+│   ├── [/] ProjectSettings/ (Đã cấu hình &amp; verify APK: Android API 28-37, IL2CPP, ARM64/ARMv7, Landscape, ES3.1, ETC2 | Pending Team 2: ACCESS_LOCAL_NETWORK)
+│   └── Assets/
+│       └── _Game/
+│           ├── Core/
+│           │   ├── [x] Core.asmdef
+│           │   ├── [x] Identifiers/ (PlayerId, MatchId, EntityId)
+│           │   ├── [x] Time/ (GameClock)
+│           │   ├── [x] Random/ (GameRandom tách luồng Cards, K2, EXP, Boss, Bots)
+│           │   ├── [x] Configuration/ (GameConfig Data-Driven SO — cấm hardcode cân bằng)
+│           │   └── [x] Diagnostics/ (GameLogger)
+│           ├── Session/
+│           │   ├── [ ] Session.asmdef
+│           │   ├── [ ] Rooms/ (RoomSession, PasswordHashSHA256, Capacity 2-7)
+│           │   ├── [ ] Players/ (PlayerSlot, DuplicateCharacterSupport, LastProcessedK2Seq)
+│           │   ├── [ ] Match/ (MatchStateMachine: 7 trạng thái, Countdown 3s, Loading 15s)
+│           │   └── [ ] Reconnection/ (SlotReservation30s, BotTakeover)
+│           ├── Networking/
+│           │   ├── [ ] Networking.asmdef
+│           │   ├── [ ] Transport/ (NGO 3.3.1 + UnityTransport UDP LAN)
+│           │   ├── [ ] Discovery/ (UdpLanDiscovery Broadcast 1Hz, IP &amp; QR Entry)
+│           │   ├── [ ] Commands/ (CharacterCommandDto Unreliable [Move/Aim/K1], TriggerK2Rpc Reliable duy nhất, CardRpc)
+│           │   ├── [ ] Snapshots/ (WorldSnapshot, FullReconnectSnapshot kèm lastProcessedK2Seq)
+│           │   └── [ ] Synchronization/ (NetworkTick20Hz, Interpolation)
+│           ├── Gameplay/
+│           │   ├── [ ] Gameplay.asmdef
+│           │   ├── [ ] Arena/ (Map80x80, WallCollision, SpawnPoints)
+│           │   ├── [ ] Characters/ (CharacterDefinition SO: Kiếm sĩ, Xạ thủ, Pháp sư, Sát thủ)
+│           │   ├── [ ] Stats/ (19StatsCalculator, MeleeProjectileConversion, ArmorCap75)
+│           │   ├── [ ] Movement/ (Movement360, GhostWallPassThrough)
+│           │   ├── [ ] Combat/ (DamageCalculator, BasicAttack, StatusEffects, K1Skills, PlayerDamageTracker)
+│           │   ├── [ ] Projectiles/ (ProjectileSystem, HitDetection, AreaDamage)
+│           │   ├── [ ] Experience/ (ExpOrbTable, ExpCap 250+550N, ExpCurve 40+15(L-1) từ GameConfig)
+│           │   ├── [ ] Cards/ (CardDatabase SO, Rarity5Tier, K2CyclePity6to4, LegendaryCores)
+│           │   ├── [ ] Skills/ (K2ChainManager, EqualRandomConsume, DominantFallbackFirst, K2Idempotency)
+│           │   ├── [ ] Elements/ (ElementMatrix8Systems SO, 4OpposingPairs)
+│           │   ├── [ ] Revival/ (ThreeLivesSystem, GhostState, Hearts10, Altar5s, Invuln2s)
+│           │   ├── [ ] Boss/ (BossEventOnce, ExpRefill, KillRewardKeepPercent)
+│           │   ├── [ ] FinalDuel/ (EndOfTickEvaluator ALIVE&gt;=3/=2/=1/=0, TieBreaker Kills-&gt;Level-&gt;Damage-&gt;Draw)
+│           │   └── [ ] Bots/ (BotBrain 5-10Hz, Personalities, AutoFillSlots)
+│           ├── Developer/
+│           │   ├── [ ] Developer.asmdef (#if DEVELOPMENT_BUILD || UNITY_EDITOR — Phase 1 Must-Have)
+│           │   └── [ ] DeveloperConsole/ (Host-Only: +EXP, +Level, PickCard, Add/Del K2, SpawnBoss, Die/Revive, AddBot, Cooldown, FPS/RAM/Ping)
+│           ├── Presentation/
+│           │   ├── [ ] Presentation.asmdef
+│           │   ├── [ ] Camera/ (Orthographic90Camera 24x13.5)
+│           │   ├── [ ] Input/ (DualJoystick HoldAutoFire + TapAutoAim, K1/K2 Buttons)
+│           │   ├── [ ] UI/ (MainMenu, HostJoin, Lobby, HUD, CardOffer, DirectionalIndicator, Results)
+│           │   ├── [ ] Animation/ (Graybox &amp; KayKit Animator Controllers)
+│           │   ├── [ ] VFX/ (ObjectPool, 8ElementVFX, HitVFX)
+│           │   └── [ ] Audio/ (10 SFX Groups &amp; SaveSettings)
+│           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
+│           ├── [ ] Scenes/ (Bootstrap, MainMenu, Lobby, Arena, TestArena)
+│           └── Tests/
+│               ├── [/] EditMode/ (Core, Session, Stats, Combat, EXP, Cards 100k, K2 Idempotency, Revival, Boss, EndOfTick)
+│               ├── [ ] PlayMode/ (LobbyFlow, DualJoystick, Bot6v1, Reconnect30s, DevConsoleHostOnly)
+│               ├── [ ] Integration/ (LAN 2-7 Devices, QR Join, 30 Room Cycles)
+│               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
+└── [/] Builds/ (Đã build &amp; verify APK tối thiểu IL2CPP ARM64+ARMv7 | Pending: kiểm thử trên thiết bị thật)
+</pre>
+    </div>
+
+    <div id="tab-lint" class="tab-panel hidden bg-[var(--card)] border border-[var(--card-border)] rounded-xl p-3">
+      <h3 class="text-xs font-bold uppercase tracking-wider text-[var(--muted)] mb-2">Kết Quả Kiểm Định Anti-Ambiguity</h3>
+      <div class="space-y-2 text-[11px]"><div class="p-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">PASSED 100% — Không phát hiện từ ngữ mơ hồ hoặc thiếu trường bắt buộc.</div></div>
+    </div>
+
+  </div>
+
+  <script>
+    function switchTab(id, btn) {
+      document.querySelectorAll('.tab-panel').forEach(el => el.classList.add('hidden'));
+      document.querySelectorAll('.tab-btn').forEach(el => el.classList.remove('active'));
+      const target = document.getElementById('tab-' + id);
+      if (target) target.classList.remove('hidden');
+      if (btn) btn.classList.add('active');
+    }
+  </script>
+  <script type="module">
+    try {
+      const { default: mermaid } = await import('https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs');
+      mermaid.initialize({ startOnLoad: true, theme: 'dark' });
+    } catch (_) {
+      // Offline fallback: Mermaid source blocks remain readable
+    }
+  </script>
+</body>
+</html>
