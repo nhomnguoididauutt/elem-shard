@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using Arena.Core.Unity;
+using Arena.Gameplay;
+using Arena.Gameplay.Unity;
 using Arena.Networking.Unity;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
@@ -17,6 +19,8 @@ namespace Arena.Editor
         public const string ScenePath = "Assets/_Game/Scenes/TestArena.unity";
         public const string FloorMaterialPath = "Assets/_Game/Art/Materials/TestArenaFloor.mat";
         public const string AvatarMaterialPath = "Assets/_Game/Art/Materials/TestArenaAvatar.mat";
+        public const string WallMaterialPath = "Assets/_Game/Art/Materials/TestArenaWall.mat";
+        public const string CharacterDataDirectory = "Assets/_Game/Gameplay/Data";
         public const string UnlitShaderName = "Universal Render Pipeline/Unlit";
         private const string DefaultConfigPath = "Assets/_Game/Core/Unity/DefaultGameConfig.asset";
 
@@ -41,6 +45,15 @@ namespace Arena.Editor
                 Color.white,
                 enableInstancing: true
             );
+            Material wallMaterial = EnsureUnlitMaterial(
+                WallMaterialPath,
+                new Color(0.325f, 0.392f, 0.455f, 1f),
+                enableInstancing: false
+            );
+            EnsureCharacterDefinitionAssets();
+
+            GameConfigAsset defaultConfigAsset = AssetDatabase.LoadAssetAtPath<GameConfigAsset>(DefaultConfigPath);
+            float orthoSize = defaultConfigAsset != null ? defaultConfigAsset.ToConfig().CameraOrthoHeight * 0.5f : 6.75f;
 
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -50,7 +63,7 @@ namespace Arena.Editor
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = new Color(0.18f, 0.23f, 0.28f, 1f);
             cam.orthographic = true;
-            cam.orthographicSize = 8.0f;
+            cam.orthographicSize = orthoSize;
             cam.nearClipPlane = 0.3f;
             cam.farClipPlane = 60f;
             cameraGo.AddComponent<UniversalAdditionalCameraData>();
@@ -83,6 +96,7 @@ namespace Arena.Editor
             serializedController.FindProperty("_runtime").objectReferenceValue = runtime;
             serializedController.FindProperty("_floorMaterial").objectReferenceValue = floorMaterial;
             serializedController.FindProperty("_avatarMaterial").objectReferenceValue = avatarMaterial;
+            serializedController.FindProperty("_wallMaterial").objectReferenceValue = wallMaterial;
             serializedController.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, ScenePath);
@@ -119,6 +133,25 @@ namespace Arena.Editor
             material.enableInstancing = enableInstancing;
             EditorUtility.SetDirty(material);
             return material;
+        }
+
+        private static void EnsureCharacterDefinitionAssets()
+        {
+            Directory.CreateDirectory(CharacterDataDirectory);
+            for (int i = 0; i < CharacterCatalog.All.Count; i++)
+            {
+                CharacterDefinition def = CharacterCatalog.All[i];
+                string assetPath = $"{CharacterDataDirectory}/{def.Id}_{def.K1Kind}.asset";
+                CharacterDefinitionAsset asset = AssetDatabase.LoadAssetAtPath<CharacterDefinitionAsset>(assetPath);
+                if (asset == null)
+                {
+                    asset = ScriptableObject.CreateInstance<CharacterDefinitionAsset>();
+                    AssetDatabase.CreateAsset(asset, assetPath);
+                }
+
+                asset.CopyFrom(def);
+                EditorUtility.SetDirty(asset);
+            }
         }
     }
 }

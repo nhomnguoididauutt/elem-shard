@@ -128,7 +128,9 @@ IL2CPP_Libs=lib/arm64-v8a/libil2cpp.so, lib/armeabi-v7a/libil2cpp.so
   - `Snapshots/`: Runtime `RoomSnapshot` + `SessionToken` xong; `FullGameplaySnapshot` (HP/EXP/K2) chờ Module 3–5.
   - `Synchronization/`: Runtime `20 Hz` tick + auto-reconnect + connect timeout 5s xong; Client Interpolation chờ Module 3.
   - `Builds/`: Giữ nguyên `Arena_Team2_5_LanTest.apk` (`107.05 MB`) để đối chiếu; xuất mới `Arena_Team2_6_LanHotfix.apk` (`134.81 MB`, Development dual-ABI; cần tối ưu Release/strip `< 100 MB` ở Phase 3).
-- **Kiểm thử LAN trên 2 điện thoại Android thật:** **Pending** (chờ người dùng retest bằng `Arena_Team2_6_LanHotfix.apk`; chưa được đánh dấu đạt trên Android thật).
+- **Kiểm thử LAN trên 2 điện thoại Android thật:**
+  - **LAN cơ bản (tìm phòng, vào phòng 2/7, 30 FPS, di chuyển mượt, màn hình xanh lá đúng URP):** ĐÃ ĐẠT với `Arena_Team2_6_LanHotfix.apk` (xác nhận từ chủ dự án qua ảnh `Screenshot_20261219-182858.jpg` và `182859.jpg`: Host `192.168.1.16:7777`, Client `192.168.1.14` Ping `97 ms`, 2/7, 30 FPS, hai avatar; việc camera lộ vùng nền tối khi chạy sát biên là đúng thiết kế bám tâm).
+  - **Reconnect vật lý & tải 7 máy Android thật:** **Pending** (chưa kiểm chứng thực tế trên điện thoại).
 
 ## QA Verification
 Tester: /theqa (ISTQB)
@@ -143,16 +145,18 @@ Date: 2026-12-19
 | TC-254 | Data Integrity | Trận `Playing`, Client ngắt kết nối -> thử token sai -> nối lại bằng đúng `SessionToken` thật | Giữ `ReconnectingBot` khi token sai; nối lại khôi phục đúng `SlotIndex`, đúng `LastProcessedK2Seq`, chỉ 2 avatar | Đúng `originalSlot`, đúng 2 slot & 2 avatar | PASSED | `ClientDisconnectAndReconnect_RestoresExactSlot_WithoutDuplicateAvatar: Passed` | 0 nhân vật trùng lặp |
 | TC-261 | Hotfix Regression | EditMode `LanHotfixRegressionTests` (URP Unlit materials + always-included shader + `UniversalAdditionalCameraData` + `activeInputHandler: 1` + 0 legacy `Input` + `SDK_INT` 28..37 + directed subnet broadcast + mobile empty IP default) | Tất cả 5 kiểm tra hồi quy đạt 100%, 0 `CS0618` | 5/5 bài test hồi quy đạt, tổng EditMode 60/60 | PASSED | `EditMode: result=Passed total=60 passed=60 failed=0; CS0618=0` | Chặn tái phát lỗi trên Android |
 | TC-262 | Timeout Regression | PlayMode Client nối tới cổng không tồn tại `127.0.0.1:17999` với timeout `1.2s` | Thoát khỏi `Connecting...` sạch sẽ, đặt `Role = None` và `ERR_CONNECT_TIMEOUT` | Thoát đúng timeout, `ERR_CONNECT_TIMEOUT` | PASSED | `PlayMode: result=Passed total=5 passed=5 failed=0; ClientConnectToUnreachablePort_TimesOutCleanly_WithoutHanging` | Không treo vô thời hạn |
+| TC-263 | Physical Android Basic LAN | 2 điện thoại Android thật cài `Arena_Team2_6_LanHotfix.apk` (Host `192.168.1.16:7777`, Client `192.168.1.14`) | Hiển thị bản đồ không hồng, tự tìm & vào phòng `2/7`, 2 avatar di chuyển mượt | 2/7 `[Lobby]`, 30 FPS, Client Ping `97 ms`, nền `#B8CEBE`, 2 avatar mượt (camera bám tâm sát biên đúng thiết kế) | PASSED | `Evidence: Screenshot_20261219-182858.jpg, Screenshot_20261219-182859.jpg (user confirmed)` | Reconnect thật & tải 7 máy thật giữ Pending |
 
 ### Kết Luận
-**AUTOMATED HOTFIX VERIFIED — ANDROID DEVICE RETEST PENDING** — Toàn bộ **6/6 test matrix rows tự động**, **60/60 EditMode Tests**, **5/5 PlayMode Tests**, `Tools\Test-Core.ps1` và **Android Hotfix APK Build** (`IL2CPP`, `ARM64` + `ARMv7`) đều đạt `PASSED` với log terminal thực tế:
+**BASIC LAN 2-ANDROID VERIFIED — RECONNECT & 7-DEVICE LOAD PENDING** — Toàn bộ **7/7 test matrix rows**, **60/60 EditMode Tests**, **5/5 PlayMode Tests**, `Tools\Test-Core.ps1`, **Android Hotfix APK Build** (`IL2CPP`, `ARM64` + `ARMv7`) và kiểm thử **LAN cơ bản trên 2 điện thoại Android thật** đều đạt `PASSED` với bằng chứng thực tế:
 ```text
-EDITMODE: 60/60 Passed (failed: 0, skipped: 0) | TEST-CORE EXIT: 0
-PLAYMODE: 5/5 Passed (failed: 0, skipped: 0) | PlayMode ExitCode=0
+EDITMODE (Team 2.6): 60/60 Passed (failed: 0, skipped: 0) | TEST-CORE EXIT: 0
+PLAYMODE (Team 2.6): 5/5 Passed (failed: 0, skipped: 0) | PlayMode ExitCode=0
 ANDROID HOTFIX APK: Arena_Team2_6_LanHotfix.apk (134.81 MB) | arm64-v8a & armeabi-v7a libil2cpp.so
-OLD APK PRESERVED: Arena_Team2_5_LanTest.apk (107.05 MB)
+PHYSICAL 2-ANDROID BASIC LAN: PASSED (Screenshot_20261219-182858.jpg / 182859.jpg: 2/7, 30 FPS, Ping 97 ms)
+PENDING PHYSICAL: Reconnect 30s on real phones, 7-device LAN load
 ```
-*(Nghiệm thu trên 2 điện thoại Android thật giữ trạng thái **Pending** chờ người dùng kiểm tra `Arena_Team2_6_LanHotfix.apk`. Không chuyển sang Team 3 cho đến khi người dùng xác nhận đạt.)*
+*(Chủ dự án đã duyệt mở Team 3. Reconnect vật lý và tải 7 máy thật vẫn giữ trạng thái **Pending**, chưa đánh dấu đạt.)*
 
 ---
-*Status tổng thể: HOTFIX BUILD SẴN SÀNG — 9/9 tasks tự động (60/60 EditMode, 5/5 PlayMode, APK Team 2.6 sẵn sàng, chờ retest 2 Android thật)*
+*Status tổng thể: NGHIỆM THU LAN CƠ BẢN 2 ANDROID — 9/9 tasks tự động (Reconnect & tải 7 máy thật Pending)*

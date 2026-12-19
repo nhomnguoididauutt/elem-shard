@@ -1,0 +1,17 @@
+{
+    "name": "Game.Gameplay",
+    "rootNamespace": "Arena.Gameplay",
+    "references": [
+        "Game.Core",
+        "Game.Session"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": true
+}

@@ -1,0 +1,41 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7f5b49e0c92efae4789f80a403c71d6a, type: 3}
+  m_Name: NV03_Teleport
+  m_EditorClassIdentifier: Game.Gameplay.Unity::Arena.Gameplay.Unity.CharacterDefinitionAsset
+  _id: NV03
+  _displayName: "Ph\xE1p s\u01B0"
+  _attackKind: 2
+  _k1Kind: 2
+  _primaryColorHex: '#8B5CF6'
+  _projectileRadius: 0.35
+  _splashRadius: 2.2
+  _k1CooldownSeconds: 9
+  _maxHp: 80
+  _armor: 2
+  _hpRegen: 0
+  _lifeSteal: 0
+  _attackDamage: 25
+  _attackSpeed: 0.8
+  _critChance: 0.05
+  _critDamage: 1.5
+  _moveSpeed: 4.5
+  _projectileSpeed: 11
+  _projectileCount: 1
+  _attackRange: 9
+  _projectilePierce: 0
+  _skillDamage: 36
+  _cooldownReduction: 0
+  _areaSize: 1
+  _expBonus: 0
+  _expPickupRadius: 2
+  _rarityLuck: 0

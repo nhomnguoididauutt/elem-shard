@@ -192,6 +192,69 @@ namespace Arena.Tests.PlayMode
             Assert.AreEqual(LanNetworkRuntime.ErrorConnectTimeout, _client.LastErrorCode);
         }
 
+        [UnityTest]
+        public IEnumerator HostAndClient_DuplicateCharacter_StartMatch_AndCombatDamageSyncsOverUdp()
+        {
+            const ushort port = 17774;
+            _host = CreateRuntime("HostCombat", out _hostGo);
+            _client = CreateRuntime("ClientCombat", out _clientGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+
+            _host.SelectLocalCharacter("NV02");
+            Assert.IsTrue(_host.StartHost(hostId, "HostArcher", "CombatRoom", 4, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "ClientArcher", ep));
+
+            yield return WaitUntilConnected(_client, 5f);
+            Assert.IsTrue(_client.IsConnected);
+
+            _client.SelectLocalCharacter("NV02");
+            yield return new WaitForSecondsRealtime(0.25f);
+            _client.ToggleLocalReady();
+
+            float waitReady = 0f;
+            while (waitReady < 2f && !_host.HostSession.FindSlot(clientId).IsReady)
+            {
+                waitReady += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.IsTrue(_host.HostSession.FindSlot(clientId).IsReady, "Client ready state must sync to Host.");
+            Assert.AreEqual("NV02", _host.HostSession.FindSlot(hostId).CharacterId);
+            Assert.AreEqual("NV02", _host.HostSession.FindSlot(clientId).CharacterId);
+
+            Assert.IsTrue(_host.StartMatch(), "Host must be able to start match when both players are ready.");
+
+            float waitPlaying = 0f;
+            while (waitPlaying < 6f && _host.HostSession.State != RoomState.Playing)
+            {
+                waitPlaying += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State, "Room must transition from Countdown/Loading to Playing.");
+
+            Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(hostId, out var hostCombatant));
+            Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(clientId, out var clientCombatant));
+            hostCombatant.SetPosition(0f, 0f);
+            clientCombatant.SetPosition(4f, 0f);
+            float hostStartHp = hostCombatant.CurrentHp;
+
+            _client.SetAimInput(0f, 0f, aimTap: true);
+
+            float waitHit = 0f;
+            while (waitHit < 3f && hostCombatant.CurrentHp >= hostStartHp)
+            {
+                waitHit += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.Less(hostCombatant.CurrentHp, hostStartHp, "Host must take damage from Client auto-aimed ranged shot over UDP.");
+            Assert.Greater(clientCombatant.TotalPlayerDamageDealt, 0f);
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;

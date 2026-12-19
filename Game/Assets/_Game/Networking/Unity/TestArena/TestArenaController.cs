@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using Arena.Core;
 using Arena.Core.Unity;
+using Arena.Gameplay;
+using Arena.Session;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
@@ -21,16 +23,28 @@ namespace Arena.Networking.Unity
         private static readonly int BaseColorShaderId = Shader.PropertyToID("_BaseColor");
         private static readonly int LegacyColorShaderId = Shader.PropertyToID("_Color");
 
-        private static readonly Color[] SlotColors =
+        private static readonly Color SelfHpColor = new Color(0.24f, 0.86f, 0.42f, 1f);
+        private static readonly Color EnemyHpColor = new Color(0.95f, 0.28f, 0.26f, 1f);
+        private static readonly Color GhostTint = new Color(0.75f, 0.90f, 1.0f, 0.55f);
+
+        private sealed class AvatarView
         {
-            new Color(0.20f, 0.72f, 0.95f),
-            new Color(0.95f, 0.35f, 0.30f),
-            new Color(0.30f, 0.85f, 0.45f),
-            new Color(0.98f, 0.76f, 0.20f),
-            new Color(0.70f, 0.42f, 0.96f),
-            new Color(0.98f, 0.50f, 0.16f),
-            new Color(0.95f, 0.40f, 0.72f)
-        };
+            public GameObject Root;
+            public Renderer BodyRenderer;
+            public GameObject SelfRing;
+            public Transform FacingPivot;
+            public string CharacterId;
+            public Color BaseColor;
+        }
+
+        private sealed class ActiveVfxInstance
+        {
+            public GameObject Go;
+            public Renderer Renderer;
+            public float RemainingSeconds;
+            public float MaxSeconds;
+            public Color Color;
+        }
 
         [SerializeField] private GameConfigAsset _gameConfigAsset;
         [SerializeField] private NetworkManager _networkManager;
@@ -38,15 +52,21 @@ namespace Arena.Networking.Unity
         [SerializeField] private LanNetworkRuntime _runtime;
         [SerializeField] private Material _floorMaterial;
         [SerializeField] private Material _avatarMaterial;
+        [SerializeField] private Material _wallMaterial;
 
-        private readonly Dictionary<PlayerId, GameObject> _avatars = new Dictionary<PlayerId, GameObject>();
+        private readonly Dictionary<PlayerId, AvatarView> _avatars = new Dictionary<PlayerId, AvatarView>();
         private readonly HashSet<PlayerId> _seenInSnapshot = new HashSet<PlayerId>();
         private readonly List<PlayerId> _avatarsToRemove = new List<PlayerId>();
+        private readonly List<GameObject> _wallObjects = new List<GameObject>();
+        private readonly List<GameObject> _projectilePool = new List<GameObject>();
+        private readonly List<ActiveVfxInstance> _activeVfx = new List<ActiveVfxInstance>();
+        private readonly Stack<ActiveVfxInstance> _vfxPool = new Stack<ActiveVfxInstance>();
 
         private PlayerId _localPlayerId;
         private GameConfig _config;
+        private ArenaMap _arenaMap;
         private string _displayName = "Player";
-        private string _roomName = "LAN Test Room";
+        private string _roomName = "LAN Arena";
         private string _ipInput = string.Empty;
         private string _portInput = "7777";
         private string _passwordInput = string.Empty;
@@ -57,16 +77,29 @@ namespace Arena.Networking.Unity
         private int _androidSdkInt;
 
         private GameObject _floorObject;
+        private GameObject _wallsRoot;
+        private GameObject _projectilesRoot;
+        private GameObject _vfxRoot;
         private Material _runtimeFloorFallbackMaterial;
         private Material _runtimeAvatarFallbackMaterial;
-        private MaterialPropertyBlock _avatarPropertyBlock;
+        private Material _runtimeWallFallbackMaterial;
+        private MaterialPropertyBlock _propertyBlock;
+        private Texture2D _whiteTexture;
 
-        private int _touchFingerId = -1;
-        private Vector2 _touchOriginScreen;
-        private Vector2 _touchCurrentScreen;
-        private Vector2 _touchVector;
+        // Left Move joystick state
+        private int _moveTouchId = -1;
+        private Vector2 _moveOriginScreen;
+        private Vector2 _moveVector;
+
+        // Right Aim/Attack joystick state
+        private int _aimTouchId = -1;
+        private Vector2 _aimOriginScreen;
+        private Vector2 _aimVector;
+        private float _aimTouchDownTime;
+        private bool _aimDraggedPastDeadzone;
+        private bool _pendingAimTap;
+
         private Vector2 _roomsScrollPos;
-
         private float _fpsTimer;
         private int _fpsFrames;
         private int _currentFps;
@@ -76,45 +109,44 @@ namespace Arena.Networking.Unity
         private GUIStyle _panelStyle;
         private GUIStyle _titleStyle;
         private GUIStyle _labelStyle;
+        private GUIStyle _smallLabelStyle;
         private GUIStyle _errorStyle;
         private GUIStyle _buttonStyle;
+        private GUIStyle _selectedButtonStyle;
         private GUIStyle _roomButtonStyle;
         private GUIStyle _textFieldStyle;
         private GUIStyle _joystickPadStyle;
         private GUIStyle _joystickKnobStyle;
+        private GUIStyle _worldTagStyle;
 
         private void Awake()
         {
             _config = _gameConfigAsset != null ? _gameConfigAsset.ToConfig() : GameConfig.CreateDefault();
+            _arenaMap = ArenaMap.CreateDefault(_config);
             _localPlayerId = PlayerId.NewId();
             _displayName = $"P_{_localPlayerId.ToString().Substring(0, 4)}";
             _ipInput = LanNetworkAddressHelper.GetDefaultClientIp(Application.isMobilePlatform);
             _localLanIp = LanNetworkAddressHelper.GetPrimaryLanIpv4();
             _androidSdkInt = AndroidLanPermissionHelper.GetAndroidSdkInt();
-            _avatarPropertyBlock = new MaterialPropertyBlock();
+            _propertyBlock = new MaterialPropertyBlock();
+            _whiteTexture = Texture2D.whiteTexture;
 
-            if (_networkManager == null)
-            {
-                _networkManager = GetComponent<NetworkManager>();
-            }
-
-            if (_transport == null)
-            {
-                _transport = GetComponent<UnityTransport>();
-            }
-
-            if (_runtime == null)
-            {
-                _runtime = GetComponent<LanNetworkRuntime>();
-            }
+            if (_networkManager == null) _networkManager = GetComponent<NetworkManager>();
+            if (_transport == null) _transport = GetComponent<UnityTransport>();
+            if (_runtime == null) _runtime = GetComponent<LanNetworkRuntime>();
 
             if (_networkManager != null && _transport != null && _runtime != null)
             {
                 _runtime.Initialize(_networkManager, _transport, _config);
                 _runtime.SnapshotUpdated += HandleSnapshotUpdated;
+                _runtime.CombatEventsReceived += HandleCombatEventsReceived;
             }
 
-            BuildFlatFloor();
+            ConfigureCamera();
+            BuildArenaGeometry();
+            _projectilesRoot = new GameObject("ProjectilesRoot");
+            _vfxRoot = new GameObject("VfxRoot");
+
             _permissionStatus = AndroidLanPermissionHelper.CheckStatus();
             if (_permissionStatus != LanPermissionStatus.Granted)
             {
@@ -129,8 +161,28 @@ namespace Arena.Networking.Unity
 
         private void OnDisable()
         {
-            ResetTouchState();
+            ResetAllTouchState();
             EnhancedTouchSupport.Disable();
+        }
+
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused)
+            {
+                ResetAllTouchState();
+                _runtime?.SetMoveInput(0f, 0f);
+                _runtime?.SetAimInput(0f, 0f, false);
+            }
+        }
+
+        private void OnApplicationFocus(bool hasFocus)
+        {
+            if (!hasFocus)
+            {
+                ResetAllTouchState();
+                _runtime?.SetMoveInput(0f, 0f);
+                _runtime?.SetAimInput(0f, 0f, false);
+            }
         }
 
         private void Start()
@@ -152,8 +204,9 @@ namespace Arena.Networking.Unity
                 EnsureDiscoveryStartedIfPermitted();
             }
 
-            UpdateMovementInput();
-            UpdateAvatarTransforms();
+            UpdateDualInputs();
+            UpdateCameraTracking();
+            UpdateActiveVfx(Time.unscaledDeltaTime);
         }
 
         private void OnDestroy()
@@ -161,21 +214,16 @@ namespace Arena.Networking.Unity
             if (_runtime != null)
             {
                 _runtime.SnapshotUpdated -= HandleSnapshotUpdated;
+                _runtime.CombatEventsReceived -= HandleCombatEventsReceived;
             }
 
             ClearAvatars();
+            ClearProjectiles();
+            ClearVfx();
 
-            if (_runtimeFloorFallbackMaterial != null)
-            {
-                Destroy(_runtimeFloorFallbackMaterial);
-                _runtimeFloorFallbackMaterial = null;
-            }
-
-            if (_runtimeAvatarFallbackMaterial != null)
-            {
-                Destroy(_runtimeAvatarFallbackMaterial);
-                _runtimeAvatarFallbackMaterial = null;
-            }
+            if (_runtimeFloorFallbackMaterial != null) Destroy(_runtimeFloorFallbackMaterial);
+            if (_runtimeAvatarFallbackMaterial != null) Destroy(_runtimeAvatarFallbackMaterial);
+            if (_runtimeWallFallbackMaterial != null) Destroy(_runtimeWallFallbackMaterial);
         }
 
         private void OnGUI()
@@ -197,6 +245,7 @@ namespace Arena.Networking.Unity
                 }
                 else
                 {
+                    DrawWorldOverlays(scale);
                     DrawActiveHudUi(virtualWidth, virtualHeight, scale);
                 }
             }
@@ -206,30 +255,43 @@ namespace Arena.Networking.Unity
             }
         }
 
+        private void ConfigureCamera()
+        {
+            Camera cam = Camera.main;
+            if (cam == null)
+            {
+                return;
+            }
+
+            cam.orthographic = true;
+            cam.orthographicSize = _config.CameraOrthoHeight * 0.5f;
+            cam.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+        }
+
         private void DrawLobbyUi(float virtualWidth, float virtualHeight)
         {
             const float margin = 16f;
             float gap = 14f;
-            float leftWidth = Mathf.Clamp(virtualWidth * 0.50f, 360f, 560f);
+            float leftWidth = Mathf.Clamp(virtualWidth * 0.52f, 380f, 590f);
             float rightX = margin + leftWidth + gap;
             float rightWidth = Mathf.Max(260f, virtualWidth - rightX - margin);
-            float panelHeight = Mathf.Max(300f, virtualHeight - margin * 2f);
+            float panelHeight = Mathf.Max(320f, virtualHeight - margin * 2f);
 
             GUILayout.BeginArea(new Rect(margin, margin, leftWidth, panelHeight), _panelStyle);
-            GUILayout.Label($"TestArena LAN  |  FPS: {_currentFps}  |  Ping: 0 ms", _titleStyle);
+            GUILayout.Label($"Arena LAN (Module 3)  |  FPS: {_currentFps}  |  Ping: 0 ms", _titleStyle);
             GUILayout.Label($"My IP: {_localLanIp}  |  ID: {_localPlayerId.ToString().Substring(0, 8)}", _labelStyle);
-            GUILayout.Label(FormatPermissionSummary(), _labelStyle);
+            GUILayout.Label(FormatPermissionSummary(), _smallLabelStyle);
 
             if (_permissionStatus != LanPermissionStatus.Granted)
             {
-                if (GUILayout.Button("Retry LAN Permission", _buttonStyle, GUILayout.Height(46f)))
+                if (GUILayout.Button("Retry LAN Permission", _buttonStyle, GUILayout.Height(44f)))
                 {
                     RequestLanPermission();
                 }
             }
 
             string statusText = _runtime != null ? _runtime.LastStatusMessage : "No Runtime";
-            GUILayout.Label($"Status: {statusText}", _labelStyle);
+            GUILayout.Label($"Status: {statusText}", _smallLabelStyle);
             if (!string.IsNullOrEmpty(_uiValidationError))
             {
                 GUILayout.Label($"Error: {_uiValidationError}", _errorStyle);
@@ -239,39 +301,38 @@ namespace Arena.Networking.Unity
                 GUILayout.Label($"Error: {_runtime.LastErrorCode}", _errorStyle);
             }
 
+            GUILayout.Space(6f);
+            DrawLabeledField("Name", ref _displayName, 84f);
+            DrawLabeledField("Room", ref _roomName, 84f);
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Host IP", _labelStyle, GUILayout.Width(84f));
+            _ipInput = GUILayout.TextField(_ipInput, _textFieldStyle, GUILayout.MinWidth(140f), GUILayout.Height(38f));
+            GUILayout.Label("Port", _labelStyle, GUILayout.Width(46f));
+            _portInput = GUILayout.TextField(_portInput, _textFieldStyle, GUILayout.Width(82f), GUILayout.Height(38f));
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Pass", _labelStyle, GUILayout.Width(84f));
+            _passwordInput = GUILayout.PasswordField(_passwordInput, '*', _textFieldStyle, GUILayout.Height(38f));
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(6f);
+            GUILayout.Label("Character (duplicates allowed):", _smallLabelStyle);
+            DrawCharacterSelectorRow();
+
             GUILayout.Space(8f);
-            DrawLabeledField("Name", ref _displayName, 92f);
-            DrawLabeledField("Room", ref _roomName, 92f);
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Host IP", _labelStyle, GUILayout.Width(92f));
-            _ipInput = GUILayout.TextField(_ipInput, _textFieldStyle, GUILayout.MinWidth(150f), GUILayout.Height(40f));
-            GUILayout.Label("Port", _labelStyle, GUILayout.Width(52f));
-            _portInput = GUILayout.TextField(_portInput, _textFieldStyle, GUILayout.Width(88f), GUILayout.Height(40f));
-            GUILayout.EndHorizontal();
-
-            if (string.IsNullOrEmpty(_ipInput) && Application.isMobilePlatform)
-            {
-                GUILayout.Label("Tap a discovered room on the right, or enter Host IPv4.", _labelStyle);
-            }
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Pass", _labelStyle, GUILayout.Width(92f));
-            _passwordInput = GUILayout.PasswordField(_passwordInput, '*', _textFieldStyle, GUILayout.Height(40f));
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(10f);
             int parsedPort = ParsePortOrDefault();
 
             GUILayout.BeginHorizontal();
-            if (_runtime != null && GUILayout.Button("HOST ROOM", _buttonStyle, GUILayout.Height(54f)))
+            if (_runtime != null && GUILayout.Button("HOST ROOM", _buttonStyle, GUILayout.Height(52f)))
             {
                 _uiValidationError = string.Empty;
                 _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)parsedPort);
                 _localLanIp = !string.IsNullOrEmpty(_runtime.HostLanIpAddress) ? _runtime.HostLanIpAddress : _localLanIp;
             }
 
-            if (_runtime != null && GUILayout.Button("JOIN BY IP", _buttonStyle, GUILayout.Height(54f)))
+            if (_runtime != null && GUILayout.Button("JOIN BY IP", _buttonStyle, GUILayout.Height(52f)))
             {
                 TryJoinEndpoint(_ipInput, parsedPort, _selectedRoomId, requirePasswordPrompt: false);
             }
@@ -281,7 +342,7 @@ namespace Arena.Networking.Unity
             GUILayout.BeginArea(new Rect(rightX, margin, rightWidth, panelHeight), _panelStyle);
             GUILayout.BeginHorizontal();
             GUILayout.Label("Discovered LAN Rooms", _titleStyle);
-            if (GUILayout.Button("Refresh", _buttonStyle, GUILayout.Width(118f), GUILayout.Height(42f)))
+            if (GUILayout.Button("Refresh", _buttonStyle, GUILayout.Width(114f), GUILayout.Height(40f)))
             {
                 _localLanIp = LanNetworkAddressHelper.GetPrimaryLanIpv4();
                 _uiValidationError = string.Empty;
@@ -305,7 +366,7 @@ namespace Arena.Networking.Unity
                     DiscoveredRoomEntry entry = _runtime.RoomRegistry.Rooms[i];
                     string lockTag = entry.Info.HasPassword ? " [LOCK]" : string.Empty;
                     string label = $"{entry.Info.RoomName}{lockTag}  ({entry.Info.CurrentCount}/{entry.Info.MaxPlayers})\n{entry.HostIp}:{entry.Info.GamePort}  -  Tap to Join";
-                    if (GUILayout.Button(label, _roomButtonStyle, GUILayout.Height(66f)))
+                    if (GUILayout.Button(label, _roomButtonStyle, GUILayout.Height(64f)))
                     {
                         _ipInput = entry.HostIp;
                         _portInput = entry.Info.GamePort.ToString();
@@ -337,79 +398,223 @@ namespace Arena.Networking.Unity
 
         private void DrawActiveHudUi(float virtualWidth, float virtualHeight, float scale)
         {
-            const float margin = 14f;
-            float leftHudWidth = Mathf.Clamp(virtualWidth * 0.44f, 320f, 520f);
-            float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 400f);
+            const float margin = 12f;
+            RoomSnapshotMessage snap = _runtime.LatestSnapshot;
+            bool inLobby = !_runtime.HasSnapshot || snap.State == RoomState.Lobby;
 
-            GUILayout.BeginArea(new Rect(margin, margin, leftHudWidth, 168f), _panelStyle);
+            float leftHudWidth = Mathf.Clamp(virtualWidth * 0.42f, 320f, 500f);
+            float leftHudHeight = inLobby ? 148f : 158f;
+            GUILayout.BeginArea(new Rect(margin, margin, leftHudWidth, leftHudHeight), _panelStyle);
             ulong pingMs = _runtime != null ? _runtime.PingMs : 0ul;
-            GUILayout.Label($"FPS: {_currentFps}  |  Ping: {pingMs} ms  |  Role: {_runtime.Role}", _titleStyle);
+            GUILayout.Label($"FPS: {_currentFps} | Ping: {pingMs} ms | {_runtime.Role}", _titleStyle);
 
-            string networkAddressText = _runtime.Role == LanRuntimeRole.Host
+            string addr = _runtime.Role == LanRuntimeRole.Host
                 ? $"Host IP: {_runtime.HostLanIpAddress}:{_runtime.ActiveGamePort}"
-                : $"Target: {_runtime.ActiveEndpointDisplay}  |  My IP: {_localLanIp}";
-            GUILayout.Label(networkAddressText, _labelStyle);
-            GUILayout.Label($"Status: {_runtime.LastStatusMessage}", _labelStyle);
+                : $"Target: {_runtime.ActiveEndpointDisplay}";
+            GUILayout.Label(addr, _smallLabelStyle);
+
+            if (TryFindLocalSlot(out SyncedSlotState localSlot))
+            {
+                CharacterDefinition def = CharacterCatalog.GetOrDefault(localSlot.CharacterId, null, out _);
+                GUILayout.Label($"{def.DisplayName} ({def.Id}) | HP: {Mathf.CeilToInt(localSlot.CurrentHp)}/{Mathf.CeilToInt(localSlot.MaxHp)} | K:{localSlot.Kills} Dmg:{Mathf.RoundToInt(localSlot.TotalPlayerDamageDealt)}", _labelStyle);
+                DrawBar(GUILayoutUtility.GetRect(10f, 16f, GUILayout.ExpandWidth(true)), localSlot.CurrentHp / Mathf.Max(1f, localSlot.MaxHp), SelfHpColor);
+            }
+
             if (!string.IsNullOrEmpty(_runtime.LastErrorCode))
             {
-                GUILayout.Label($"Error: {_runtime.LastErrorCode}", _errorStyle);
+                GUILayout.Label($"Err: {_runtime.LastErrorCode}", _errorStyle);
+            }
+            else
+            {
+                GUILayout.Label(_runtime.LastStatusMessage, _smallLabelStyle);
             }
             GUILayout.EndArea();
 
-            GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, Mathf.Min(virtualHeight - margin * 2f, 340f)), _panelStyle);
+            float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 390f);
+            GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, Mathf.Min(virtualHeight * 0.48f, 300f)), _panelStyle);
             GUILayout.BeginHorizontal();
-            if (_runtime.Role == LanRuntimeRole.Client && GUILayout.Button("Reconnect", _buttonStyle, GUILayout.Height(44f)))
+            if (_runtime.Role == LanRuntimeRole.Host)
             {
-                _runtime.SimulateNetworkDisconnect();
+                if (inLobby && GUILayout.Button("START", _buttonStyle, GUILayout.Height(40f)))
+                {
+                    _runtime.StartMatch();
+                }
+                else if (!inLobby && GUILayout.Button("REMATCH", _buttonStyle, GUILayout.Height(40f)))
+                {
+                    _runtime.ReturnToLobby();
+                }
+            }
+            else
+            {
+                if (inLobby && GUILayout.Button(_runtime.LocalReady ? "UNREADY" : "READY", _runtime.LocalReady ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(40f)))
+                {
+                    _runtime.ToggleLocalReady();
+                }
+                else if (!inLobby && GUILayout.Button("Reconnect", _buttonStyle, GUILayout.Height(40f)))
+                {
+                    _runtime.SimulateNetworkDisconnect();
+                }
             }
 
-            if (GUILayout.Button("LEAVE / STOP", _buttonStyle, GUILayout.Height(44f)))
+            if (GUILayout.Button("LEAVE", _buttonStyle, GUILayout.Height(40f)))
             {
-                ResetTouchState();
+                ResetAllTouchState();
                 _runtime.StopSession();
                 ClearAvatars();
+                ClearProjectiles();
+                ClearVfx();
                 EnsureDiscoveryStartedIfPermitted();
             }
             GUILayout.EndHorizontal();
 
             if (_runtime.HasSnapshot)
             {
-                GUILayout.Space(6f);
-                RoomSnapshotMessage snap = _runtime.LatestSnapshot;
-                GUILayout.Label($"{snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers}) [{snap.State}]", _titleStyle);
+                if (inLobby)
+                {
+                    GUILayout.Label("Pick Char -> Client READY -> Host START", _smallLabelStyle);
+                }
+
+                GUILayout.Label($"{snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers}) [{snap.State}]", _smallLabelStyle);
                 for (int i = 0; i < snap.Slots.Count; i++)
                 {
                     SyncedSlotState s = snap.Slots[i];
-                    GUILayout.Label($"[{s.SlotIndex}] {s.DisplayName} ({s.PlayerId.ToString().Substring(0, 6)}) - {s.ConnectionState}", _labelStyle);
+                    string readyMark = inLobby ? (s.IsReady ? " [OK]" : " [...]") : $" HP:{Mathf.CeilToInt(s.CurrentHp)}";
+                    GUILayout.Label($"[{s.SlotIndex}] {s.DisplayName} ({s.CharacterId}){readyMark}", _smallLabelStyle);
                 }
             }
             GUILayout.EndArea();
 
-            DrawLeftTouchJoystick(virtualHeight, scale);
+            if (inLobby)
+            {
+                float barWidth = Mathf.Clamp(virtualWidth - 400f, 280f, 580f);
+                GUILayout.BeginArea(new Rect((virtualWidth - barWidth) * 0.5f, virtualHeight - 86f, barWidth, 72f), _panelStyle);
+                DrawCharacterSelectorRow();
+                GUILayout.EndArea();
+            }
+
+            DrawLeftMoveJoystick(virtualWidth, virtualHeight, scale);
+            DrawRightAimJoystick(virtualWidth, virtualHeight, scale);
         }
 
-        private void DrawLeftTouchJoystick(float virtualHeight, float scale)
+        private void DrawCharacterSelectorRow()
         {
-            const float outerSize = 180f;
-            const float knobSize = 72f;
-            const float margin = 28f;
+            string currentChar = _runtime != null && _runtime.Role != LanRuntimeRole.None
+                ? _runtime.LocalCharacterId
+                : (_runtime != null ? _runtime.LocalCharacterId : CharacterCatalog.DefaultCharacterId);
 
-            Vector2 defaultCenter = new Vector2(margin + outerSize * 0.5f, virtualHeight - margin - outerSize * 0.5f);
-            Vector2 center = defaultCenter;
-            if (_touchFingerId != -1)
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < CharacterCatalog.All.Count; i++)
             {
-                float guiX = _touchOriginScreen.x / scale;
-                float guiY = (Screen.height - _touchOriginScreen.y) / scale;
+                CharacterDefinition def = CharacterCatalog.All[i];
+                bool selected = string.Equals(currentChar, def.Id, StringComparison.OrdinalIgnoreCase);
+                string label = $"{def.DisplayName}\n{def.Id}";
+                if (GUILayout.Button(label, selected ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(46f)))
+                {
+                    _runtime?.SelectLocalCharacter(def.Id);
+                }
+            }
+            GUILayout.EndHorizontal();
+        }
+
+        private void DrawWorldOverlays(float scale)
+        {
+            Camera cam = Camera.main;
+            if (cam == null || _runtime == null || !_runtime.HasSnapshot)
+            {
+                return;
+            }
+
+            RoomSnapshotMessage snap = _runtime.LatestSnapshot;
+            for (int i = 0; i < snap.Slots.Count; i++)
+            {
+                SyncedSlotState slot = snap.Slots[i];
+                if (!_avatars.TryGetValue(slot.PlayerId, out AvatarView view) || view.Root == null)
+                {
+                    continue;
+                }
+
+                Vector3 worldAbove = view.Root.transform.position + new Vector3(0f, 1.15f, 0.9f);
+                Vector3 screenPos = cam.WorldToScreenPoint(worldAbove);
+                if (screenPos.z <= 0f)
+                {
+                    continue;
+                }
+
+                float guiX = screenPos.x / scale;
+                float guiY = (Screen.height - screenPos.y) / scale;
+                bool isLocal = slot.PlayerId == _localPlayerId;
+
+                var tagRect = new Rect(guiX - 68f, guiY - 30f, 136f, 20f);
+                string stateTag = slot.LifeState == (byte)LifeState.Eliminated ? " [KO]" : (slot.IsInvulnerable ? " [INV]" : string.Empty);
+                GUI.Label(tagRect, $"{slot.DisplayName} ({slot.CharacterId}){stateTag}", _worldTagStyle);
+
+                if (slot.LifeState != (byte)LifeState.Eliminated)
+                {
+                    var hpRect = new Rect(guiX - 38f, guiY - 8f, 76f, 9f);
+                    DrawBar(hpRect, slot.CurrentHp / Mathf.Max(1f, slot.MaxHp), isLocal ? SelfHpColor : EnemyHpColor);
+                }
+            }
+        }
+
+        private void DrawBar(Rect rect, float ratio, Color fillColor)
+        {
+            Color prev = GUI.color;
+            GUI.color = new Color(0.08f, 0.10f, 0.12f, 0.85f);
+            GUI.DrawTexture(rect, _whiteTexture);
+
+            float clamped = Mathf.Clamp01(ratio);
+            if (clamped > 0f)
+            {
+                GUI.color = fillColor;
+                var fillRect = new Rect(rect.x + 1f, rect.y + 1f, (rect.width - 2f) * clamped, rect.height - 2f);
+                GUI.DrawTexture(fillRect, _whiteTexture);
+            }
+
+            GUI.color = prev;
+        }
+
+        private void DrawLeftMoveJoystick(float virtualWidth, float virtualHeight, float scale)
+        {
+            const float outerSize = 156f;
+            const float knobSize = 62f;
+            const float margin = 24f;
+
+            Vector2 center = new Vector2(margin + outerSize * 0.5f, virtualHeight - margin - outerSize * 0.5f);
+            if (_moveTouchId != -1)
+            {
                 center = new Vector2(
-                    Mathf.Clamp(guiX, outerSize * 0.5f + 8f, Screen.width / scale * 0.45f),
-                    Mathf.Clamp(guiY, outerSize * 0.5f + 190f, virtualHeight - outerSize * 0.5f - 8f)
+                    Mathf.Clamp(_moveOriginScreen.x / scale, outerSize * 0.5f + 8f, virtualWidth * 0.42f),
+                    Mathf.Clamp((Screen.height - _moveOriginScreen.y) / scale, outerSize * 0.5f + 170f, virtualHeight - outerSize * 0.5f - 8f)
                 );
             }
 
-            var outerRect = new Rect(center.x - outerSize * 0.5f, center.y - outerSize * 0.5f, outerSize, outerSize);
-            GUI.Box(outerRect, _touchFingerId == -1 ? "MOVE\n(Drag)" : string.Empty, _joystickPadStyle);
+            DrawJoystickVisual(center, outerSize, knobSize, _moveVector, _moveTouchId == -1 ? "MOVE" : string.Empty);
+        }
 
-            Vector2 knobOffset = new Vector2(_touchVector.x, -_touchVector.y) * (outerSize * 0.30f);
+        private void DrawRightAimJoystick(float virtualWidth, float virtualHeight, float scale)
+        {
+            const float outerSize = 156f;
+            const float knobSize = 62f;
+            const float margin = 24f;
+
+            Vector2 center = new Vector2(virtualWidth - margin - outerSize * 0.5f, virtualHeight - margin - outerSize * 0.5f);
+            if (_aimTouchId != -1)
+            {
+                center = new Vector2(
+                    Mathf.Clamp(_aimOriginScreen.x / scale, virtualWidth * 0.58f, virtualWidth - outerSize * 0.5f - 8f),
+                    Mathf.Clamp((Screen.height - _aimOriginScreen.y) / scale, outerSize * 0.5f + 170f, virtualHeight - outerSize * 0.5f - 8f)
+                );
+            }
+
+            DrawJoystickVisual(center, outerSize, knobSize, _aimVector, _aimTouchId == -1 ? "AIM\n(Tap/Hold)" : string.Empty);
+        }
+
+        private void DrawJoystickVisual(Vector2 center, float outerSize, float knobSize, Vector2 value, string caption)
+        {
+            var outerRect = new Rect(center.x - outerSize * 0.5f, center.y - outerSize * 0.5f, outerSize, outerSize);
+            GUI.Box(outerRect, caption, _joystickPadStyle);
+
+            Vector2 knobOffset = new Vector2(value.x, -value.y) * (outerSize * 0.30f);
             var knobRect = new Rect(
                 center.x + knobOffset.x - knobSize * 0.5f,
                 center.y + knobOffset.y - knobSize * 0.5f,
@@ -419,83 +624,18 @@ namespace Arena.Networking.Unity
             GUI.Box(knobRect, string.Empty, _joystickKnobStyle);
         }
 
-        private void DrawLabeledField(string label, ref string value, float labelWidth)
-        {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(label, _labelStyle, GUILayout.Width(labelWidth));
-            value = GUILayout.TextField(value, _textFieldStyle, GUILayout.Height(40f));
-            GUILayout.EndHorizontal();
-        }
-
-        private bool TryJoinEndpoint(string ipText, int port, string roomId, bool requirePasswordPrompt)
-        {
-            if (_runtime == null)
-            {
-                return false;
-            }
-
-            if (!LanConnectionEndpoint.TryParse(ipText, port, out LanConnectionEndpoint endpoint))
-            {
-                _uiValidationError = $"Invalid IPv4/Port ({ipText}:{port}).";
-                return false;
-            }
-
-            _uiValidationError = string.Empty;
-            if (!requirePasswordPrompt)
-            {
-                _selectedRoomId = roomId ?? string.Empty;
-            }
-
-            return _runtime.StartClient(_localPlayerId, _displayName, endpoint, roomId, _passwordInput);
-        }
-
-        private int ParsePortOrDefault()
-        {
-            return int.TryParse(_portInput, out int parsedPort)
-                ? parsedPort
-                : LanTransportConfigurator.DefaultGamePort;
-        }
-
-        private string FormatPermissionSummary()
-        {
-            string apiLabel = _androidSdkInt > 0 ? $" (API {_androidSdkInt})" : string.Empty;
-            return $"LAN Perm: {_permissionStatus}{apiLabel}";
-        }
-
-        private void RequestLanPermission()
-        {
-            AndroidLanPermissionHelper.RequestIfNeeded(status =>
-            {
-                _permissionStatus = status;
-                if (status == LanPermissionStatus.Granted)
-                {
-                    EnsureDiscoveryStartedIfPermitted();
-                }
-            });
-        }
-
-        private void EnsureDiscoveryStartedIfPermitted()
-        {
-            if (_runtime == null || _runtime.Role != LanRuntimeRole.None || _permissionStatus != LanPermissionStatus.Granted)
-            {
-                return;
-            }
-
-            if (!_runtime.IsDiscoveryListening)
-            {
-                _runtime.StartDiscoveryListener();
-            }
-        }
-
-        private void UpdateMovementInput()
+        private void UpdateDualInputs()
         {
             if (_runtime == null || _runtime.Role == LanRuntimeRole.None)
             {
-                ResetTouchState();
+                ResetAllTouchState();
                 return;
             }
 
             Vector2 move = Vector2.zero;
+            Vector2 aim = Vector2.zero;
+            bool aimTap = false;
+
             Keyboard keyboard = Keyboard.current;
             if (keyboard != null)
             {
@@ -503,67 +643,151 @@ namespace Arena.Networking.Unity
                 if (keyboard.sKey.isPressed || keyboard.downArrowKey.isPressed) move.y -= 1f;
                 if (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed) move.x += 1f;
                 if (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) move.x -= 1f;
+                if (keyboard.spaceKey.wasPressedThisFrame) aimTap = true;
             }
 
-            ReadLeftTouchJoystick(ref move);
+            Mouse mouse = Mouse.current;
+            if (!Application.isMobilePlatform && mouse != null && mouse.leftButton.isPressed && Camera.main != null)
+            {
+                Vector3 screen = mouse.position.ReadValue();
+                if (screen.y > Screen.height * 0.25f || (screen.x > Screen.width * 0.2f && screen.x < Screen.width * 0.8f))
+                {
+                    if (_avatars.TryGetValue(_localPlayerId, out AvatarView localView) && localView.Root != null)
+                    {
+                        Vector3 playerScreen = Camera.main.WorldToScreenPoint(localView.Root.transform.position);
+                        Vector2 delta = new Vector2(screen.x - playerScreen.x, screen.y - playerScreen.y);
+                        if (delta.sqrMagnitude > 16f)
+                        {
+                            aim = delta.normalized;
+                        }
+                    }
+                }
+            }
+
+            ReadMultiTouchJoysticks(ref move, ref aim, ref aimTap);
+
             if (move.sqrMagnitude > 1f)
             {
                 move.Normalize();
             }
 
+            if (_pendingAimTap)
+            {
+                aimTap = true;
+                _pendingAimTap = false;
+            }
+
             _runtime.SetMoveInput(move.x, move.y);
+            _runtime.SetAimInput(aim.x, aim.y, aimTap);
         }
 
-        private void ReadLeftTouchJoystick(ref Vector2 move)
+        private void ReadMultiTouchJoysticks(ref Vector2 move, ref Vector2 aim, ref bool aimTap)
         {
             var touches = EnhancedTouch.activeTouches;
-            bool trackedStillActive = false;
-            float maxRadiusPx = Mathf.Max(55f, Screen.height * 0.11f);
+            bool moveStillActive = false;
+            bool aimStillActive = false;
+            float maxRadiusPx = Mathf.Max(52f, Screen.height * 0.10f);
+            float deadzone = _config.AimDeadzone;
 
             for (int i = 0; i < touches.Count; i++)
             {
                 EnhancedTouch touch = touches[i];
-                if (_touchFingerId == -1 &&
+                bool inLowerArea = touch.screenPosition.y <= Screen.height * 0.62f;
+
+                if (_moveTouchId == -1 &&
                     touch.phase == InputTouchPhase.Began &&
-                    touch.screenPosition.x <= Screen.width * 0.45f &&
-                    touch.screenPosition.y <= Screen.height * 0.60f)
+                    touch.screenPosition.x <= Screen.width * 0.44f &&
+                    inLowerArea)
                 {
-                    _touchFingerId = touch.touchId;
-                    _touchOriginScreen = touch.screenPosition;
-                    _touchCurrentScreen = touch.screenPosition;
-                    _touchVector = Vector2.zero;
-                    trackedStillActive = true;
+                    _moveTouchId = touch.touchId;
+                    _moveOriginScreen = touch.screenPosition;
+                    _moveVector = Vector2.zero;
+                    moveStillActive = true;
                 }
-                else if (touch.touchId == _touchFingerId)
+                else if (touch.touchId == _moveTouchId)
                 {
                     if (touch.phase == InputTouchPhase.Ended || touch.phase == InputTouchPhase.Canceled)
                     {
-                        ResetTouchState();
-                        return;
+                        _moveTouchId = -1;
+                        _moveVector = Vector2.zero;
                     }
+                    else
+                    {
+                        _moveVector = Vector2.ClampMagnitude((touch.screenPosition - _moveOriginScreen) / maxRadiusPx, 1f);
+                        moveStillActive = true;
+                    }
+                }
+                else if (_aimTouchId == -1 &&
+                         touch.phase == InputTouchPhase.Began &&
+                         touch.screenPosition.x >= Screen.width * 0.56f &&
+                         inLowerArea)
+                {
+                    _aimTouchId = touch.touchId;
+                    _aimOriginScreen = touch.screenPosition;
+                    _aimVector = Vector2.zero;
+                    _aimTouchDownTime = Time.unscaledTime;
+                    _aimDraggedPastDeadzone = false;
+                    aimStillActive = true;
+                }
+                else if (touch.touchId == _aimTouchId)
+                {
+                    if (touch.phase == InputTouchPhase.Ended || touch.phase == InputTouchPhase.Canceled)
+                    {
+                        float heldSeconds = Time.unscaledTime - _aimTouchDownTime;
+                        if (touch.phase == InputTouchPhase.Ended && !_aimDraggedPastDeadzone && heldSeconds <= _config.AimTapMaxSeconds)
+                        {
+                            _pendingAimTap = true;
+                        }
 
-                    _touchCurrentScreen = touch.screenPosition;
-                    Vector2 delta = _touchCurrentScreen - _touchOriginScreen;
-                    _touchVector = Vector2.ClampMagnitude(delta / maxRadiusPx, 1f);
-                    trackedStillActive = true;
+                        _aimTouchId = -1;
+                        _aimVector = Vector2.zero;
+                        _aimDraggedPastDeadzone = false;
+                    }
+                    else
+                    {
+                        _aimVector = Vector2.ClampMagnitude((touch.screenPosition - _aimOriginScreen) / maxRadiusPx, 1f);
+                        if (_aimVector.magnitude >= deadzone)
+                        {
+                            _aimDraggedPastDeadzone = true;
+                        }
+
+                        aimStillActive = true;
+                    }
                 }
             }
 
-            if (_touchFingerId != -1 && !trackedStillActive)
+            if (_moveTouchId != -1 && !moveStillActive)
             {
-                ResetTouchState();
+                _moveTouchId = -1;
+                _moveVector = Vector2.zero;
             }
 
-            if (_touchFingerId != -1)
+            if (_aimTouchId != -1 && !aimStillActive)
             {
-                move = _touchVector;
+                _aimTouchId = -1;
+                _aimVector = Vector2.zero;
+                _aimDraggedPastDeadzone = false;
+            }
+
+            if (_moveTouchId != -1)
+            {
+                move = _moveVector;
+            }
+
+            if (_aimTouchId != -1 && _aimVector.magnitude >= deadzone)
+            {
+                aim = _aimVector;
             }
         }
 
-        private void ResetTouchState()
+        private void ResetAllTouchState()
         {
-            _touchFingerId = -1;
-            _touchVector = Vector2.zero;
+            _moveTouchId = -1;
+            _moveVector = Vector2.zero;
+            _aimTouchId = -1;
+            _aimVector = Vector2.zero;
+            _aimDraggedPastDeadzone = false;
+            _pendingAimTap = false;
         }
 
         private void HandleSnapshotUpdated(RoomSnapshotMessage snapshot)
@@ -573,8 +797,34 @@ namespace Arena.Networking.Unity
             {
                 SyncedSlotState slot = snapshot.Slots[i];
                 _seenInSnapshot.Add(slot.PlayerId);
-                GameObject avatar = GetOrCreateAvatar(slot);
-                avatar.transform.position = new Vector3(slot.PosX, 0.5f, slot.PosZ);
+                AvatarView view = GetOrCreateAvatar(slot);
+                view.Root.transform.position = new Vector3(slot.PosX, 0.5f, slot.PosZ);
+
+                if (view.FacingPivot != null && ((slot.AimX * slot.AimX) + (slot.AimZ * slot.AimZ)) > 0.01f)
+                {
+                    float yawDeg = Mathf.Atan2(slot.AimX, slot.AimZ) * Mathf.Rad2Deg;
+                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                }
+
+                bool isEliminated = slot.LifeState == (byte)LifeState.Eliminated;
+                view.Root.SetActive(!isEliminated);
+                if (view.SelfRing != null)
+                {
+                    view.SelfRing.SetActive(slot.PlayerId == _localPlayerId && !isEliminated);
+                }
+
+                if (!string.Equals(view.CharacterId, slot.CharacterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    ApplyAvatarColor(view, slot);
+                }
+                else if (slot.LifeState == (byte)LifeState.Ghost)
+                {
+                    SetRendererColor(view.BodyRenderer, GhostTint);
+                }
+                else
+                {
+                    SetRendererColor(view.BodyRenderer, view.BaseColor);
+                }
             }
 
             _avatarsToRemove.Clear();
@@ -589,95 +839,284 @@ namespace Arena.Networking.Unity
             for (int i = 0; i < _avatarsToRemove.Count; i++)
             {
                 PlayerId id = _avatarsToRemove[i];
-                if (_avatars.TryGetValue(id, out GameObject avatar) && avatar != null)
+                if (_avatars.TryGetValue(id, out AvatarView view) && view.Root != null)
                 {
-                    Destroy(avatar);
+                    Destroy(view.Root);
                 }
 
                 _avatars.Remove(id);
             }
+
+            SyncProjectileVisuals(snapshot.Projectiles);
         }
 
-        private GameObject GetOrCreateAvatar(SyncedSlotState slot)
+        private void HandleCombatEventsReceived(List<CombatVisualEvent> events)
         {
-            if (_avatars.TryGetValue(slot.PlayerId, out GameObject existing))
+            for (int i = 0; i < events.Count; i++)
+            {
+                CombatVisualEvent ev = events[i];
+                if (ev.Kind == CombatVisualEventKind.MeleeSlash)
+                {
+                    float yaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
+                    SpawnVfxDisc(
+                        new Vector3(ev.X + ev.DirX * (ev.Radius * 0.45f), 0.2f, ev.Z + ev.DirZ * (ev.Radius * 0.45f)),
+                        new Vector3(ev.Radius * 1.15f, 0.08f, ev.Radius * 0.7f),
+                        Quaternion.Euler(0f, yaw, 0f),
+                        new Color(1.0f, 0.92f, 0.45f, 1f),
+                        0.16f
+                    );
+                }
+                else if (ev.Kind == CombatVisualEventKind.Explosion)
+                {
+                    SpawnVfxDisc(
+                        new Vector3(ev.X, 0.15f, ev.Z),
+                        new Vector3(ev.Radius * 2f, 0.08f, ev.Radius * 2f),
+                        Quaternion.identity,
+                        new Color(0.75f, 0.35f, 1.0f, 1f),
+                        0.28f
+                    );
+                }
+            }
+        }
+
+        private void SyncProjectileVisuals(IReadOnlyList<SyncedProjectileState> projectiles)
+        {
+            int count = projectiles != null ? projectiles.Count : 0;
+            while (_projectilePool.Count < count)
+            {
+                GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                sphere.name = $"Proj_{_projectilePool.Count}";
+                sphere.transform.SetParent(_projectilesRoot.transform, false);
+                Collider col = sphere.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                Renderer r = sphere.GetComponent<Renderer>();
+                if (r != null) r.sharedMaterial = ResolveAvatarMaterial();
+                _projectilePool.Add(sphere);
+            }
+
+            for (int i = 0; i < _projectilePool.Count; i++)
+            {
+                GameObject go = _projectilePool[i];
+                if (i < count)
+                {
+                    SyncedProjectileState p = projectiles[i];
+                    go.SetActive(true);
+                    float diameter = Mathf.Max(0.35f, p.Radius * 2f);
+                    go.transform.position = new Vector3(p.X, 0.55f, p.Z);
+                    go.transform.localScale = new Vector3(diameter, diameter, diameter);
+                    Renderer r = go.GetComponent<Renderer>();
+                    Color color = p.Kind == (byte)AttackKind.RangedExplosiveOrb
+                        ? new Color(0.68f, 0.32f, 1.0f, 1f)
+                        : new Color(1.0f, 0.88f, 0.25f, 1f);
+                    SetRendererColor(r, color);
+                }
+                else
+                {
+                    go.SetActive(false);
+                }
+            }
+        }
+
+        private void SpawnVfxDisc(Vector3 pos, Vector3 scale, Quaternion rot, Color color, float duration)
+        {
+            ActiveVfxInstance inst = _vfxPool.Count > 0 ? _vfxPool.Pop() : CreateVfxInstance();
+            inst.Go.SetActive(true);
+            inst.Go.transform.position = pos;
+            inst.Go.transform.rotation = rot;
+            inst.Go.transform.localScale = scale;
+            inst.Color = color;
+            inst.RemainingSeconds = duration;
+            inst.MaxSeconds = duration;
+            SetRendererColor(inst.Renderer, color);
+            _activeVfx.Add(inst);
+        }
+
+        private ActiveVfxInstance CreateVfxInstance()
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            go.name = "CombatVfx";
+            go.transform.SetParent(_vfxRoot.transform, false);
+            Collider col = go.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            Renderer r = go.GetComponent<Renderer>();
+            if (r != null) r.sharedMaterial = ResolveAvatarMaterial();
+            return new ActiveVfxInstance { Go = go, Renderer = r };
+        }
+
+        private void UpdateActiveVfx(float dt)
+        {
+            for (int i = _activeVfx.Count - 1; i >= 0; i--)
+            {
+                ActiveVfxInstance inst = _activeVfx[i];
+                inst.RemainingSeconds -= dt;
+                if (inst.RemainingSeconds <= 0f)
+                {
+                    inst.Go.SetActive(false);
+                    _vfxPool.Push(inst);
+                    _activeVfx.RemoveAt(i);
+                }
+            }
+        }
+
+        private AvatarView GetOrCreateAvatar(SyncedSlotState slot)
+        {
+            if (_avatars.TryGetValue(slot.PlayerId, out AvatarView existing))
             {
                 return existing;
             }
 
-            GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            cube.name = $"Avatar_{slot.SlotIndex}_{slot.DisplayName}";
-            cube.transform.localScale = Vector3.one;
+            var root = new GameObject($"Avatar_{slot.SlotIndex}_{slot.DisplayName}");
 
-            Collider collider = cube.GetComponent<Collider>();
-            if (collider != null)
+            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            body.name = "Body";
+            body.transform.SetParent(root.transform, false);
+            body.transform.localScale = new Vector3(0.95f, 1.0f, 0.95f);
+            Collider bodyCol = body.GetComponent<Collider>();
+            if (bodyCol != null) Destroy(bodyCol);
+            Renderer bodyRenderer = body.GetComponent<Renderer>();
+            if (bodyRenderer != null) bodyRenderer.sharedMaterial = ResolveAvatarMaterial();
+
+            var facingPivot = new GameObject("FacingPivot");
+            facingPivot.transform.SetParent(root.transform, false);
+            GameObject weaponBar = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            weaponBar.name = "FacingIndicator";
+            weaponBar.transform.SetParent(facingPivot.transform, false);
+            weaponBar.transform.localPosition = new Vector3(0f, 0.1f, 0.65f);
+            weaponBar.transform.localScale = new Vector3(0.32f, 0.25f, 0.55f);
+            Collider barCol = weaponBar.GetComponent<Collider>();
+            if (barCol != null) Destroy(barCol);
+            Renderer barRenderer = weaponBar.GetComponent<Renderer>();
+            if (barRenderer != null)
             {
-                Destroy(collider);
+                barRenderer.sharedMaterial = ResolveAvatarMaterial();
+                SetRendererColor(barRenderer, new Color(0.96f, 0.98f, 1f, 1f));
             }
 
-            Renderer renderer = cube.GetComponent<Renderer>();
-            if (renderer != null)
+            GameObject selfRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            selfRing.name = "SelfRing";
+            selfRing.transform.SetParent(root.transform, false);
+            selfRing.transform.localPosition = new Vector3(0f, -0.46f, 0f);
+            selfRing.transform.localScale = new Vector3(1.55f, 0.03f, 1.55f);
+            Collider ringCol = selfRing.GetComponent<Collider>();
+            if (ringCol != null) Destroy(ringCol);
+            Renderer ringRenderer = selfRing.GetComponent<Renderer>();
+            if (ringRenderer != null)
             {
-                renderer.sharedMaterial = ResolveAvatarMaterial();
-                Color slotColor = SlotColors[Math.Abs(slot.SlotIndex) % SlotColors.Length];
-                _avatarPropertyBlock.Clear();
-                _avatarPropertyBlock.SetColor(BaseColorShaderId, slotColor);
-                _avatarPropertyBlock.SetColor(LegacyColorShaderId, slotColor);
-                renderer.SetPropertyBlock(_avatarPropertyBlock);
+                ringRenderer.sharedMaterial = ResolveAvatarMaterial();
+                SetRendererColor(ringRenderer, SelfHpColor);
             }
 
-            _avatars[slot.PlayerId] = cube;
-            return cube;
+            var view = new AvatarView
+            {
+                Root = root,
+                BodyRenderer = bodyRenderer,
+                SelfRing = selfRing,
+                FacingPivot = facingPivot.transform
+            };
+            ApplyAvatarColor(view, slot);
+            _avatars[slot.PlayerId] = view;
+            return view;
         }
 
-        private void BuildFlatFloor()
+        private void ApplyAvatarColor(AvatarView view, SyncedSlotState slot)
+        {
+            CharacterDefinition def = CharacterCatalog.GetOrDefault(slot.CharacterId, null, out _);
+            view.CharacterId = def.Id;
+            if (!ColorUtility.TryParseHtmlString(def.PrimaryColorHex, out Color parsed))
+            {
+                parsed = Color.white;
+            }
+
+            view.BaseColor = parsed;
+            SetRendererColor(view.BodyRenderer, parsed);
+        }
+
+        private void SetRendererColor(Renderer renderer, Color color)
+        {
+            if (renderer == null)
+            {
+                return;
+            }
+
+            _propertyBlock.Clear();
+            _propertyBlock.SetColor(BaseColorShaderId, color);
+            _propertyBlock.SetColor(LegacyColorShaderId, color);
+            renderer.SetPropertyBlock(_propertyBlock);
+        }
+
+        private void BuildArenaGeometry()
         {
             _floorObject = GameObject.CreatePrimitive(PrimitiveType.Plane);
-            _floorObject.name = "TestArenaFloor";
+            _floorObject.name = "ArenaFloor";
             _floorObject.transform.position = Vector3.zero;
             _floorObject.transform.localScale = new Vector3(_config.ArenaWidth / 10f, 1f, _config.ArenaHeight / 10f);
+            Collider floorCol = _floorObject.GetComponent<Collider>();
+            if (floorCol != null) Destroy(floorCol);
+            Renderer floorRenderer = _floorObject.GetComponent<Renderer>();
+            if (floorRenderer != null) floorRenderer.sharedMaterial = ResolveFloorMaterial();
 
-            Collider collider = _floorObject.GetComponent<Collider>();
-            if (collider != null)
+            _wallsRoot = new GameObject("ArenaWalls");
+            Material wallMat = ResolveWallMaterial();
+
+            for (int i = 0; i < _arenaMap.Walls.Count; i++)
             {
-                Destroy(collider);
+                ArenaWallRect w = _arenaMap.Walls[i];
+                GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                cube.name = $"Wall_{i}";
+                cube.transform.SetParent(_wallsRoot.transform, false);
+                cube.transform.position = new Vector3(w.CenterX, w.Height * 0.5f, w.CenterZ);
+                cube.transform.localScale = new Vector3(w.HalfWidth * 2f, w.Height, w.HalfDepth * 2f);
+                Collider col = cube.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                Renderer r = cube.GetComponent<Renderer>();
+                if (r != null) r.sharedMaterial = wallMat;
+                _wallObjects.Add(cube);
             }
 
-            Renderer renderer = _floorObject.GetComponent<Renderer>();
-            if (renderer != null)
-            {
-                renderer.sharedMaterial = ResolveFloorMaterial();
-            }
+            float hw = _arenaMap.HalfWidth;
+            float hh = _arenaMap.HalfHeight;
+            const float thickness = 1.2f;
+            CreateBorderStrip("Border_North", new Vector3(0f, 0.5f, hh + thickness * 0.5f), new Vector3(_arenaMap.Width + thickness * 2f, 1f, thickness), wallMat);
+            CreateBorderStrip("Border_South", new Vector3(0f, 0.5f, -hh - thickness * 0.5f), new Vector3(_arenaMap.Width + thickness * 2f, 1f, thickness), wallMat);
+            CreateBorderStrip("Border_East", new Vector3(hw + thickness * 0.5f, 0.5f, 0f), new Vector3(thickness, 1f, _arenaMap.Height), wallMat);
+            CreateBorderStrip("Border_West", new Vector3(-hw - thickness * 0.5f, 0.5f, 0f), new Vector3(thickness, 1f, _arenaMap.Height), wallMat);
+        }
+
+        private void CreateBorderStrip(string name, Vector3 pos, Vector3 scale, Material mat)
+        {
+            GameObject strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            strip.name = name;
+            strip.transform.SetParent(_wallsRoot.transform, false);
+            strip.transform.position = pos;
+            strip.transform.localScale = scale;
+            Collider col = strip.GetComponent<Collider>();
+            if (col != null) Destroy(col);
+            Renderer r = strip.GetComponent<Renderer>();
+            if (r != null) r.sharedMaterial = mat;
         }
 
         private Material ResolveFloorMaterial()
         {
-            if (_floorMaterial != null)
-            {
-                return _floorMaterial;
-            }
-
+            if (_floorMaterial != null) return _floorMaterial;
             if (_runtimeFloorFallbackMaterial == null)
-            {
                 _runtimeFloorFallbackMaterial = CreateUrpUnlitFallbackMaterial(new Color(0.722f, 0.808f, 0.745f, 1f));
-            }
-
             return _runtimeFloorFallbackMaterial;
         }
 
         private Material ResolveAvatarMaterial()
         {
-            if (_avatarMaterial != null)
-            {
-                return _avatarMaterial;
-            }
-
+            if (_avatarMaterial != null) return _avatarMaterial;
             if (_runtimeAvatarFallbackMaterial == null)
-            {
                 _runtimeAvatarFallbackMaterial = CreateUrpUnlitFallbackMaterial(Color.white);
-            }
-
             return _runtimeAvatarFallbackMaterial;
+        }
+
+        private Material ResolveWallMaterial()
+        {
+            if (_wallMaterial != null) return _wallMaterial;
+            if (_runtimeWallFallbackMaterial == null)
+                _runtimeWallFallbackMaterial = CreateUrpUnlitFallbackMaterial(new Color(0.325f, 0.392f, 0.455f, 1f));
+            return _runtimeWallFallbackMaterial;
         }
 
         private static Material CreateUrpUnlitFallbackMaterial(Color baseColor)
@@ -688,36 +1127,129 @@ namespace Arena.Networking.Unity
                 throw new InvalidOperationException($"Missing required URP shader: {UrpUnlitShaderName}");
             }
 
-            var material = new Material(shader)
-            {
-                color = baseColor
-            };
+            var material = new Material(shader) { color = baseColor };
             material.SetColor(BaseColorShaderId, baseColor);
             material.SetColor(LegacyColorShaderId, baseColor);
             return material;
         }
 
-        private void UpdateAvatarTransforms()
+        private void UpdateCameraTracking()
         {
-            if (_avatars.TryGetValue(_localPlayerId, out GameObject localAvatar) && Camera.main != null)
+            if (_avatars.TryGetValue(_localPlayerId, out AvatarView localView) && localView.Root != null && Camera.main != null)
             {
-                Vector3 pos = localAvatar.transform.position;
+                Vector3 pos = localView.Root.transform.position;
                 Camera.main.transform.position = new Vector3(pos.x, 18f, pos.z);
                 Camera.main.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
             }
+        }
+
+        private bool TryFindLocalSlot(out SyncedSlotState found)
+        {
+            found = default;
+            if (_runtime == null || !_runtime.HasSnapshot)
+            {
+                return false;
+            }
+
+            IReadOnlyList<SyncedSlotState> slots = _runtime.LatestSnapshot.Slots;
+            for (int i = 0; i < slots.Count; i++)
+            {
+                if (slots[i].PlayerId == _localPlayerId)
+                {
+                    found = slots[i];
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private void ClearAvatars()
         {
             foreach (var kv in _avatars)
             {
-                if (kv.Value != null)
-                {
-                    Destroy(kv.Value);
-                }
+                if (kv.Value.Root != null) Destroy(kv.Value.Root);
             }
 
             _avatars.Clear();
+        }
+
+        private void ClearProjectiles()
+        {
+            for (int i = 0; i < _projectilePool.Count; i++)
+            {
+                if (_projectilePool[i] != null) Destroy(_projectilePool[i]);
+            }
+
+            _projectilePool.Clear();
+        }
+
+        private void ClearVfx()
+        {
+            for (int i = 0; i < _activeVfx.Count; i++)
+            {
+                if (_activeVfx[i].Go != null) Destroy(_activeVfx[i].Go);
+            }
+
+            _activeVfx.Clear();
+            while (_vfxPool.Count > 0)
+            {
+                ActiveVfxInstance inst = _vfxPool.Pop();
+                if (inst.Go != null) Destroy(inst.Go);
+            }
+        }
+
+        private void DrawLabeledField(string label, ref string value, float labelWidth)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, _labelStyle, GUILayout.Width(labelWidth));
+            value = GUILayout.TextField(value, _textFieldStyle, GUILayout.Height(38f));
+            GUILayout.EndHorizontal();
+        }
+
+        private bool TryJoinEndpoint(string ipText, int port, string roomId, bool requirePasswordPrompt)
+        {
+            if (_runtime == null) return false;
+
+            if (!LanConnectionEndpoint.TryParse(ipText, port, out LanConnectionEndpoint endpoint))
+            {
+                _uiValidationError = $"Invalid IPv4/Port ({ipText}:{port}).";
+                return false;
+            }
+
+            _uiValidationError = string.Empty;
+            if (!requirePasswordPrompt) _selectedRoomId = roomId ?? string.Empty;
+            return _runtime.StartClient(_localPlayerId, _displayName, endpoint, roomId, _passwordInput);
+        }
+
+        private int ParsePortOrDefault()
+        {
+            return int.TryParse(_portInput, out int parsedPort) ? parsedPort : LanTransportConfigurator.DefaultGamePort;
+        }
+
+        private string FormatPermissionSummary()
+        {
+            string apiLabel = _androidSdkInt > 0 ? $" (API {_androidSdkInt})" : string.Empty;
+            return $"LAN Perm: {_permissionStatus}{apiLabel}";
+        }
+
+        private void RequestLanPermission()
+        {
+            AndroidLanPermissionHelper.RequestIfNeeded(status =>
+            {
+                _permissionStatus = status;
+                if (status == LanPermissionStatus.Granted) EnsureDiscoveryStartedIfPermitted();
+            });
+        }
+
+        private void EnsureDiscoveryStartedIfPermitted()
+        {
+            if (_runtime == null || _runtime.Role != LanRuntimeRole.None || _permissionStatus != LanPermissionStatus.Granted)
+            {
+                return;
+            }
+
+            if (!_runtime.IsDiscoveryListening) _runtime.StartDiscoveryListener();
         }
 
         private void UpdateFps()
@@ -744,69 +1276,20 @@ namespace Arena.Networking.Unity
 
         private void EnsureGuiStyles()
         {
-            if (_stylesInitialized)
-            {
-                return;
-            }
+            if (_stylesInitialized) return;
 
-            _panelStyle = new GUIStyle(GUI.skin.box)
-            {
-                padding = new RectOffset(14, 14, 12, 12)
-            };
-
-            _titleStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 20,
-                fontStyle = FontStyle.Bold,
-                wordWrap = true,
-                normal = { textColor = new Color(0.95f, 0.98f, 1f) }
-            };
-
-            _labelStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 17,
-                wordWrap = true,
-                normal = { textColor = new Color(0.88f, 0.92f, 0.96f) }
-            };
-
-            _errorStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 17,
-                fontStyle = FontStyle.Bold,
-                wordWrap = true,
-                normal = { textColor = new Color(1f, 0.45f, 0.42f) }
-            };
-
-            _buttonStyle = new GUIStyle(GUI.skin.button)
-            {
-                fontSize = 19,
-                fontStyle = FontStyle.Bold
-            };
-
-            _roomButtonStyle = new GUIStyle(GUI.skin.button)
-            {
-                fontSize = 18,
-                wordWrap = true,
-                alignment = TextAnchor.MiddleLeft,
-                padding = new RectOffset(14, 14, 8, 8)
-            };
-
-            _textFieldStyle = new GUIStyle(GUI.skin.textField)
-            {
-                fontSize = 19,
-                alignment = TextAnchor.MiddleLeft,
-                padding = new RectOffset(8, 8, 6, 6)
-            };
-
-            _joystickPadStyle = new GUIStyle(GUI.skin.box)
-            {
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = new Color(1f, 1f, 1f, 0.85f) }
-            };
-
+            _panelStyle = new GUIStyle(GUI.skin.box) { padding = new RectOffset(12, 12, 10, 10) };
+            _titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = new Color(0.95f, 0.98f, 1f) } };
+            _labelStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, wordWrap = true, normal = { textColor = new Color(0.90f, 0.94f, 0.97f) } };
+            _smallLabelStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true, normal = { textColor = new Color(0.84f, 0.89f, 0.94f) } };
+            _errorStyle = new GUIStyle(GUI.skin.label) { fontSize = 15, fontStyle = FontStyle.Bold, wordWrap = true, normal = { textColor = new Color(1f, 0.45f, 0.42f) } };
+            _buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 16, fontStyle = FontStyle.Bold };
+            _selectedButtonStyle = new GUIStyle(GUI.skin.button) { fontSize = 16, fontStyle = FontStyle.Bold, normal = { textColor = new Color(0.35f, 1f, 0.55f) } };
+            _roomButtonStyle = new GUIStyle(GUI.skin.button) { fontSize = 17, wordWrap = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(12, 12, 6, 6) };
+            _textFieldStyle = new GUIStyle(GUI.skin.textField) { fontSize = 17, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(8, 8, 5, 5) };
+            _joystickPadStyle = new GUIStyle(GUI.skin.box) { fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 1f, 1f, 0.85f) } };
             _joystickKnobStyle = new GUIStyle(GUI.skin.button);
+            _worldTagStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
             _stylesInitialized = true;
         }
 
@@ -814,16 +1297,10 @@ namespace Arena.Networking.Unity
         {
             string[] args = Environment.GetCommandLineArgs();
             string mode = ReadArg(args, "-lanMode");
-            if (string.IsNullOrEmpty(mode))
-            {
-                return;
-            }
+            if (string.IsNullOrEmpty(mode)) return;
 
             string nameArg = ReadArg(args, "-lanName");
-            if (!string.IsNullOrEmpty(nameArg))
-            {
-                _displayName = nameArg;
-            }
+            if (!string.IsNullOrEmpty(nameArg)) _displayName = nameArg;
 
             string ipArg = ReadArg(args, "-lanIp") ?? "127.0.0.1";
             int portArg = int.TryParse(ReadArg(args, "-lanPort"), out int p) ? p : LanTransportConfigurator.DefaultGamePort;
@@ -843,10 +1320,7 @@ namespace Arena.Networking.Unity
         {
             for (int i = 0; i < args.Length - 1; i++)
             {
-                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase))
-                {
-                    return args[i + 1];
-                }
+                if (string.Equals(args[i], flag, StringComparison.OrdinalIgnoreCase)) return args[i + 1];
             }
 
             return null;

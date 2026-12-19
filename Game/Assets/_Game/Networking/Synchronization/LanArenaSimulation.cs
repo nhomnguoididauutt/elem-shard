@@ -1,65 +1,58 @@
 using System;
 using System.Collections.Generic;
 using Arena.Core;
+using Arena.Gameplay;
 using Arena.Session;
 
 namespace Arena.Networking
 {
-    public struct PlayerTransformState
-    {
-        public float PosX;
-        public float PosZ;
-        public float MoveX;
-        public float MoveZ;
-    }
-
     public sealed class LanArenaSimulation
     {
-        public const float DefaultMoveSpeed = 6.0f;
-
         private readonly GameConfig _config;
-        private readonly float _halfWidth;
-        private readonly float _halfHeight;
-        private readonly Dictionary<PlayerId, PlayerTransformState> _positions = new Dictionary<PlayerId, PlayerTransformState>();
+        private readonly ArenaMap _map;
+        private readonly GameClock _clock;
+        private readonly IGameLogger _logger;
+        private readonly CombatSystem _combat;
 
-        public int ActiveAvatarCount => _positions.Count;
+        public ArenaMap Map => _map;
+        public CombatSystem Combat => _combat;
+        public int ActiveAvatarCount => _combat.CombatantCount;
 
-        public LanArenaSimulation(GameConfig config)
+        public LanArenaSimulation(GameConfig config, GameClock clock = null, GameRandom random = null, IGameLogger logger = null)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
-            _halfWidth = (_config.ArenaWidth * 0.5f) - 1.0f;
-            _halfHeight = (_config.ArenaHeight * 0.5f) - 1.0f;
+            _logger = logger ?? new InMemoryGameLogger();
+            _clock = clock ?? new GameClock(_logger);
+            _map = ArenaMap.CreateDefault(_config);
+            _combat = new CombatSystem(_config, _map, _clock, random ?? new GameRandom(1L), _logger);
         }
 
-        public void EnsureAvatar(PlayerId playerId, int slotIndex)
+        public void EnsureAvatar(PlayerId playerId, int slotIndex, string displayName = "", string characterId = CharacterCatalog.DefaultCharacterId, RoomState roomState = RoomState.Lobby)
         {
-            if (_positions.ContainsKey(playerId))
-            {
-                return;
-            }
+            _combat.AddOrUpdateCombatant(playerId, slotIndex, displayName, characterId, roomState);
+        }
 
-            float angle = slotIndex * (MathF.PI * 2f / Math.Max(1, _config.MaxRoomPlayers));
-            const float spawnRadius = 3.5f;
-            _positions[playerId] = new PlayerTransformState
-            {
-                PosX = MathF.Cos(angle) * spawnRadius,
-                PosZ = MathF.Sin(angle) * spawnRadius,
-                MoveX = 0f,
-                MoveZ = 0f
-            };
+        public bool SetCharacter(PlayerId playerId, string characterId, RoomState roomState)
+        {
+            return _combat.SetCharacterInLobby(playerId, characterId, roomState);
+        }
+
+        public void ResetForMatch()
+        {
+            _combat.ResetAllForNewMatch();
         }
 
         public void RemoveAvatar(PlayerId playerId)
         {
-            _positions.Remove(playerId);
+            _combat.RemoveCombatant(playerId);
         }
 
         public void Clear()
         {
-            _positions.Clear();
+            _combat.Clear();
         }
 
-        public GuardResult ApplyMovementCommand(PlayerSlot slot, CharacterCommandDto command)
+        public GuardResult ApplyMovementCommand(PlayerSlot slot, CharacterCommandDto command, RoomState roomState = RoomState.Lobby)
         {
             if (slot == null)
             {
@@ -72,45 +65,32 @@ namespace Arena.Networking
                 return guard;
             }
 
-            EnsureAvatar(slot.PlayerId, slot.SlotIndex);
-            PlayerTransformState state = _positions[slot.PlayerId];
-
-            float mx = float.IsNaN(command.MoveX) || float.IsInfinity(command.MoveX) ? 0f : command.MoveX;
-            float mz = float.IsNaN(command.MoveY) || float.IsInfinity(command.MoveY) ? 0f : command.MoveY;
-            float magnitude = MathF.Sqrt((mx * mx) + (mz * mz));
-            if (magnitude > 1f)
-            {
-                mx /= magnitude;
-                mz /= magnitude;
-            }
-
-            state.MoveX = mx;
-            state.MoveZ = mz;
-            _positions[slot.PlayerId] = state;
+            EnsureAvatar(slot.PlayerId, slot.SlotIndex, slot.DisplayName, slot.CharacterId, roomState);
+            _combat.ApplyCommand(
+                slot.PlayerId,
+                command.MoveX,
+                command.MoveY,
+                command.AimX,
+                command.AimY,
+                command.AimTap,
+                roomState
+            );
             return GuardResult.Ok();
         }
 
         public void Step(float deltaSeconds)
         {
-            if (deltaSeconds <= 0f)
-            {
-                return;
-            }
+            _combat.Step(deltaSeconds);
+        }
 
-            var keys = new List<PlayerId>(_positions.Keys);
-            for (int i = 0; i < keys.Count; i++)
-            {
-                PlayerId key = keys[i];
-                PlayerTransformState state = _positions[key];
-                state.PosX = Math.Clamp(state.PosX + (state.MoveX * DefaultMoveSpeed * deltaSeconds), -_halfWidth, _halfWidth);
-                state.PosZ = Math.Clamp(state.PosZ + (state.MoveZ * DefaultMoveSpeed * deltaSeconds), -_halfHeight, _halfHeight);
-                _positions[key] = state;
-            }
+        public List<CombatVisualEvent> DrainVisualEvents()
+        {
+            return _combat.DrainVisualEvents();
         }
 
         public bool TryGetPosition(PlayerId playerId, out float posX, out float posZ)
         {
-            if (_positions.TryGetValue(playerId, out PlayerTransformState state))
+            if (_combat.TryGetCombatant(playerId, out CombatantState state))
             {
                 posX = state.PosX;
                 posZ = state.PosZ;
@@ -125,11 +105,11 @@ namespace Arena.Networking
         public RoomSnapshotMessage BuildSnapshot(RoomSession session)
         {
             var synced = new List<SyncedSlotState>(session.Slots.Count);
+            double now = _clock.ElapsedSeconds;
             for (int i = 0; i < session.Slots.Count; i++)
             {
                 PlayerSlot slot = session.Slots[i];
-                EnsureAvatar(slot.PlayerId, slot.SlotIndex);
-                TryGetPosition(slot.PlayerId, out float px, out float pz);
+                CombatantState c = _combat.AddOrUpdateCombatant(slot.PlayerId, slot.SlotIndex, slot.DisplayName, slot.CharacterId, session.State);
                 synced.Add(new SyncedSlotState(
                     slot.SlotIndex,
                     slot.PlayerId,
@@ -137,8 +117,35 @@ namespace Arena.Networking
                     slot.ConnectionState,
                     slot.IsHost,
                     slot.IsBot,
-                    px,
-                    pz
+                    c.PosX,
+                    c.PosZ,
+                    c.CharacterId,
+                    slot.IsReady,
+                    c.AimX,
+                    c.AimZ,
+                    c.CurrentHp,
+                    c.MaxHp,
+                    (byte)c.LifeState,
+                    c.IsInvulnerable(now),
+                    c.Kills,
+                    c.TotalPlayerDamageDealt
+                ));
+            }
+
+            IReadOnlyList<ActiveProjectile> activeProjectiles = _combat.ActiveProjectiles;
+            var syncedProjectiles = new List<SyncedProjectileState>(activeProjectiles.Count);
+            for (int i = 0; i < activeProjectiles.Count; i++)
+            {
+                ActiveProjectile p = activeProjectiles[i];
+                syncedProjectiles.Add(new SyncedProjectileState(
+                    p.Id,
+                    p.OwnerSlot,
+                    (byte)p.Kind,
+                    p.X,
+                    p.Z,
+                    p.DirX,
+                    p.DirZ,
+                    p.Radius
                 ));
             }
 
@@ -148,7 +155,8 @@ namespace Arena.Networking
                 session.State,
                 session.MaxPlayers,
                 session.ProtocolVersion,
-                synced
+                synced,
+                syncedProjectiles
             );
         }
     }

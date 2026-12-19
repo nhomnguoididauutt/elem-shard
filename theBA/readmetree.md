@@ -1,7 +1,7 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 18:05:00
-Trạng thái tổng quan: [16/53 Tasks Completed - 30%]
+Cập nhật lần cuối: 2026-12-19 19:38:00
+Trạng thái tổng quan: [22/53 Tasks Completed - 42%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
 > `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
@@ -45,13 +45,13 @@ appandroi/
 │           │   ├── [/] Snapshots/ (Runtime: RoomSnapshot + SessionToken done | Chờ Module 3-5: WorldSnapshot/FullReconnectSnapshot kèm lastProcessedInputSeq & lastProcessedK2Seq)
 │           │   └── [/] Synchronization/ (Runtime: 20Hz NetworkTick + AutoReconnect done | Cần triển khai thêm: Client-Side Prediction, Replay unconfirmed inputs, Reconciliation, Event ID dedupe & Interpolation)
 │           ├── Gameplay/
-│           │   ├── [ ] Gameplay.asmdef
-│           │   ├── [ ] Arena/ (Map80x80, WallCollision, SpawnPoints)
-│           │   ├── [ ] Characters/ (CharacterDefinition SO: Kiếm sĩ, Xạ thủ, Pháp sư, Sát thủ)
-│           │   ├── [ ] Stats/ (19StatsCalculator, MeleeProjectileConversion, ArmorCap75)
-│           │   ├── [ ] Movement/ (Movement360, GhostWallPassThrough)
-│           │   ├── [ ] Combat/ (DamageCalculator, BasicAttack, StatusEffects, K1Skills, PlayerDamageTracker)
-│           │   ├── [ ] Projectiles/ (ProjectileSystem, HitDetection, AreaDamage)
+│           │   ├── [x] Gameplay.asmdef
+│           │   ├── [x] Arena/ (Map80x80, WallCollision, SpawnPoints)
+│           │   ├── [x] Characters/ (CharacterDefinition SO: Kiếm sĩ, Xạ thủ, Pháp sư, Sát thủ)
+│           │   ├── [x] Stats/ (19StatsCalculator, MeleeProjectileConversion, ArmorCap75)
+│           │   ├── [x] Movement/ (Movement360, GhostWallPassThrough)
+│           │   ├── [/] Combat/ (Done: DamageCalculator, BasicAttack, PlayerDamageTracker | Pending: StatusEffects, K1Skills)
+│           │   ├── [/] Projectiles/ (Done: ProjectileSystem, WallBlock, Pierce, ExplosiveOrb | Pending: K2 AOE Skills)
 │           │   ├── [ ] Experience/ (ExpOrbTable, ExpCap 250+550N, ExpCurve 40+15(L-1) từ GameConfig)
 │           │   ├── [ ] Cards/ (CardDatabase SO, Rarity5Tier, K2CyclePity6to4, LegendaryCores)
 │           │   ├── [ ] Skills/ (K2ChainManager, EqualRandomConsume, DominantFallbackFirst, K2Idempotency)
@@ -65,17 +65,17 @@ appandroi/
 │           │   └── [ ] DeveloperConsole/ (Host-Only: +EXP, +Level, PickCard, Add/Del K2, SpawnBoss, Die/Revive, AddBot, Cooldown, FPS/RAM/Ping)
 │           ├── Presentation/
 │           │   ├── [ ] Presentation.asmdef
-│           │   ├── [ ] Camera/ (Orthographic90Camera 24x13.5)
-│           │   ├── [ ] Input/ (DualJoystick HoldAutoFire + TapAutoAim, K1/K2 Buttons)
+│           │   ├── [x] Camera/ (Orthographic90Camera 24x13.5)
+│           │   ├── [/] Input/ (Done: DualJoystick HoldAutoFire + TapAutoAim | Pending: K1/K2 Buttons)
 │           │   ├── [ ] UI/ (MainMenu, HostJoin, Lobby, HUD, CardOffer, DirectionalIndicator, Results)
 │           │   ├── [ ] Animation/ (Graybox & KayKit Animator Controllers)
 │           │   ├── [ ] VFX/ (ObjectPool, 8ElementVFX, HitVFX)
 │           │   └── [ ] Audio/ (10 SFX Groups & SaveSettings)
 │           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
-│           ├── [/] Scenes/ (Done: TestArena.unity URP Unlit + Input System + Left Joystick | Pending: Bootstrap, MainMenu, Lobby, Arena)
+│           ├── [/] Scenes/ (Done: TestArena.unity URP Unlit + Walls 80x80 + 4 Chars + Dual Joysticks | Pending: Bootstrap, MainMenu, Lobby, Arena)
 │           └── Tests/
-│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfixRegression 60/60 | Pending: Stats, Combat, EXP, Cards 100k, K2, Revival, Boss, EndOfTick)
-│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout Integration 5/5 | Pending: LobbyFlow, DualJoystick, Bot6v1, DevConsoleHostOnly)
-│               ├── [/] Integration/ (Done: Localhost UDP Runtime + 30 Cycles | Pending: Retest 2 Android thật với APK Team 2.6, QR Join)
+│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfixRegression, Arena, Characters, Stats, Combat 73/73 | Pending: EXP, Cards 100k, K2, Revival, Boss, EndOfTick)
+│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat 6/6 | Pending: Bot6v1, DevConsoleHostOnly)
+│               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: Combat 2 Android Team 3, Reconnect thật, tải 7 máy thật, QR Join)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
-└── [/] Builds/ (Done: Minimal APK 75.68 MB + Team 2.5 APK 107.05 MB + Team 2.6 Hotfix APK 134.81 MB IL2CPP ARM64+ARMv7 | Pending: retest thiết bị thật & tối ưu Release <100 MB)
+└── [/] Builds/ (Done: Minimal 75.68 MB + Team 2.5 107.05 MB + Team 2.6 Hotfix 134.81 MB + Team 3 Combat 134.86 MB IL2CPP ARM64+ARMv7 | Pending: test combat 2 Android thật & tối ưu Release <100 MB)

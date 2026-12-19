@@ -37,6 +37,16 @@ namespace Arena.Core.Unity
         [SerializeField] private float[] _rarityWeights = GameConfigDefaults.CreateDefaultRarityWeights();
         [SerializeField] private float _luckLegendaryBonusPerStack = GameConfigDefaults.LuckLegendaryBonusPerStack;
 
+        [Header("Camera, Input & Combat (Module 3)")]
+        [SerializeField] private float _cameraOrthoHeight = GameConfigDefaults.CameraOrthoHeight;
+        [SerializeField] [Range(0.01f, 0.99f)] private float _aimDeadzone = GameConfigDefaults.AimDeadzone;
+        [SerializeField] private float _aimTapMaxSeconds = GameConfigDefaults.AimTapMaxSeconds;
+        [SerializeField] private float _defaultCharacterRadius = GameConfigDefaults.DefaultCharacterRadius;
+        [SerializeField] [Range(10f, 360f)] private float _meleeBaseSweepAngleDeg = GameConfigDefaults.MeleeBaseSweepAngleDeg;
+        [SerializeField] private float _meleeExtraProjectileAngleDeg = GameConfigDefaults.MeleeExtraProjectileAngleDeg;
+        [SerializeField] private float _meleePierceAngleBonusDeg = GameConfigDefaults.MeleePierceAngleBonusDeg;
+        [SerializeField] [Range(0f, 2f)] private float _secondarySlashDamageRatio = GameConfigDefaults.SecondarySlashDamageRatio;
+
         public GameConfig ToConfig()
         {
             var config = new GameConfig(
@@ -61,7 +71,15 @@ namespace Arena.Core.Unity
                 k2PityTriggerDraws: _k2PityTriggerDraws,
                 k2PityGuaranteedDraws: _k2PityGuaranteedDraws,
                 rarityWeights: _rarityWeights,
-                luckLegendaryBonusPerStack: _luckLegendaryBonusPerStack
+                luckLegendaryBonusPerStack: _luckLegendaryBonusPerStack,
+                cameraOrthoHeight: _cameraOrthoHeight,
+                aimDeadzone: _aimDeadzone,
+                aimTapMaxSeconds: _aimTapMaxSeconds,
+                defaultCharacterRadius: _defaultCharacterRadius,
+                meleeBaseSweepAngleDeg: _meleeBaseSweepAngleDeg,
+                meleeExtraProjectileAngleDeg: _meleeExtraProjectileAngleDeg,
+                meleePierceAngleBonusDeg: _meleePierceAngleBonusDeg,
+                secondarySlashDamageRatio: _secondarySlashDamageRatio
             );
 
             GameConfigValidator.Validate(config);

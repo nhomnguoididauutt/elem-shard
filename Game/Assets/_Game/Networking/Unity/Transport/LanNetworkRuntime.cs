@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using Arena.Core;
+using Arena.Gameplay;
 using Arena.Session;
 using Unity.Collections;
 using Unity.Netcode;
@@ -21,6 +23,9 @@ namespace Arena.Networking.Unity
         public const string MoveInputMessageName = "Arena.MoveInput";
         public const string RoomSnapshotMessageName = "Arena.RoomSnapshot";
         public const string SessionTokenMessageName = "Arena.SessionToken";
+        public const string SelectCharacterMessageName = "Arena.SelectCharacter";
+        public const string SetReadyMessageName = "Arena.SetReady";
+        public const string CombatEventsMessageName = "Arena.CombatEvents";
         public const string ErrorConnectTimeout = "ERR_CONNECT_TIMEOUT";
         public const string ErrorConnectFailed = "ERR_CONNECT_FAILED";
         public const string ErrorStartClientFailed = "ERR_START_CLIENT_FAILED";
@@ -31,6 +36,7 @@ namespace Arena.Networking.Unity
         private UnityTransport _transport;
         private GameConfig _config;
         private GameClock _clock;
+        private GameRandom _random;
         private InMemoryGameLogger _logger;
         private RoomSession _hostSession;
         private NgoLanSessionBridge _bridge;
@@ -50,6 +56,12 @@ namespace Arena.Networking.Unity
         private uint _localMoveSeq;
         private float _pendingMoveX;
         private float _pendingMoveY;
+        private float _pendingAimX;
+        private float _pendingAimY;
+        private bool _pendingAimTap;
+        private string _localSelectedCharacterId = CharacterCatalog.DefaultCharacterId;
+        private bool _localReady;
+        private RoomState _lastHostState = RoomState.Offline;
         private string _lastRoomId = string.Empty;
         private string _lastPasswordPlain = string.Empty;
         private LanConnectionEndpoint _lastEndpoint;
@@ -58,6 +70,8 @@ namespace Arena.Networking.Unity
         public PlayerId LocalPlayerId { get; private set; }
         public string LocalDisplayName { get; private set; } = string.Empty;
         public int LocalSlotIndex { get; private set; } = -1;
+        public string LocalCharacterId => _localSelectedCharacterId;
+        public bool LocalReady => Role == LanRuntimeRole.Host || _localReady;
         public string LastStatusMessage { get; private set; } = "Idle";
         public string LastErrorCode { get; private set; } = string.Empty;
         public bool IsConnected => _networkManager != null && _networkManager.IsConnectedClient;
@@ -90,6 +104,7 @@ namespace Arena.Networking.Unity
         }
 
         public event Action<RoomSnapshotMessage> SnapshotUpdated;
+        public event Action<List<CombatVisualEvent>> CombatEventsReceived;
 
         public void Initialize(NetworkManager networkManager, UnityTransport transport, GameConfig config = null)
         {
@@ -100,8 +115,9 @@ namespace Arena.Networking.Unity
 
             _logger = new InMemoryGameLogger();
             _clock = new GameClock(_logger);
+            _random = new GameRandom(DateTime.UtcNow.Ticks);
             _roomRegistry = new LanRoomRegistry(_clock);
-            _simulation = new LanArenaSimulation(_config);
+            _simulation = new LanArenaSimulation(_config, _clock, _random, _logger);
             _reconnectController = new LanClientReconnectController(_clock, _config);
             _networkTicks = new NetworkTickAccumulator(20f);
 
@@ -159,8 +175,10 @@ namespace Arena.Networking.Unity
             LastErrorCode = string.Empty;
 
             _hostSession = RoomSession.CreateHostRoom(hostId, hostName, roomName, maxPlayers, passwordPlain, ProtocolVersion, _config, _clock);
+            _hostSession.SetCharacter(hostId, _localSelectedCharacterId);
+            _lastHostState = _hostSession.State;
             _simulation.Clear();
-            _simulation.EnsureAvatar(hostId, 0);
+            _simulation.EnsureAvatar(hostId, 0, hostName, _localSelectedCharacterId, _hostSession.State);
 
             _bridge = new NgoLanSessionBridge(_networkManager, _hostSession);
             _bridge.AttachHostCallbacks();
@@ -263,6 +281,111 @@ namespace Arena.Networking.Unity
             _pendingMoveY = moveY;
         }
 
+        public void SetAimInput(float aimX, float aimY, bool aimTap)
+        {
+            _pendingAimX = aimX;
+            _pendingAimY = aimY;
+            if (aimTap)
+            {
+                _pendingAimTap = true;
+            }
+        }
+
+        public void SelectLocalCharacter(string characterId)
+        {
+            CharacterDefinition def = CharacterCatalog.GetOrDefault(characterId, _logger, out _);
+            _localSelectedCharacterId = def.Id;
+
+            if (Role == LanRuntimeRole.Host && _hostSession != null)
+            {
+                if (_hostSession.SetCharacter(LocalPlayerId, def.Id).Success)
+                {
+                    _simulation.SetCharacter(LocalPlayerId, def.Id, _hostSession.State);
+                    PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                }
+            }
+            else if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
+            {
+                byte[] payload = LobbyActionCodec.EncodeCharacterId(def.Id);
+                using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+                writer.WriteBytesSafe(payload);
+                _networkManager.CustomMessagingManager.SendNamedMessage(
+                    SelectCharacterMessageName,
+                    NetworkManager.ServerClientId,
+                    writer,
+                    NetworkDelivery.ReliableSequenced
+                );
+            }
+        }
+
+        public void ToggleLocalReady()
+        {
+            if (Role != LanRuntimeRole.Client || !IsConnected || _networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            _localReady = !_localReady;
+            byte[] payload = LobbyActionCodec.EncodeReady(_localReady);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessage(
+                SetReadyMessageName,
+                NetworkManager.ServerClientId,
+                writer,
+                NetworkDelivery.ReliableSequenced
+            );
+        }
+
+        public bool StartMatch()
+        {
+            if (Role != LanRuntimeRole.Host || _hostSession == null)
+            {
+                return false;
+            }
+
+            SessionResult result = _hostSession.TryStartMatch(LocalPlayerId);
+            if (!result.Success)
+            {
+                LastErrorCode = result.ErrorCode;
+                LastStatusMessage = result.Message;
+                return false;
+            }
+
+            LastErrorCode = string.Empty;
+            _simulation.ResetForMatch();
+            PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            LastStatusMessage = "Countdown starting...";
+            return true;
+        }
+
+        public bool ReturnToLobby()
+        {
+            if (Role != LanRuntimeRole.Host || _hostSession == null)
+            {
+                return false;
+            }
+
+            if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
+            {
+                _hostSession.TransitionToResults(LocalPlayerId);
+            }
+
+            SessionResult result = _hostSession.ReturnToLobby(LocalPlayerId);
+            if (!result.Success)
+            {
+                LastErrorCode = result.ErrorCode;
+                LastStatusMessage = result.Message;
+                return false;
+            }
+
+            LastErrorCode = string.Empty;
+            _simulation.ResetForMatch();
+            PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            LastStatusMessage = $"Returned to Lobby ({HostLanIpAddress}:{_activeGamePort})";
+            return true;
+        }
+
         public void BroadcastHostSnapshot(bool reliable = true)
         {
             if (!IsHostRunning)
@@ -301,6 +424,13 @@ namespace Arena.Networking.Unity
             _simulation?.Clear();
             _isConnectingAttempt = false;
             _connectAttemptElapsed = 0.0;
+            _pendingMoveX = 0f;
+            _pendingMoveY = 0f;
+            _pendingAimX = 0f;
+            _pendingAimY = 0f;
+            _pendingAimTap = false;
+            _localReady = false;
+            _lastHostState = RoomState.Offline;
             HostLanIpAddress = string.Empty;
             Role = LanRuntimeRole.None;
             LocalSlotIndex = -1;
@@ -351,8 +481,39 @@ namespace Arena.Networking.Unity
             if (Role == LanRuntimeRole.Host && _hostSession != null)
             {
                 _hostSession.Tick(dt);
+                if (_hostSession.State == RoomState.Loading)
+                {
+                    for (int i = 0; i < _hostSession.Slots.Count; i++)
+                    {
+                        PlayerSlot s = _hostSession.Slots[i];
+                        if (!s.HasLoadedScene && s.ConnectionState == ConnectionState.Connected)
+                        {
+                            _hostSession.ReportLoadingCompleted(s.PlayerId);
+                        }
+                    }
+
+                    _hostSession.Tick(0f);
+                }
+
+                if (_hostSession.State != _lastHostState)
+                {
+                    _lastHostState = _hostSession.State;
+                    if (_lastHostState == RoomState.Playing)
+                    {
+                        _simulation.ResetForMatch();
+                        LastStatusMessage = "Match PLAYING — Fight!";
+                    }
+                    else if (_lastHostState == RoomState.Countdown)
+                    {
+                        LastStatusMessage = "Match starting in 3s...";
+                    }
+
+                    PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                }
+
                 ApplyLocalHostInput();
                 _simulation.Step(dt);
+                FlushCombatVisualEvents();
 
                 if (_discoveryService != null)
                 {
@@ -467,7 +628,13 @@ namespace Arena.Networking.Unity
             }
 
             _localMoveSeq += 1u;
-            _simulation.ApplyMovementCommand(hostSlot, new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, 0f, 0f, false, false));
+            bool tap = _pendingAimTap;
+            _pendingAimTap = false;
+            _simulation.ApplyMovementCommand(
+                hostSlot,
+                new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, _pendingAimX, _pendingAimY, tap, false),
+                _hostSession.State
+            );
         }
 
         private void SendClientMoveInput()
@@ -478,7 +645,11 @@ namespace Arena.Networking.Unity
             }
 
             _localMoveSeq += 1u;
-            byte[] payload = MovementInputCodec.Encode(new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, 0f, 0f, false, false));
+            bool tap = _pendingAimTap;
+            _pendingAimTap = false;
+            byte[] payload = MovementInputCodec.Encode(
+                new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, _pendingAimX, _pendingAimY, tap, false)
+            );
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
             _networkManager.CustomMessagingManager.SendNamedMessage(
@@ -487,6 +658,27 @@ namespace Arena.Networking.Unity
                 writer,
                 NetworkDelivery.UnreliableSequenced
             );
+        }
+
+        private void FlushCombatVisualEvents()
+        {
+            List<CombatVisualEvent> events = _simulation.DrainVisualEvents();
+            if (events.Count == 0)
+            {
+                return;
+            }
+
+            CombatEventsReceived?.Invoke(events);
+
+            if (_networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening || _networkManager.ConnectedClientsIds.Count <= 1)
+            {
+                return;
+            }
+
+            byte[] payload = CombatVisualEventCodec.EncodeBatch(events);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessageToAll(CombatEventsMessageName, writer, NetworkDelivery.Unreliable);
         }
 
         private void PublishHostSnapshot(NetworkDelivery delivery)
@@ -499,6 +691,16 @@ namespace Arena.Networking.Unity
             RoomSnapshotMessage snapshot = _simulation.BuildSnapshot(_hostSession);
             LatestSnapshot = snapshot;
             HasSnapshot = true;
+            for (int i = 0; i < snapshot.Slots.Count; i++)
+            {
+                if (snapshot.Slots[i].PlayerId == LocalPlayerId)
+                {
+                    _localSelectedCharacterId = snapshot.Slots[i].CharacterId;
+                    _localReady = snapshot.Slots[i].IsReady;
+                    break;
+                }
+            }
+
             SnapshotUpdated?.Invoke(snapshot);
 
             if (!_networkManager.IsListening || _networkManager.ConnectedClientsIds.Count <= 1)
@@ -522,11 +724,14 @@ namespace Arena.Networking.Unity
             if (Role == LanRuntimeRole.Host)
             {
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(MoveInputMessageName, HandleServerMoveInput);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SelectCharacterMessageName, HandleServerSelectCharacter);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SetReadyMessageName, HandleServerSetReady);
             }
             else if (Role == LanRuntimeRole.Client)
             {
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SessionTokenMessageName, HandleClientSessionToken);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RoomSnapshotMessageName, HandleClientRoomSnapshot);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CombatEventsMessageName, HandleClientCombatEvents);
             }
 
             _messagesRegistered = true;
@@ -541,8 +746,11 @@ namespace Arena.Networking.Unity
             }
 
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(MoveInputMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SelectCharacterMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SetReadyMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SessionTokenMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(RoomSnapshotMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CombatEventsMessageName);
             _messagesRegistered = false;
         }
 
@@ -555,7 +763,8 @@ namespace Arena.Networking.Unity
 
             if (_bridge.TryConsumeApprovedJoin(clientId, out JoinResult joinResult) && _bridge.TryGetPlayerId(clientId, out PlayerId pid))
             {
-                _simulation.EnsureAvatar(pid, joinResult.SlotIndex);
+                PlayerSlot slot = _hostSession.FindSlot(pid);
+                _simulation.EnsureAvatar(pid, joinResult.SlotIndex, slot?.DisplayName ?? string.Empty, slot?.CharacterId ?? CharacterCatalog.DefaultCharacterId, _hostSession.State);
                 byte[] tokenPayload = SessionTokenCodec.Encode(new SessionTokenMessage(pid, joinResult.SlotIndex, joinResult.SessionToken));
                 using var writer = new FastBufferWriter(tokenPayload.Length + 4, Allocator.Temp);
                 writer.WriteBytesSafe(tokenPayload);
@@ -599,7 +808,56 @@ namespace Arena.Networking.Unity
             PlayerSlot slot = _hostSession.FindSlot(pid);
             if (slot != null && slot.ConnectionState == ConnectionState.Connected)
             {
-                _simulation.ApplyMovementCommand(slot, cmd);
+                _simulation.ApplyMovementCommand(slot, cmd, _hostSession.State);
+            }
+        }
+
+        private void HandleServerSelectCharacter(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || !_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            byte[] bytes = ReadAllBytes(reader);
+            if (!LobbyActionCodec.TryDecodeCharacterId(bytes, out string characterId))
+            {
+                return;
+            }
+
+            CharacterDefinition def = CharacterCatalog.GetOrDefault(characterId, _logger, out _);
+            if (_hostSession.SetCharacter(pid, def.Id).Success)
+            {
+                _simulation.SetCharacter(pid, def.Id, _hostSession.State);
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void HandleServerSetReady(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || !_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            byte[] bytes = ReadAllBytes(reader);
+            if (!LobbyActionCodec.TryDecodeReady(bytes, out bool isReady))
+            {
+                return;
+            }
+
+            if (_hostSession.SetReady(pid, isReady).Success)
+            {
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void HandleClientCombatEvents(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (CombatVisualEventCodec.TryDecodeBatch(bytes, out List<CombatVisualEvent> events) && events.Count > 0)
+            {
+                CombatEventsReceived?.Invoke(events);
             }
         }
 
@@ -616,6 +874,11 @@ namespace Arena.Networking.Unity
                 LocalSlotIndex = tokenMsg.SlotIndex;
                 _reconnectController.SetReconnectToken(tokenMsg.ReconnectToken);
                 _reconnectController.MarkConnected();
+                if (!string.IsNullOrEmpty(_localSelectedCharacterId) &&
+                    !string.Equals(_localSelectedCharacterId, CharacterCatalog.DefaultCharacterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    SelectLocalCharacter(_localSelectedCharacterId);
+                }
             }
         }
 
@@ -629,6 +892,16 @@ namespace Arena.Networking.Unity
 
             LatestSnapshot = snapshot;
             HasSnapshot = true;
+            for (int i = 0; i < snapshot.Slots.Count; i++)
+            {
+                if (snapshot.Slots[i].PlayerId == LocalPlayerId)
+                {
+                    _localSelectedCharacterId = snapshot.Slots[i].CharacterId;
+                    _localReady = snapshot.Slots[i].IsReady;
+                    break;
+                }
+            }
+
             SnapshotUpdated?.Invoke(snapshot);
         }
 

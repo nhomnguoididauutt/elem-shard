@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net;
 using System.Text.RegularExpressions;
+using Arena.Core.Unity;
 using Arena.Editor;
 using Arena.Networking;
 using Arena.Networking.Unity;
@@ -21,11 +22,14 @@ namespace Arena.Tests.EditMode
         {
             var floorMat = AssetDatabase.LoadAssetAtPath<Material>(TestArenaSceneBuilder.FloorMaterialPath);
             var avatarMat = AssetDatabase.LoadAssetAtPath<Material>(TestArenaSceneBuilder.AvatarMaterialPath);
+            var wallMat = AssetDatabase.LoadAssetAtPath<Material>(TestArenaSceneBuilder.WallMaterialPath);
 
             Assert.IsNotNull(floorMat, $"Missing floor material: {TestArenaSceneBuilder.FloorMaterialPath}");
             Assert.IsNotNull(avatarMat, $"Missing avatar material: {TestArenaSceneBuilder.AvatarMaterialPath}");
+            Assert.IsNotNull(wallMat, $"Missing wall material: {TestArenaSceneBuilder.WallMaterialPath}");
             Assert.AreEqual(TestArenaSceneBuilder.UnlitShaderName, floorMat.shader.name);
             Assert.AreEqual(TestArenaSceneBuilder.UnlitShaderName, avatarMat.shader.name);
+            Assert.AreEqual(TestArenaSceneBuilder.UnlitShaderName, wallMat.shader.name);
 
             Object[] graphicsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
             Assert.IsNotEmpty(graphicsAssets);
@@ -56,6 +60,12 @@ namespace Arena.Tests.EditMode
             Assert.IsNotNull(mainCamera, "TestArena scene must contain a Main Camera.");
             Assert.AreEqual(CameraClearFlags.SolidColor, mainCamera.clearFlags);
             Assert.IsNotNull(mainCamera.GetComponent<UniversalAdditionalCameraData>(), "Main Camera must have UniversalAdditionalCameraData.");
+            Assert.IsTrue(mainCamera.orthographic, "Main Camera must be orthographic.");
+            Assert.AreEqual(6.75f, mainCamera.orthographicSize, 0.01f, "Orthographic size must be 6.75 for 24x13.5 @ 16:9.");
+
+            var configAsset = AssetDatabase.LoadAssetAtPath<GameConfigAsset>("Assets/_Game/Core/Unity/DefaultGameConfig.asset");
+            Assert.IsNotNull(configAsset);
+            Assert.AreEqual(13.5f, configAsset.ToConfig().CameraOrthoHeight, 0.01f);
 
             var controller = Object.FindAnyObjectByType<TestArenaController>();
             Assert.IsNotNull(controller, "TestArena scene must contain TestArenaController.");

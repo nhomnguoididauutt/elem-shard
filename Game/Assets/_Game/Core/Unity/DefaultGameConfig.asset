@@ -39,3 +39,11 @@ MonoBehaviour:
   - 8
   - 2
   _luckLegendaryBonusPerStack: 0.5
+  _cameraOrthoHeight: 13.5
+  _aimDeadzone: 0.2
+  _aimTapMaxSeconds: 0.15
+  _defaultCharacterRadius: 0.55
+  _meleeBaseSweepAngleDeg: 100
+  _meleeExtraProjectileAngleDeg: 18
+  _meleePierceAngleBonusDeg: 20
+  _secondarySlashDamageRatio: 0.4

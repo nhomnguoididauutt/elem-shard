@@ -5,6 +5,8 @@
         "Game.Core",
         "Game.Core.Unity",
         "Game.Session",
+        "Game.Gameplay",
+        "Game.Gameplay.Unity",
         "Game.Networking",
         "Unity.Netcode.Runtime",
         "Unity.Networking.Transport",

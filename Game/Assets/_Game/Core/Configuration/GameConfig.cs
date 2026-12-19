@@ -32,6 +32,14 @@ namespace Arena.Core
         public int K2PityGuaranteedDraws { get; }
         public IReadOnlyList<float> RarityWeights => _rarityWeights;
         public float LuckLegendaryBonusPerStack { get; }
+        public float CameraOrthoHeight { get; }
+        public float AimDeadzone { get; }
+        public float AimTapMaxSeconds { get; }
+        public float DefaultCharacterRadius { get; }
+        public float MeleeBaseSweepAngleDeg { get; }
+        public float MeleeExtraProjectileAngleDeg { get; }
+        public float MeleePierceAngleBonusDeg { get; }
+        public float SecondarySlashDamageRatio { get; }
 
         public GameConfig(
             int expBase,
@@ -55,7 +63,15 @@ namespace Arena.Core
             int k2PityTriggerDraws,
             int k2PityGuaranteedDraws,
             IReadOnlyList<float> rarityWeights,
-            float luckLegendaryBonusPerStack)
+            float luckLegendaryBonusPerStack,
+            float cameraOrthoHeight = GameConfigDefaults.CameraOrthoHeight,
+            float aimDeadzone = GameConfigDefaults.AimDeadzone,
+            float aimTapMaxSeconds = GameConfigDefaults.AimTapMaxSeconds,
+            float defaultCharacterRadius = GameConfigDefaults.DefaultCharacterRadius,
+            float meleeBaseSweepAngleDeg = GameConfigDefaults.MeleeBaseSweepAngleDeg,
+            float meleeExtraProjectileAngleDeg = GameConfigDefaults.MeleeExtraProjectileAngleDeg,
+            float meleePierceAngleBonusDeg = GameConfigDefaults.MeleePierceAngleBonusDeg,
+            float secondarySlashDamageRatio = GameConfigDefaults.SecondarySlashDamageRatio)
         {
             ExpBase = expBase;
             ExpPerPlayer = expPerPlayer;
@@ -78,6 +94,14 @@ namespace Arena.Core
             K2PityTriggerDraws = k2PityTriggerDraws;
             K2PityGuaranteedDraws = k2PityGuaranteedDraws;
             LuckLegendaryBonusPerStack = luckLegendaryBonusPerStack;
+            CameraOrthoHeight = cameraOrthoHeight;
+            AimDeadzone = aimDeadzone;
+            AimTapMaxSeconds = aimTapMaxSeconds;
+            DefaultCharacterRadius = defaultCharacterRadius;
+            MeleeBaseSweepAngleDeg = meleeBaseSweepAngleDeg;
+            MeleeExtraProjectileAngleDeg = meleeExtraProjectileAngleDeg;
+            MeleePierceAngleBonusDeg = meleePierceAngleBonusDeg;
+            SecondarySlashDamageRatio = secondarySlashDamageRatio;
 
             if (rarityWeights == null)
             {
@@ -119,7 +143,15 @@ namespace Arena.Core
                 k2PityTriggerDraws: GameConfigDefaults.K2PityTriggerDraws,
                 k2PityGuaranteedDraws: GameConfigDefaults.K2PityGuaranteedDraws,
                 rarityWeights: GameConfigDefaults.CreateDefaultRarityWeights(),
-                luckLegendaryBonusPerStack: GameConfigDefaults.LuckLegendaryBonusPerStack
+                luckLegendaryBonusPerStack: GameConfigDefaults.LuckLegendaryBonusPerStack,
+                cameraOrthoHeight: GameConfigDefaults.CameraOrthoHeight,
+                aimDeadzone: GameConfigDefaults.AimDeadzone,
+                aimTapMaxSeconds: GameConfigDefaults.AimTapMaxSeconds,
+                defaultCharacterRadius: GameConfigDefaults.DefaultCharacterRadius,
+                meleeBaseSweepAngleDeg: GameConfigDefaults.MeleeBaseSweepAngleDeg,
+                meleeExtraProjectileAngleDeg: GameConfigDefaults.MeleeExtraProjectileAngleDeg,
+                meleePierceAngleBonusDeg: GameConfigDefaults.MeleePierceAngleBonusDeg,
+                secondarySlashDamageRatio: GameConfigDefaults.SecondarySlashDamageRatio
             );
 
             GameConfigValidator.Validate(config);
@@ -228,6 +260,14 @@ namespace Arena.Core
             RequirePositive(config.K2PityTriggerDraws, nameof(config.K2PityTriggerDraws));
             RequirePositive(config.K2PityGuaranteedDraws, nameof(config.K2PityGuaranteedDraws));
             RequireFiniteNonNegative(config.LuckLegendaryBonusPerStack, nameof(config.LuckLegendaryBonusPerStack));
+            RequireFinitePositive(config.CameraOrthoHeight, nameof(config.CameraOrthoHeight));
+            RequireFiniteRange(config.AimDeadzone, 0.01f, 0.99f, nameof(config.AimDeadzone));
+            RequireFinitePositive(config.AimTapMaxSeconds, nameof(config.AimTapMaxSeconds));
+            RequireFinitePositive(config.DefaultCharacterRadius, nameof(config.DefaultCharacterRadius));
+            RequireFiniteRange(config.MeleeBaseSweepAngleDeg, 10f, 360f, nameof(config.MeleeBaseSweepAngleDeg));
+            RequireFiniteNonNegative(config.MeleeExtraProjectileAngleDeg, nameof(config.MeleeExtraProjectileAngleDeg));
+            RequireFiniteNonNegative(config.MeleePierceAngleBonusDeg, nameof(config.MeleePierceAngleBonusDeg));
+            RequireFiniteRange(config.SecondarySlashDamageRatio, 0f, 2f, nameof(config.SecondarySlashDamageRatio));
 
             if (config.RarityWeights == null || config.RarityWeights.Count != GameConfig.RarityTierCount)
             {

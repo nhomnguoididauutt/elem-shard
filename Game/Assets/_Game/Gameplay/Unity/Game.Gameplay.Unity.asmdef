@@ -1,0 +1,19 @@
+{
+    "name": "Game.Gameplay.Unity",
+    "rootNamespace": "Arena.Gameplay.Unity",
+    "references": [
+        "Game.Core",
+        "Game.Core.Unity",
+        "Game.Session",
+        "Game.Gameplay"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

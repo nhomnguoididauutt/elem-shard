@@ -31,6 +31,15 @@ namespace Arena.Core
         public const int K2PityGuaranteedDraws = 4;
         public const float LuckLegendaryBonusPerStack = 0.5f;
 
+        public const float CameraOrthoHeight = 13.5f;
+        public const float AimDeadzone = 0.20f;
+        public const float AimTapMaxSeconds = 0.15f;
+        public const float DefaultCharacterRadius = 0.55f;
+        public const float MeleeBaseSweepAngleDeg = 100.0f;
+        public const float MeleeExtraProjectileAngleDeg = 18.0f;
+        public const float MeleePierceAngleBonusDeg = 20.0f;
+        public const float SecondarySlashDamageRatio = 0.40f;
+
         public static float[] CreateDefaultRarityWeights()
         {
             return new[] { 45f, 30f, 15f, 8f, 2f };

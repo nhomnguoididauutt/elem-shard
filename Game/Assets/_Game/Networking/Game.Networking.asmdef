@@ -3,7 +3,8 @@
     "rootNamespace": "Arena.Networking",
     "references": [
         "Game.Core",
-        "Game.Session"
+        "Game.Session",
+        "Game.Gameplay"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
