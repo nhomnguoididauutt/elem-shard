@@ -153,6 +153,8 @@ namespace Arena.Networking.Unity
         private float _stateWriteTimer;
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR
         private bool _pcSmokeRematch;
+        private bool _pcSmokeCardOffer;
+        private bool _pcSmokeCardOfferOpened;
         private bool _pcSmokeRematchKillSent;
         private bool _pcSmokeRematchReturnSent;
         private float _pcSmokeStateTimer;
@@ -204,7 +206,10 @@ namespace Arena.Networking.Unity
                 if (string.Equals(rawArgs[i], "-lanSmokeRematch", StringComparison.OrdinalIgnoreCase))
                 {
                     _pcSmokeRematch = true;
-                    break;
+                }
+                else if (string.Equals(rawArgs[i], "-lanSmokeCardOffer", StringComparison.OrdinalIgnoreCase))
+                {
+                    _pcSmokeCardOffer = true;
                 }
             }
 #endif
@@ -2827,6 +2832,14 @@ namespace Arena.Networking.Unity
                     }
                 }
 #if UNITY_STANDALONE_WIN || UNITY_EDITOR
+                if (_pcSmokeCardOffer && !_pcSmokeCardOfferOpened && _runtime.Role == LanRuntimeRole.Host &&
+                    (snap.State == RoomState.FinalDuel || snap.State == RoomState.Playing))
+                {
+                    _pcSmokeCardOfferOpened = true;
+                    _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.LevelUp, _localPlayerId));
+                    _runtime.RequestLocalCardOffer();
+                }
+
                 if (_pcSmokeRematch && _runtime.Role == LanRuntimeRole.Host)
                 {
                     if (snap.State == RoomState.FinalDuel && !_pcSmokeRematchKillSent)

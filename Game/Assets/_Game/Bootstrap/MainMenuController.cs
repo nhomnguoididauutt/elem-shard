@@ -60,6 +60,17 @@ namespace Arena.Bootstrap
             SaveSettingsResult res = _settingsService.Load();
             _draftSettings = res.Settings;
             SaveSettingsService.ApplyRuntimeSettings(_draftSettings);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "-openSettings", StringComparison.OrdinalIgnoreCase))
+                {
+                    _showSettings = true;
+                    break;
+                }
+            }
+#endif
             if (AudioManager.Instance == null)
             {
                 var go = new GameObject("AudioManager");
@@ -367,30 +378,38 @@ namespace Arena.Bootstrap
 
         private void DrawSettingsModal(float sx, float sy, float vw, float vh)
         {
-            float cardW = Mathf.Clamp(vw * 0.60f, 440f, 620f);
-            float cardH = 440f;
+            float cardW = Mathf.Clamp(vw * 0.62f, 480f, 660f);
+            float cardH = Mathf.Min(vh - 48f, 490f);
             GUILayout.BeginArea(new Rect(sx + (vw - cardW) * 0.5f, sy + (vh - cardH) * 0.5f, cardW, cardH), _panelStyle);
             GUILayout.Label("CÀI ĐẶT", _titleStyle);
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Tên hiển thị:", _labelStyle, GUILayout.Width(160f));
+            GUILayout.Label("Tên hiển thị:", _labelStyle, GUILayout.Width(170f));
             _draftSettings.PlayerName = GUILayout.TextField(_draftSettings.PlayerName, 16, GUILayout.Height(34f));
             GUILayout.EndHorizontal();
 
             GUILayout.Label($"Âm lượng SFX: {Mathf.RoundToInt(_draftSettings.SfxVolume * 100f)}%", _labelStyle);
             _draftSettings.SfxVolume = GUILayout.HorizontalSlider(_draftSettings.SfxVolume, 0f, 1f);
 
+            Color prevBg = GUI.backgroundColor;
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Chất lượng đồ họa:", _labelStyle, GUILayout.Width(160f));
+            GUILayout.Label("Chất lượng đồ họa:", _labelStyle, GUILayout.Width(170f));
+            GUI.backgroundColor = _draftSettings.QualityLevel == 0 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
             if (GUILayout.Button("Thấp", _btnStyle, GUILayout.Height(34f))) _draftSettings.QualityLevel = 0;
+            GUI.backgroundColor = _draftSettings.QualityLevel == 1 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
             if (GUILayout.Button("Vừa", _btnStyle, GUILayout.Height(34f))) _draftSettings.QualityLevel = 1;
+            GUI.backgroundColor = _draftSettings.QualityLevel == 2 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
             if (GUILayout.Button("Cao", _btnStyle, GUILayout.Height(34f))) _draftSettings.QualityLevel = 2;
+            GUI.backgroundColor = prevBg;
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label($"Giới hạn FPS ({_draftSettings.FpsCap}):", _labelStyle, GUILayout.Width(160f));
+            GUILayout.Label($"Giới hạn FPS ({_draftSettings.FpsCap}):", _labelStyle, GUILayout.Width(170f));
+            GUI.backgroundColor = _draftSettings.FpsCap == 30 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
             if (GUILayout.Button("30 FPS", _btnStyle, GUILayout.Height(34f))) _draftSettings.FpsCap = 30;
+            GUI.backgroundColor = _draftSettings.FpsCap == 60 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
             if (GUILayout.Button("60 FPS", _btnStyle, GUILayout.Height(34f))) _draftSettings.FpsCap = 60;
+            GUI.backgroundColor = prevBg;
             GUILayout.EndHorizontal();
 
             GUILayout.Label($"Độ nhạy Joystick: {_draftSettings.JoystickSensitivity:F2}x", _labelStyle);
@@ -409,6 +428,17 @@ namespace Arena.Bootstrap
                 SaveSettingsResult res = _settingsService.Save(_draftSettings);
                 _draftSettings = res.Settings;
                 SaveSettingsService.ApplyRuntimeSettings(_draftSettings);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "-openSettings", StringComparison.OrdinalIgnoreCase))
+                {
+                    _showSettings = true;
+                    break;
+                }
+            }
+#endif
                 _statusMessage = res.Success ? "Đã lưu cài đặt." : $"Lỗi lưu: {res.ErrorCode}";
                 _showSettings = false;
             }
