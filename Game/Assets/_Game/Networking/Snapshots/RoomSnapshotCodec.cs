@@ -1112,4 +1112,80 @@ namespace Arena.Networking
             return true;
         }
     }
+
+    public readonly struct SyncedK2ChainEntry
+    {
+        public uint EntryId { get; }
+        public string CardId { get; }
+        public bool IsPlayerChosen { get; }
+
+        public SyncedK2ChainEntry(uint entryId, string cardId, bool isPlayerChosen)
+        {
+            EntryId = entryId;
+            CardId = cardId ?? string.Empty;
+            IsPlayerChosen = isPlayerChosen;
+        }
+    }
+
+    public sealed class SyncedK2ChainMessage
+    {
+        public PlayerId OwnerPlayerId { get; }
+        public IReadOnlyList<SyncedK2ChainEntry> Entries { get; }
+
+        public SyncedK2ChainMessage(PlayerId ownerPlayerId, IReadOnlyList<SyncedK2ChainEntry> entries)
+        {
+            OwnerPlayerId = ownerPlayerId;
+            Entries = entries ?? Array.Empty<SyncedK2ChainEntry>();
+        }
+    }
+
+    public static class K2ChainSyncCodec
+    {
+        public static byte[] Encode(SyncedK2ChainMessage msg)
+        {
+            int count = msg?.Entries != null ? Math.Min(msg.Entries.Count, 255) : 0;
+            using var stream = new MemoryStream(32 + (count * 24));
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(msg != null ? msg.OwnerPlayerId.ToString() : string.Empty);
+            writer.Write((byte)count);
+            for (int i = 0; i < count; i++)
+            {
+                SyncedK2ChainEntry e = msg.Entries[i];
+                writer.Write(e.EntryId);
+                writer.Write(e.CardId ?? string.Empty);
+                writer.Write(e.IsPlayerChosen);
+            }
+
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecode(byte[] payload, out SyncedK2ChainMessage msg)
+        {
+            msg = null;
+            if (payload == null || payload.Length < 2) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                string rawId = reader.ReadString();
+                if (!PlayerId.TryParse(rawId, out PlayerId ownerId)) return false;
+                int count = reader.ReadByte();
+                var entries = new List<SyncedK2ChainEntry>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    uint entryId = reader.ReadUInt32();
+                    string cardId = reader.ReadString();
+                    bool isPlayerChosen = reader.ReadBoolean();
+                    entries.Add(new SyncedK2ChainEntry(entryId, cardId, isPlayerChosen));
+                }
+
+                msg = new SyncedK2ChainMessage(ownerId, entries);
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
 }

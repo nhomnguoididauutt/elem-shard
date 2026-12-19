@@ -382,6 +382,24 @@ namespace Arena.Networking
             return new SyncedPrivateHeartsMessage(playerId, collected, _config.HeartsRequired, synced);
         }
 
+        public SyncedK2ChainMessage BuildK2ChainForPlayer(PlayerId playerId)
+        {
+            if (!_combat.TryGetCombatant(playerId, out CombatantState c) || c.K2Chain == null)
+            {
+                return new SyncedK2ChainMessage(playerId, Array.Empty<SyncedK2ChainEntry>());
+            }
+
+            IReadOnlyList<K2ChainEntry> src = c.K2Chain.Entries;
+            var entries = new List<SyncedK2ChainEntry>(src.Count);
+            for (int i = 0; i < src.Count; i++)
+            {
+                K2ChainEntry e = src[i];
+                entries.Add(new SyncedK2ChainEntry(e.EntryId, e.Card.Id, e.IsPlayerChosen));
+            }
+
+            return new SyncedK2ChainMessage(playerId, entries);
+        }
+
         public void TickBots(RoomSession session, float dt)
         {
             if (session != null)

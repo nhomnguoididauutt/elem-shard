@@ -500,6 +500,37 @@ namespace Arena.Tests.EditMode
             Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkillAfterReconnect(dupChain, secondFireId, out CardDefinition reconFallback, out uint reconFallbackId));
             Assert.AreEqual("K2_QUAKE", reconFallback.Id);
             Assert.AreEqual(dupChain.Entries[1].EntryId, reconFallbackId);
+
+            // 6. Only random counter-bonus card(s) remain (all IsPlayerChosen == false):
+            // Current behavior falls back to the last remaining bonus entry (does not return empty).
+            var bonusOnly = new K2ChainState();
+            bonusOnly.Append(iceNeedle, isPlayerChosen: false);
+            bonusOnly.Append(quake, isPlayerChosen: false);
+            Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(bonusOnly, out CardDefinition bonusFallback, out uint bonusFallbackId));
+            Assert.AreEqual("K2_QUAKE", bonusFallback.Id);
+            Assert.AreEqual(bonusOnly.Entries[1].EntryId, bonusFallbackId);
+
+            // 7. K2ChainSyncCodec roundtrip preserves EntryId, IsPlayerChosen, CardId, and exact order.
+            var ownerId = PlayerId.NewId();
+            var syncedMsg = new SyncedK2ChainMessage(ownerId, new[]
+            {
+                new SyncedK2ChainEntry(11u, "K2_ICE_NEEDLE", true),
+                new SyncedK2ChainEntry(12u, "K2_QUAKE", false),
+                new SyncedK2ChainEntry(19u, "K2_FIREBALL", true)
+            });
+            byte[] encoded = K2ChainSyncCodec.Encode(syncedMsg);
+            Assert.IsTrue(K2ChainSyncCodec.TryDecode(encoded, out SyncedK2ChainMessage decoded));
+            Assert.AreEqual(ownerId, decoded.OwnerPlayerId);
+            Assert.AreEqual(3, decoded.Entries.Count);
+            Assert.AreEqual(11u, decoded.Entries[0].EntryId);
+            Assert.AreEqual("K2_ICE_NEEDLE", decoded.Entries[0].CardId);
+            Assert.IsTrue(decoded.Entries[0].IsPlayerChosen);
+            Assert.AreEqual(12u, decoded.Entries[1].EntryId);
+            Assert.AreEqual("K2_QUAKE", decoded.Entries[1].CardId);
+            Assert.IsFalse(decoded.Entries[1].IsPlayerChosen);
+            Assert.AreEqual(19u, decoded.Entries[2].EntryId);
+            Assert.AreEqual("K2_FIREBALL", decoded.Entries[2].CardId);
+            Assert.IsTrue(decoded.Entries[2].IsPlayerChosen);
         }
 
         [Test]

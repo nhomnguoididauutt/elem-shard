@@ -745,6 +745,83 @@ namespace Arena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator K2ChainSync_HostToClient_AfterReconnect_PreservesEntryIdIsPlayerChosenAndOrder()
+        {
+            const ushort port = 7864;
+            LanNetworkRuntime host = CreateRuntime("HostK2Sync", out GameObject hostGo);
+            LanNetworkRuntime client = CreateRuntime("ClientK2Sync", out GameObject clientGo);
+            try
+            {
+                var hostId = PlayerId.NewId();
+                var clientId = PlayerId.NewId();
+                Assert.IsTrue(host.StartHost(hostId, "HostK2", "K2SyncRoom", 7, string.Empty, port, enableBroadcast: false));
+                Assert.IsTrue(host.ConfigureBots(1, autoFillEmptySlots: false));
+                Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+                Assert.IsTrue(client.StartClient(clientId, "ClientK2", ep));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected, "Client must connect to Host.");
+
+                client.ToggleLocalReady();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(host.StartMatch(), "Host must start match.");
+
+                float waitPlaying = 0f;
+                while (waitPlaying < 6f && host.HostSession.State != RoomState.Playing)
+                {
+                    waitPlaying += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.AreEqual(RoomState.Playing, host.HostSession.State);
+
+                // Seed Client's authoritative K2Chain on Host: [primary (chosen), counter bonus (not chosen), second pick (chosen)].
+                Assert.IsTrue(host.Simulation.Combat.TryGetCombatant(clientId, out CombatantState clientCombatant));
+                clientCombatant.K2Chain.ClearAndSet(
+                    CardCatalog.GetById("K2_ICE_NEEDLE"),
+                    CardCatalog.GetById("K2_QUAKE"));
+                clientCombatant.K2Chain.Append(CardCatalog.GetById("K2_FIREBALL"), isPlayerChosen: true);
+
+                uint e0 = clientCombatant.K2Chain.Entries[0].EntryId;
+                uint e1 = clientCombatant.K2Chain.Entries[1].EntryId;
+                uint e2 = clientCombatant.K2Chain.Entries[2].EntryId;
+
+                // Disconnect and reconnect Client over real UDP.
+                string savedToken = client.SavedReconnectToken;
+                Assert.IsFalse(string.IsNullOrEmpty(savedToken));
+                client.StopSession();
+                yield return new WaitForSecondsRealtime(0.25f);
+
+                Assert.IsTrue(client.StartClient(clientId, "ClientK2", ep, reconnectToken: savedToken));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected, "Client must reconnect to Host.");
+
+                float wait = 0f;
+                while (wait < 3f && client.LocalSyncedK2Chain.Count < 3)
+                {
+                    wait += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                Assert.AreEqual(3, client.LocalSyncedK2Chain.Count, "Client must receive all 3 K2Chain entries after reconnect.");
+                Assert.AreEqual(e0, client.LocalSyncedK2Chain[0].EntryId);
+                Assert.AreEqual("K2_ICE_NEEDLE", client.LocalSyncedK2Chain[0].CardId);
+                Assert.IsTrue(client.LocalSyncedK2Chain[0].IsPlayerChosen);
+
+                Assert.AreEqual(e1, client.LocalSyncedK2Chain[1].EntryId);
+                Assert.AreEqual("K2_QUAKE", client.LocalSyncedK2Chain[1].CardId);
+                Assert.IsFalse(client.LocalSyncedK2Chain[1].IsPlayerChosen);
+
+                Assert.AreEqual(e2, client.LocalSyncedK2Chain[2].EntryId);
+                Assert.AreEqual("K2_FIREBALL", client.LocalSyncedK2Chain[2].CardId);
+                Assert.IsTrue(client.LocalSyncedK2Chain[2].IsPlayerChosen);
+            }
+            finally
+            {
+                CleanupRuntime(ref client, ref clientGo);
+                CleanupRuntime(ref host, ref hostGo);
+            }
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;
