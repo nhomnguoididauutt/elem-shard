@@ -814,6 +814,48 @@ namespace Arena.Tests.PlayMode
                 Assert.AreEqual(e2, client.LocalSyncedK2Chain[2].EntryId);
                 Assert.AreEqual("K2_FIREBALL", client.LocalSyncedK2Chain[2].CardId);
                 Assert.IsTrue(client.LocalSyncedK2Chain[2].IsPlayerChosen);
+
+                // Verify unchanged ticks do NOT resend K2ChainSync redundantly.
+                int sentAfterReconnect = host.K2ChainSyncMessagesSent;
+                yield return new WaitForSecondsRealtime(0.45f);
+                Assert.AreEqual(sentAfterReconnect, host.K2ChainSyncMessagesSent, "Unchanged K2Chain must not be resent every tick.");
+
+                // Seed a 70-entry long chain, reconnect over UDP (fragmented reliable), and verify all 70 entries arrive intact.
+                clientCombatant.K2Chain.ClearAll();
+                for (int i = 0; i < 70; i++)
+                {
+                    clientCombatant.K2Chain.Append(
+                        CardCatalog.GetById(i % 2 == 0 ? "K2_FIREBALL" : "K2_QUAKE"),
+                        isPlayerChosen: i != 1);
+                }
+                uint lastLongEntryId = clientCombatant.K2Chain.Entries[69].EntryId;
+
+                client.StopSession();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(client.StartClient(clientId, "ClientK2", ep, reconnectToken: savedToken));
+                yield return WaitUntilConnected(client, 5f);
+
+                float wait70 = 0f;
+                while (wait70 < 4f && client.LocalSyncedK2Chain.Count < 70)
+                {
+                    wait70 += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                Assert.AreEqual(70, client.LocalSyncedK2Chain.Count, "70-entry K2Chain must sync intact after UDP reconnect.");
+                Assert.AreEqual(lastLongEntryId, client.LocalSyncedK2Chain[69].EntryId);
+                Assert.IsFalse(client.LocalSyncedK2Chain[1].IsPlayerChosen);
+
+                // Reset chain to empty on Host -> Client must receive empty chain (Count == 0).
+                clientCombatant.K2Chain.ClearAll();
+                float waitEmpty = 0f;
+                while (waitEmpty < 3f && client.LocalSyncedK2Chain.Count > 0)
+                {
+                    waitEmpty += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                Assert.AreEqual(0, client.LocalSyncedK2Chain.Count, "Resetting K2Chain on Host must sync empty chain to Client.");
             }
             finally
             {

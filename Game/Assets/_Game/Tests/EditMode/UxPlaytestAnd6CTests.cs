@@ -531,6 +531,34 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(19u, decoded.Entries[2].EntryId);
             Assert.AreEqual("K2_FIREBALL", decoded.Entries[2].CardId);
             Assert.IsTrue(decoded.Entries[2].IsPlayerChosen);
+
+            // 8. Long chain packet size & roundtrip (70 entries, 120 entries, and empty 0 entries).
+            var list70 = new List<SyncedK2ChainEntry>(70);
+            for (int i = 0; i < 70; i++)
+            {
+                list70.Add(new SyncedK2ChainEntry((uint)(i + 1), i % 3 == 0 ? "K2_FIREBALL" : "K2_QUAKE", i != 1));
+            }
+            byte[] bytes70 = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, list70));
+            Assert.IsTrue(K2ChainSyncCodec.TryDecode(bytes70, out SyncedK2ChainMessage dec70));
+            Assert.AreEqual(70, dec70.Entries.Count);
+            Assert.AreEqual(70u, dec70.Entries[69].EntryId);
+            Assert.IsFalse(dec70.Entries[1].IsPlayerChosen);
+
+            var list120 = new List<SyncedK2ChainEntry>(120);
+            for (int i = 0; i < 120; i++)
+            {
+                list120.Add(new SyncedK2ChainEntry((uint)(i + 100), "K2_LIGHTNING_BOLT", i % 5 != 0));
+            }
+            byte[] bytes120 = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, list120));
+            Assert.IsTrue(K2ChainSyncCodec.TryDecode(bytes120, out SyncedK2ChainMessage dec120));
+            Assert.AreEqual(120, dec120.Entries.Count);
+            Assert.AreEqual(219u, dec120.Entries[119].EntryId);
+
+            byte[] bytesEmpty = K2ChainSyncCodec.Encode(new SyncedK2ChainMessage(ownerId, Array.Empty<SyncedK2ChainEntry>()));
+            Assert.IsTrue(K2ChainSyncCodec.TryDecode(bytesEmpty, out SyncedK2ChainMessage decEmpty));
+            Assert.AreEqual(0, decEmpty.Entries.Count);
+
+            TestContext.Out.WriteLine($"[K2ChainSyncCodec] 0_entries={bytesEmpty.Length}B | 70_entries={bytes70.Length}B | 120_entries={bytes120.Length}B");
         }
 
         [Test]

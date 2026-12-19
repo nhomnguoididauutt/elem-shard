@@ -62,6 +62,7 @@ namespace Arena.Networking.Unity
         private readonly List<ExpOrbRecord> _localExpOrbs = new List<ExpOrbRecord>(64);
         private readonly List<SyncedHeartState> _localPrivateHearts = new List<SyncedHeartState>(8);
         private readonly List<SyncedK2ChainEntry> _localSyncedK2Chain = new List<SyncedK2ChainEntry>(16);
+        private readonly Dictionary<ulong, ulong> _lastSentK2ChainHash = new Dictionary<ulong, ulong>(8);
         private readonly Dictionary<uint, ExpOrbRecord> _sentOrbSnapshot = new Dictionary<uint, ExpOrbRecord>(200);
         private readonly List<uint> _deltaRemovedBuffer = new List<uint>(16);
         private readonly List<ExpOrbRecord> _deltaAddedBuffer = new List<ExpOrbRecord>(16);
@@ -122,6 +123,7 @@ namespace Arena.Networking.Unity
         public IReadOnlyList<ExpOrbRecord> LocalExpOrbs => _localExpOrbs;
         public IReadOnlyList<SyncedHeartState> LocalPrivateHearts => _localPrivateHearts;
         public IReadOnlyList<SyncedK2ChainEntry> LocalSyncedK2Chain => _localSyncedK2Chain;
+        public int K2ChainSyncMessagesSent { get; private set; }
         public IReadOnlyList<SyncedProjectileState> ClientSyncedProjectiles => _projectileAssembler.ActiveProjectiles;
         public int LastFullExpSyncOrbCount { get; private set; }
         public string LastDevMessage { get; private set; } = string.Empty;
@@ -552,6 +554,8 @@ namespace Arena.Networking.Unity
             _localExpOrbs.Clear();
             _localPrivateHearts.Clear();
             _localSyncedK2Chain.Clear();
+            _lastSentK2ChainHash.Clear();
+            K2ChainSyncMessagesSent = 0;
             HasWorldProps = false;
             LatestWorldProps = default;
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
@@ -733,6 +737,8 @@ namespace Arena.Networking.Unity
             _localExpOrbs.Clear();
             _localPrivateHearts.Clear();
             _localSyncedK2Chain.Clear();
+            _lastSentK2ChainHash.Clear();
+            K2ChainSyncMessagesSent = 0;
             _sentOrbSnapshot.Clear();
             _projectileAssembler.Reset();
             _projectileTickSeq = 0u;
@@ -837,6 +843,8 @@ namespace Arena.Networking.Unity
                         _localExpOrbs.Clear();
                         _localPrivateHearts.Clear();
             _localSyncedK2Chain.Clear();
+            _lastSentK2ChainHash.Clear();
+            K2ChainSyncMessagesSent = 0;
                         _sentOrbSnapshot.Clear();
                         HasWorldProps = false;
                         LatestWorldProps = default;
@@ -1107,6 +1115,20 @@ namespace Arena.Networking.Unity
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
             _networkManager.CustomMessagingManager.SendNamedMessageToAll(RoomSnapshotMessageName, writer, delivery);
+            PublishChangedK2Chains();
+        }
+
+        private void PublishChangedK2Chains()
+        {
+            IReadOnlyList<ulong> clientIds = _networkManager.ConnectedClientsIds;
+            for (int i = 0; i < clientIds.Count; i++)
+            {
+                ulong cid = clientIds[i];
+                if (cid != NetworkManager.ServerClientId && _bridge.TryGetPlayerId(cid, out PlayerId ownerId))
+                {
+                    SendK2ChainToClient(cid, ownerId, forceSend: false);
+                }
+            }
         }
 
         public void PublishHostProjectileBatch()
@@ -1512,6 +1534,8 @@ namespace Arena.Networking.Unity
             SyncedPrivateHeartsMessage hostMsg = _simulation.BuildPrivateHeartsForPlayer(LocalPlayerId);
             _localPrivateHearts.Clear();
             _localSyncedK2Chain.Clear();
+            _lastSentK2ChainHash.Clear();
+            K2ChainSyncMessagesSent = 0;
             for (int i = 0; i < hostMsg.Hearts.Count; i++)
             {
                 _localPrivateHearts.Add(hostMsg.Hearts[i]);
@@ -1526,7 +1550,7 @@ namespace Arena.Networking.Unity
             {
                 if (specificClientId.Value != NetworkManager.ServerClientId)
                 {
-                    SendPrivateHeartsToClient(specificClientId.Value);
+                    SendPrivateHeartsToClient(specificClientId.Value, forceK2Sync: true);
                 }
 
                 return;
@@ -1538,12 +1562,12 @@ namespace Arena.Networking.Unity
                 ulong cid = clientIds[i];
                 if (cid != NetworkManager.ServerClientId)
                 {
-                    SendPrivateHeartsToClient(cid);
+                    SendPrivateHeartsToClient(cid, forceK2Sync: false);
                 }
             }
         }
 
-        private void SendPrivateHeartsToClient(ulong clientId)
+        private void SendPrivateHeartsToClient(ulong clientId, bool forceK2Sync)
         {
             if (!_bridge.TryGetPlayerId(clientId, out PlayerId ownerId))
             {
@@ -1555,16 +1579,49 @@ namespace Arena.Networking.Unity
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
             _networkManager.CustomMessagingManager.SendNamedMessage(PrivateHeartsMessageName, clientId, writer, NetworkDelivery.ReliableSequenced);
-            SendK2ChainToClient(clientId, ownerId);
+            SendK2ChainToClient(clientId, ownerId, forceK2Sync);
         }
 
-        private void SendK2ChainToClient(ulong clientId, PlayerId ownerId)
+        private void SendK2ChainToClient(ulong clientId, PlayerId ownerId, bool forceSend)
         {
             SyncedK2ChainMessage msg = _simulation.BuildK2ChainForPlayer(ownerId);
+            ulong hash = ComputeK2ChainHash(msg);
+            if (!forceSend && _lastSentK2ChainHash.TryGetValue(clientId, out ulong prevHash) && prevHash == hash)
+            {
+                return;
+            }
+
+            _lastSentK2ChainHash[clientId] = hash;
             byte[] payload = K2ChainSyncCodec.Encode(msg);
+            NetworkDelivery delivery = payload.Length > 1000
+                ? NetworkDelivery.ReliableFragmentedSequenced
+                : NetworkDelivery.ReliableSequenced;
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
-            _networkManager.CustomMessagingManager.SendNamedMessage(K2ChainSyncMessageName, clientId, writer, NetworkDelivery.ReliableSequenced);
+            _networkManager.CustomMessagingManager.SendNamedMessage(K2ChainSyncMessageName, clientId, writer, delivery);
+            K2ChainSyncMessagesSent++;
+        }
+
+        private static ulong ComputeK2ChainHash(SyncedK2ChainMessage msg)
+        {
+            const ulong fnvOffset = 14695981039346656037ul;
+            const ulong fnvPrime = 1099511628211ul;
+            ulong hash = fnvOffset;
+            int count = msg?.Entries != null ? msg.Entries.Count : 0;
+            hash = (hash ^ (uint)count) * fnvPrime;
+            for (int i = 0; i < count; i++)
+            {
+                SyncedK2ChainEntry e = msg.Entries[i];
+                hash = (hash ^ e.EntryId) * fnvPrime;
+                hash = (hash ^ (e.IsPlayerChosen ? 1ul : 0ul)) * fnvPrime;
+                string id = e.CardId ?? string.Empty;
+                for (int c = 0; c < id.Length; c++)
+                {
+                    hash = (hash ^ id[c]) * fnvPrime;
+                }
+            }
+
+            return hash;
         }
 
         private void HandleClientK2ChainSync(ulong senderClientId, FastBufferReader reader)
