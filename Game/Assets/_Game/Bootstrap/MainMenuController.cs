@@ -148,7 +148,7 @@ namespace Arena.Bootstrap
             for (int i = 0; i < count; i++)
             {
                 Color32 p = _webcamPixelBuffer[i];
-                _webcamLumaBuffer[i] = (byte)((p.r * 77 + p.g * 150 + p.b * 29) >> 8);
+                _webcamLumaBuffer[i] = QrMatrixDecoder.RgbToLuma(p.r, p.g, p.b);
             }
 
             if (_cameraGate.ProcessGrayscaleFrame(_webcamLumaBuffer, w, h, LanNetworkRuntime.ProtocolVersion, out RoomQrParseResult parsed))

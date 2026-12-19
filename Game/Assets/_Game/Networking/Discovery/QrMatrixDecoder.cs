@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 
 namespace Arena.Networking
@@ -6,6 +7,20 @@ namespace Arena.Networking
     // Pure-C# ISO/IEC 18004 Byte-mode QR decoder (ECC Level L, Versions 1..6) matching QrMatrixEncoder.
     public static class QrMatrixDecoder
     {
+        private readonly struct FinderCenter
+        {
+            public readonly float X;
+            public readonly float Y;
+            public readonly float ModuleSize;
+
+            public FinderCenter(float x, float y, float moduleSize)
+            {
+                X = x;
+                Y = y;
+                ModuleSize = moduleSize;
+            }
+        }
+
         private static readonly int[] DataCodewordsByVersion = { 0, 19, 34, 55, 80, 108, 136 };
         private static readonly int[] EccCodewordsByVersion = { 0, 7, 10, 15, 20, 26, 18 };
         private static readonly int[][] AlignmentCoordsByVersion =
@@ -18,6 +33,20 @@ namespace Arena.Networking
             new[] { 6, 30 },
             new[] { 6, 34 }
         };
+
+        public static byte RgbToLuma(byte r, byte g, byte b) => (byte)(((r * 77) + (g * 150) + (b * 29)) >> 8);
+
+        public static void ConvertRgbaToGrayscale(byte[] rgba, int pixelCount, byte[] destLuma)
+        {
+            if (rgba == null) throw new ArgumentNullException(nameof(rgba));
+            if (destLuma == null) throw new ArgumentNullException(nameof(destLuma));
+            int count = Math.Min(pixelCount, Math.Min(rgba.Length / 4, destLuma.Length));
+            for (int i = 0; i < count; i++)
+            {
+                int o = i * 4;
+                destLuma[i] = RgbToLuma(rgba[o], rgba[o + 1], rgba[o + 2]);
+            }
+        }
 
         public static byte[] RenderToGrayscale(bool[,] modules, int pixelsPerModule, int quietModules, out int width, out int height)
         {
@@ -68,12 +97,297 @@ namespace Arena.Networking
                 if (v > maxL) maxL = v;
             }
 
-            if (maxL - minL < 24)
+            if (maxL - minL < 20)
             {
                 return false;
             }
 
-            int threshold = (minL + maxL) / 2;
+            int globalThreshold = (minL + maxL) / 2;
+
+            // Path 1: Finder-pattern 1:1:3:1:1 locator (handles off-center QR in wide frames & dark UI clutter).
+            if (TryDecodeViaFinderLocator(luma, width, height, globalThreshold, out text))
+            {
+                return true;
+            }
+
+            // Path 2: Clean dark bounding-box fallback (for tightly cropped QR textures).
+            return TryDecodeViaBoundingBox(luma, width, height, globalThreshold, out text);
+        }
+
+        private static bool TryDecodeViaFinderLocator(byte[] luma, int width, int height, int threshold, out string text)
+        {
+            text = string.Empty;
+            List<FinderCenter> centers = LocateFinderCenters(luma, width, height, threshold);
+            if (centers.Count < 3)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < centers.Count; i++)
+            {
+                for (int j = i + 1; j < centers.Count; j++)
+                {
+                    for (int k = j + 1; k < centers.Count; k++)
+                    {
+                        if (TrySampleFromThreeFinders(luma, width, height, centers[i], centers[j], centers[k], out text))
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static List<FinderCenter> LocateFinderCenters(byte[] luma, int width, int height, int threshold)
+        {
+            var raw = new List<FinderCenter>();
+            int rowStep = height > 240 ? 2 : 1;
+
+            for (int y = 0; y < height; y += rowStep)
+            {
+                int rowOffset = y * width;
+                int x = 0;
+                while (x < width)
+                {
+                    while (x < width && luma[rowOffset + x] >= threshold) x++;
+                    if (x >= width) break;
+                    int x0 = x;
+                    while (x < width && luma[rowOffset + x] < threshold) x++;
+                    int r0 = x - x0;
+                    int x1 = x;
+                    while (x < width && luma[rowOffset + x] >= threshold) x++;
+                    int r1 = x - x1;
+                    int x2 = x;
+                    while (x < width && luma[rowOffset + x] < threshold) x++;
+                    int r2 = x - x2;
+                    int x3 = x;
+                    while (x < width && luma[rowOffset + x] >= threshold) x++;
+                    int r3 = x - x3;
+                    int x4 = x;
+                    while (x < width && luma[rowOffset + x] < threshold) x++;
+                    int r4 = x - x4;
+
+                    if (r0 > 0 && r1 > 0 && r2 > 0 && r3 > 0 && r4 > 0 && IsFinderRatio(r0, r1, r2, r3, r4))
+                    {
+                        float cx = x0 + ((r0 + r1 + r2 + r3 + r4) * 0.5f);
+                        float modH = (r0 + r1 + r2 + r3 + r4) / 7f;
+                        if (VerifyVerticalFinder(luma, width, height, (int)Math.Round(cx), y, threshold, out float cy, out float modV))
+                        {
+                            raw.Add(new FinderCenter(cx, cy, (modH + modV) * 0.5f));
+                        }
+                    }
+
+                    // Advance back to x2 so overlapping runs are not skipped.
+                    x = Math.Max(x0 + 1, x2);
+                }
+            }
+
+            // Cluster nearby detections into distinct finder centers.
+            var clustered = new List<FinderCenter>();
+            var counts = new List<int>();
+            for (int i = 0; i < raw.Count; i++)
+            {
+                FinderCenter c = raw[i];
+                bool merged = false;
+                for (int j = 0; j < clustered.Count; j++)
+                {
+                    float dx = c.X - clustered[j].X;
+                    float dy = c.Y - clustered[j].Y;
+                    float mergeDist = Math.Max(8f, clustered[j].ModuleSize * 4f);
+                    if ((dx * dx) + (dy * dy) <= mergeDist * mergeDist)
+                    {
+                        int n = counts[j];
+                        clustered[j] = new FinderCenter(
+                            ((clustered[j].X * n) + c.X) / (n + 1),
+                            ((clustered[j].Y * n) + c.Y) / (n + 1),
+                            ((clustered[j].ModuleSize * n) + c.ModuleSize) / (n + 1));
+                        counts[j] = n + 1;
+                        merged = true;
+                        break;
+                    }
+                }
+
+                if (!merged && clustered.Count < 16)
+                {
+                    clustered.Add(c);
+                    counts.Add(1);
+                }
+            }
+
+            return clustered;
+        }
+
+        private static bool IsFinderRatio(int r0, int r1, int r2, int r3, int r4)
+        {
+            int total = r0 + r1 + r2 + r3 + r4;
+            if (total < 7) return false;
+            float unit = total / 7f;
+            float tol = unit * 0.55f;
+            return Math.Abs(r0 - unit) <= tol &&
+                   Math.Abs(r1 - unit) <= tol &&
+                   Math.Abs(r2 - (3f * unit)) <= (tol * 1.5f) &&
+                   Math.Abs(r3 - unit) <= tol &&
+                   Math.Abs(r4 - unit) <= tol;
+        }
+
+        private static bool VerifyVerticalFinder(byte[] luma, int width, int height, int cx, int y, int threshold, out float cy, out float modSize)
+        {
+            cy = y;
+            modSize = 0f;
+            if (cx < 0 || cx >= width || y < 0 || y >= height) return false;
+            if (luma[(y * width) + cx] >= threshold) return false;
+
+            int top = y;
+            while (top > 0 && luma[((top - 1) * width) + cx] < threshold) top--;
+            int bot = y;
+            while (bot + 1 < height && luma[((bot + 1) * width) + cx] < threshold) bot++;
+            int r2 = bot - top + 1;
+
+            int t1 = top - 1;
+            while (t1 >= 0 && luma[(t1 * width) + cx] >= threshold) t1--;
+            int r1 = top - 1 - t1;
+
+            int t0 = t1;
+            while (t0 >= 0 && luma[(t0 * width) + cx] < threshold) t0--;
+            int r0 = t1 - t0;
+
+            int b3 = bot + 1;
+            while (b3 < height && luma[(b3 * width) + cx] >= threshold) b3++;
+            int r3 = b3 - (bot + 1);
+
+            int b4 = b3;
+            while (b4 < height && luma[(b4 * width) + cx] < threshold) b4++;
+            int r4 = b4 - b3;
+
+            if (r0 <= 0 || r1 <= 0 || r2 <= 0 || r3 <= 0 || r4 <= 0 || !IsFinderRatio(r0, r1, r2, r3, r4))
+            {
+                return false;
+            }
+
+            cy = (top + bot) * 0.5f;
+            modSize = (r0 + r1 + r2 + r3 + r4) / 7f;
+            return true;
+        }
+
+        private static bool TrySampleFromThreeFinders(byte[] luma, int width, int height, FinderCenter a, FinderCenter b, FinderCenter c, out string text)
+        {
+            text = string.Empty;
+            float dab = Dist(a, b);
+            float dbc = Dist(b, c);
+            float dca = Dist(c, a);
+
+            FinderCenter tl;
+            FinderCenter p1;
+            FinderCenter p2;
+            float leg1;
+            float leg2;
+            float hyp;
+
+            if (dbc >= dab && dbc >= dca)
+            {
+                tl = a; p1 = b; p2 = c; leg1 = dab; leg2 = dca; hyp = dbc;
+            }
+            else if (dca >= dab && dca >= dbc)
+            {
+                tl = b; p1 = a; p2 = c; leg1 = dab; leg2 = dbc; hyp = dca;
+            }
+            else
+            {
+                tl = c; p1 = a; p2 = b; leg1 = dca; leg2 = dbc; hyp = dab;
+            }
+
+            if (leg1 < 14f || leg2 < 14f) return false;
+            float avgLeg = (leg1 + leg2) * 0.5f;
+            if (Math.Abs(leg1 - leg2) > avgLeg * 0.18f) return false;
+            if (Math.Abs(hyp - (avgLeg * 1.4142135f)) > avgLeg * 0.18f) return false;
+
+            // Orient TR and BL using 2D cross product (screen Y grows downward: (TR-TL) x (BL-TL) > 0).
+            float cross = ((p1.X - tl.X) * (p2.Y - tl.Y)) - ((p1.Y - tl.Y) * (p2.X - tl.X));
+            FinderCenter tr = cross > 0f ? p1 : p2;
+            FinderCenter bl = cross > 0f ? p2 : p1;
+
+            float estMod = (tl.ModuleSize + tr.ModuleSize + bl.ModuleSize) / 3f;
+            if (estMod < 0.8f) return false;
+
+            int estSize = (int)Math.Round((avgLeg / estMod) + 7f);
+            for (int version = 1; version <= 6; version++)
+            {
+                int size = (version * 4) + 17;
+                if (Math.Abs(size - estSize) > 3) continue;
+
+                float span = size - 7f;
+                float vxX = (tr.X - tl.X) / span;
+                float vxY = (tr.Y - tl.Y) / span;
+                float vyX = (bl.X - tl.X) / span;
+                float vyY = (bl.Y - tl.Y) / span;
+
+                // Compute local dark/light threshold from the 3 finder patterns (immune to global lighting/UI clutter).
+                int localThreshold = ComputeLocalThreshold(luma, width, height, tl, tr, bl, vxX, vxY, vyX, vyY);
+                var modules = new bool[size, size];
+                for (int r = 0; r < size; r++)
+                {
+                    float dr = r - 3.5f;
+                    for (int col = 0; col < size; col++)
+                    {
+                        float dc = col - 3.5f;
+                        int px = (int)Math.Round(tl.X + (dc * vxX) + (dr * vyX));
+                        int py = (int)Math.Round(tl.Y + (dc * vxY) + (dr * vyY));
+                        if (px < 0 || px >= width || py < 0 || py >= height)
+                        {
+                            modules[r, col] = false;
+                        }
+                        else
+                        {
+                            modules[r, col] = luma[(py * width) + px] < localThreshold;
+                        }
+                    }
+                }
+
+                if (TryDecodeMatrix(modules, out text))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        private static int ComputeLocalThreshold(byte[] luma, int width, int height, FinderCenter tl, FinderCenter tr, FinderCenter bl, float vxX, float vxY, float vyX, float vyY)
+        {
+            int minL = 255;
+            int maxL = 0;
+            FinderCenter[] pts = { tl, tr, bl };
+            for (int i = 0; i < pts.Length; i++)
+            {
+                for (int dy = -2; dy <= 2; dy++)
+                {
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        int px = (int)Math.Round(pts[i].X + (dx * vxX) + (dy * vyX));
+                        int py = (int)Math.Round(pts[i].Y + (dx * vxY) + (dy * vyY));
+                        if (px < 0 || px >= width || py < 0 || py >= height) continue;
+                        byte v = luma[(py * width) + px];
+                        if (v < minL) minL = v;
+                        if (v > maxL) maxL = v;
+                    }
+                }
+            }
+
+            return (minL + maxL) / 2;
+        }
+
+        private static float Dist(FinderCenter a, FinderCenter b)
+        {
+            float dx = a.X - b.X;
+            float dy = a.Y - b.Y;
+            return (float)Math.Sqrt((dx * dx) + (dy * dy));
+        }
+
+        private static bool TryDecodeViaBoundingBox(byte[] luma, int width, int height, int threshold, out string text)
+        {
+            text = string.Empty;
             int minX = width;
             int maxX = -1;
             int minY = height;
@@ -94,17 +408,10 @@ namespace Arena.Networking
                 }
             }
 
-            if (maxX <= minX || maxY <= minY)
-            {
-                return false;
-            }
-
+            if (maxX <= minX || maxY <= minY) return false;
             int boxW = maxX - minX + 1;
             int boxH = maxY - minY + 1;
-            if (boxW < 21 || boxH < 21)
-            {
-                return false;
-            }
+            if (boxW < 21 || boxH < 21) return false;
 
             for (int version = 1; version <= 6; version++)
             {
@@ -175,7 +482,6 @@ namespace Arena.Networking
             int eccLen = EccCodewordsByVersion[version];
             int totalBytes = version == 6 ? dataLen + (eccLen * 2) : dataLen + eccLen;
 
-            // Mask 0 is used by QrMatrixEncoder: (row + col) % 2 == 0.
             byte[] rawBytes = ReadDataBytes(modules, reserved, size, totalBytes);
             byte[] dataCw = version == 6
                 ? DeinterleaveVersion6(rawBytes, dataLen)

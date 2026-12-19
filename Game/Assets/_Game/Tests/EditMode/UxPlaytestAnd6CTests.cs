@@ -446,5 +446,111 @@ namespace Arena.Tests.EditMode
             Assert.IsTrue(K2AimPreviewModel.ShouldSuppressBasicAttack(true));
             Assert.IsFalse(K2AimPreviewModel.ShouldSuppressBasicAttack(false));
         }
+
+        [Test]
+        public void Milestone6C_QrOfflineCamera_OffCenterWithLobbyClutter_LightingVariants_AndMisdecodeSafety()
+        {
+            var payload = new RoomQrPayload("192.168.1.99", 7777, "lobby-qr-99", "0.1.0", hasPassword: false);
+            string encoded = RoomQrPayloadCodec.Encode(payload);
+            bool[,] matrix = QrMatrixEncoder.Encode(encoded);
+            byte[] qrPatch = QrMatrixDecoder.RenderToGrayscale(matrix, pixelsPerModule: 4, quietModules: 3, out int qw, out int qh);
+
+            // 1. Off-center QR inside a wide 640x480 camera frame with dark lobby UI bars/buttons clutter.
+            const int fw = 640;
+            const int fh = 480;
+            var wideFrame = new byte[fw * fh];
+            for (int i = 0; i < wideFrame.Length; i++) wideFrame[i] = 215;
+
+            // Draw dark header bar, sidebar, and lobby button rectangles (UI clutter).
+            FillRect(wideFrame, fw, fh, 0, 0, fw, 42, 24);
+            FillRect(wideFrame, fw, fh, 16, 60, 140, 380, 32);
+            FillRect(wideFrame, fw, fh, 180, 400, 260, 48, 28);
+
+            // Place QR off-center at (360, 120).
+            BlitPatch(wideFrame, fw, fh, qrPatch, qw, qh, offsetX: 360, offsetY: 120, darkVal: 18, lightVal: 242);
+            Assert.IsTrue(QrMatrixDecoder.TryDecodeGrayscale(wideFrame, fw, fh, out string decodedCluttered),
+                "Finder-pattern locator must decode off-center QR despite dark lobby UI clutter.");
+            Assert.AreEqual(encoded, decodedCluttered);
+
+            // 2. Dim lighting (dark=30, light=110) and bright lighting (dark=125, light=245).
+            var dimFrame = new byte[fw * fh];
+            for (int i = 0; i < dimFrame.Length; i++) dimFrame[i] = 95;
+            BlitPatch(dimFrame, fw, fh, qrPatch, qw, qh, offsetX: 80, offsetY: 200, darkVal: 30, lightVal: 110);
+            Assert.IsTrue(QrMatrixDecoder.TryDecodeGrayscale(dimFrame, fw, fh, out string decodedDim), "Dim lighting QR must decode.");
+            Assert.AreEqual(encoded, decodedDim);
+
+            var brightFrame = new byte[fw * fh];
+            for (int i = 0; i < brightFrame.Length; i++) brightFrame[i] = 230;
+            BlitPatch(brightFrame, fw, fh, qrPatch, qw, qh, offsetX: 290, offsetY: 50, darkVal: 125, lightVal: 245);
+            Assert.IsTrue(QrMatrixDecoder.TryDecodeGrayscale(brightFrame, fw, fh, out string decodedBright), "Bright lighting QR must decode.");
+            Assert.AreEqual(encoded, decodedBright);
+
+            // 3. Real RGBA camera frame -> grayscale conversion -> CameraQrScannerGate.
+            var rgba = new byte[fw * fh * 4];
+            for (int i = 0; i < fw * fh; i++)
+            {
+                byte v = wideFrame[i];
+                int o = i * 4;
+                rgba[o] = v;
+                rgba[o + 1] = v;
+                rgba[o + 2] = v;
+                rgba[o + 3] = 255;
+            }
+
+            var convertedLuma = new byte[fw * fh];
+            QrMatrixDecoder.ConvertRgbaToGrayscale(rgba, fw * fh, convertedLuma);
+            var provider = new FakeCameraProvider { Permission = true, Device = true };
+            var gate = new CameraQrScannerGate(provider);
+            Assert.IsTrue(gate.TryBeginScan(out _));
+            Assert.IsTrue(gate.ProcessGrayscaleFrame(convertedLuma, fw, fh, "0.1.0", out RoomQrParseResult camParsed));
+            Assert.IsTrue(camParsed.Success);
+            Assert.AreEqual("192.168.1.99", camParsed.Payload.IpAddress);
+
+            // 4. Misdecode / wrong-protocol / non-game QR safety: must NEVER succeed or stop scan silently.
+            Assert.IsTrue(gate.TryBeginScan(out _));
+            byte[] wrongVerFrame = QrMatrixDecoder.RenderToGrayscale(
+                QrMatrixEncoder.Encode(RoomQrPayloadCodec.Encode(new RoomQrPayload("192.168.1.99", 7777, "r1", "9.9.9", false))),
+                3, 3, out int ww, out int wh);
+            Assert.IsFalse(gate.ProcessGrayscaleFrame(wrongVerFrame, ww, wh, "0.1.0", out RoomQrParseResult wrongVerRes));
+            Assert.IsFalse(wrongVerRes.Success);
+            Assert.AreEqual(SessionErrorCode.VersionMismatch.ToCodeString(), wrongVerRes.ErrorCode);
+            Assert.IsTrue(gate.IsScanning, "Wrong-version QR must not trigger connect or stop scanning.");
+
+            byte[] nonGameQr = QrMatrixDecoder.RenderToGrayscale(
+                QrMatrixEncoder.Encode("https://example.com/not-a-lan-room"), 3, 3, out int nw, out int nh);
+            Assert.IsFalse(gate.ProcessGrayscaleFrame(nonGameQr, nw, nh, "0.1.0", out RoomQrParseResult nonGameRes));
+            Assert.IsFalse(nonGameRes.Success);
+            Assert.AreEqual(RoomQrPayloadCodec.ErrorQrMalformed, nonGameRes.ErrorCode);
+            Assert.IsTrue(gate.IsScanning);
+        }
+
+        private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
+        {
+            for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)
+            {
+                int row = y * w;
+                for (int x = Math.Max(0, rx); x < Math.Min(w, rx + rw); x++)
+                {
+                    img[row + x] = val;
+                }
+            }
+        }
+
+        private static void BlitPatch(byte[] dst, int dw, int dh, byte[] src, int sw, int sh, int offsetX, int offsetY, byte darkVal, byte lightVal)
+        {
+            for (int y = 0; y < sh; y++)
+            {
+                int dy = offsetY + y;
+                if (dy < 0 || dy >= dh) continue;
+                int dstRow = dy * dw;
+                int srcRow = y * sw;
+                for (int x = 0; x < sw; x++)
+                {
+                    int dx = offsetX + x;
+                    if (dx < 0 || dx >= dw) continue;
+                    dst[dstRow + dx] = src[srcRow + x] < 128 ? darkVal : lightVal;
+                }
+            }
+        }
     }
 }
