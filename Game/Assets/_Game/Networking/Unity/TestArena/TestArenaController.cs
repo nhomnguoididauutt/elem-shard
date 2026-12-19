@@ -980,53 +980,94 @@ namespace Arena.Networking.Unity
 
             if (localSlot.PendingUpgradeCount > 0 && !_runtime.HasActiveLocalCardOffer)
             {
-                float upW = 190f * Mathf.Min(btnScale, 1.25f);
-                float upH = 48f * Mathf.Min(btnScale, 1.25f);
-                GUIContent expContent = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconExp, $"UPGRADE +{localSlot.PendingUpgradeCount} (Tab)");
-                if (GUI.Button(new Rect((virtualWidth - upW) * 0.5f, 16f, upW, upH), expContent, _selectedButtonStyle))
+                float upW = 210f * Mathf.Min(btnScale, 1.25f);
+                float upH = 44f * Mathf.Min(btnScale, 1.25f);
+                var upRect = new Rect((virtualWidth - upW) * 0.5f, 54f, upW, upH);
+                if (GUI.Button(upRect, string.Empty, _selectedButtonStyle))
                 {
                     _runtime.RequestLocalCardOffer();
                 }
+                Texture2D upIcon = ArenaIconRegistry.Get(ArenaIconRegistry.IconExp);
+                float textX = upRect.x + 10f;
+                if (upIcon != null)
+                {
+                    GUI.DrawTexture(new Rect(upRect.x + 10f, upRect.y + 10f, 24f, 24f), upIcon, ScaleMode.ScaleToFit);
+                    textX = upRect.x + 40f;
+                }
+                GUI.Label(new Rect(textX, upRect.y + 10f, upRect.xMax - textX - 8f, 24f), $"NÂNG CẤP +{localSlot.PendingUpgradeCount} (Tab)", _labelStyle);
             }
         }
 
         private void DrawCardOfferOverlay(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
         {
             SyncedCardOfferMessage offer = _runtime.ActiveLocalCardOffer;
-            float panelW = Mathf.Clamp(virtualWidth * 0.72f, 520f, 760f);
-            float panelH = 260f;
-            float px = (virtualWidth - panelW) * 0.5f;
-            float py = Mathf.Max(70f, (virtualHeight - panelH) * 0.42f);
+            int count = offer.Items.Count;
+            if (count <= 0) return;
 
-            GUILayout.BeginArea(new Rect(px, py, panelW, panelH), _panelStyle);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label($"LÊN CẤP — Chọn {offer.PicksRequired - offer.PicksMade} lá (phím 1/2/3)", _titleStyle);
-            if (localSlot.RerollCharges > 0 && GUILayout.Button($"Đổi bài ({localSlot.RerollCharges})", _buttonStyle, GUILayout.Width(130f), GUILayout.Height(34f)))
+            float panelW = Mathf.Clamp(virtualWidth * 0.78f, 620f, 860f);
+            float panelH = 312f;
+            float px = (virtualWidth - panelW) * 0.5f;
+            float py = Mathf.Clamp((virtualHeight - panelH) * 0.44f, 56f, Mathf.Max(56f, virtualHeight - panelH - 56f));
+            var panelRect = new Rect(px, py, panelW, panelH);
+
+            GUI.Box(panelRect, string.Empty, _panelStyle);
+
+            float headerY = py + 12f;
+            float dismissW = 92f;
+            float rerollW = localSlot.RerollCharges > 0 ? 128f : 0f;
+            float titleW = panelW - 36f - dismissW - (rerollW > 0f ? rerollW + 8f : 0f);
+            GUI.Label(new Rect(px + 14f, headerY + 4f, titleW, 28f), $"LÊN CẤP — Chọn {offer.PicksRequired - offer.PicksMade} lá (phím 1/2/3)", _titleStyle);
+
+            float rightCursor = px + panelW - 14f;
+            if (GUI.Button(new Rect(rightCursor - dismissW, headerY, dismissW, 34f), "Để sau", _buttonStyle))
+            {
+                _runtime.DismissLocalCardOffer();
+            }
+            rightCursor -= dismissW + 8f;
+
+            if (localSlot.RerollCharges > 0 && GUI.Button(new Rect(rightCursor - rerollW, headerY, rerollW, 34f), $"Đổi bài ({localSlot.RerollCharges})", _buttonStyle))
             {
                 _runtime.SelectLocalCard(offer.OfferId, -1, isReroll: true);
             }
 
-            if (GUILayout.Button("Để sau", _buttonStyle, GUILayout.Width(96f), GUILayout.Height(34f)))
-            {
-                _runtime.DismissLocalCardOffer();
-            }
-            GUILayout.EndHorizontal();
+            const float padX = 14f;
+            const float gapX = 12f;
+            float cardY = py + 58f;
+            float cardH = panelH - 72f;
+            float cardW = (panelW - (padX * 2f) - (gapX * (count - 1))) / count;
 
-            GUILayout.Space(8f);
-            GUILayout.BeginHorizontal();
-            for (int i = 0; i < offer.Items.Count; i++)
+            for (int i = 0; i < count; i++)
             {
                 SyncedCardOfferItem item = offer.Items[i];
                 CardDefinition card = CardCatalog.GetById(item.CardId);
                 if (card == null) continue;
 
-                string k2Tag = (K2PreviewKind)item.K2Preview switch
+                var cardRect = new Rect(px + padX + (i * (cardW + gapX)), cardY, cardW, cardH);
+                Color prevBg = GUI.backgroundColor;
+                GUI.backgroundColor = card.Rarity switch
                 {
-                    K2PreviewKind.StartChain => "\n[Mở chuỗi K2]",
-                    K2PreviewKind.FuseCompatible => "\n[Dung hợp K2]",
-                    K2PreviewKind.ReplaceOpposing => "\n[THAY CHUỖI K2!]",
-                    _ => string.Empty
+                    CardRarity.Legendary => new Color(0.96f, 0.76f, 0.22f, 1f),
+                    CardRarity.Epic => new Color(0.68f, 0.42f, 0.94f, 1f),
+                    CardRarity.Rare => new Color(0.28f, 0.68f, 0.96f, 1f),
+                    CardRarity.Uncommon => new Color(0.24f, 0.76f, 0.50f, 1f),
+                    _ => new Color(0.38f, 0.44f, 0.56f, 1f)
                 };
+
+                GUI.enabled = !item.AlreadyPicked;
+                GUIStyle cardStyle = card.Rarity == CardRarity.Legendary ? _selectedButtonStyle : _roomButtonStyle;
+                if (GUI.Button(cardRect, string.Empty, cardStyle))
+                {
+                    _runtime.SelectLocalCard(offer.OfferId, i);
+                }
+                GUI.backgroundColor = prevBg;
+
+                Texture2D cardIcon = ArenaIconRegistry.Get(card.Id);
+                if (cardIcon != null)
+                {
+                    GUI.DrawTexture(new Rect(cardRect.x + (cardW - 48f) * 0.5f, cardRect.y + 10f, 48f, 48f), cardIcon, ScaleMode.ScaleToFit);
+                }
+
+                GUI.Label(new Rect(cardRect.x + 8f, cardRect.y + 62f, cardW - 16f, 24f), $"[{i + 1}] {card.DisplayName}", _labelStyle);
 
                 string rarityBadge = card.Rarity switch
                 {
@@ -1036,18 +1077,33 @@ namespace Arena.Networking.Unity
                     CardRarity.Uncommon => "[KHÁ]",
                     _ => "[THƯỜNG]"
                 };
-                string text = $"[{i + 1}] {card.DisplayName}\n{rarityBadge}\n{card.Description}{k2Tag}";
-                GUIContent cardContent = ArenaIconRegistry.BuildContent(card.Id, text);
-                GUI.enabled = !item.AlreadyPicked;
-                GUIStyle cardStyle = card.Rarity == CardRarity.Legendary ? _selectedButtonStyle : _roomButtonStyle;
-                if (GUILayout.Button(cardContent, cardStyle, GUILayout.Height(180f)))
+                Color prevCol = GUI.color;
+                GUI.color = card.Rarity switch
                 {
-                    _runtime.SelectLocalCard(offer.OfferId, i);
+                    CardRarity.Legendary => new Color(1f, 0.88f, 0.28f, 1f),
+                    CardRarity.Epic => new Color(0.84f, 0.64f, 1f, 1f),
+                    CardRarity.Rare => new Color(0.54f, 0.86f, 1f, 1f),
+                    CardRarity.Uncommon => new Color(0.46f, 0.95f, 0.68f, 1f),
+                    _ => new Color(0.85f, 0.90f, 0.96f, 1f)
+                };
+                GUI.Label(new Rect(cardRect.x + 8f, cardRect.y + 88f, cardW - 16f, 22f), rarityBadge, _smallLabelStyle);
+                GUI.color = prevCol;
+
+                GUI.Label(new Rect(cardRect.x + 8f, cardRect.y + 114f, cardW - 16f, cardH - 146f), card.Description, _smallLabelStyle);
+
+                string k2Tag = (K2PreviewKind)item.K2Preview switch
+                {
+                    K2PreviewKind.StartChain => "[Mở chuỗi K2]",
+                    K2PreviewKind.FuseCompatible => "[Dung hợp K2]",
+                    K2PreviewKind.ReplaceOpposing => "[THAY CHUỖI K2!]",
+                    _ => string.Empty
+                };
+                if (!string.IsNullOrEmpty(k2Tag))
+                {
+                    GUI.Label(new Rect(cardRect.x + 8f, cardRect.yMax - 28f, cardW - 16f, 22f), k2Tag, _smallLabelStyle);
                 }
                 GUI.enabled = true;
             }
-            GUILayout.EndHorizontal();
-            GUILayout.EndArea();
         }
 
         private void DrawEdgeDirectionalIndicators(float virtualWidth, float virtualHeight, RoomSnapshotMessage snap, SyncedSlotState localSlot)
