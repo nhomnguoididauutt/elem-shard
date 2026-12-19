@@ -163,5 +163,40 @@ namespace Arena.Tests.EditMode
             // Base 150 * (1 + 0.30 reincarnator) = 195.0
             Assert.AreEqual(195f, hero.MaxHp, 0.05f);
         }
+
+        [Test]
+        public void Boundary_100kOffersThroughCardDrawEngine_ProducesDistinctCardsAndMatchesWeights()
+        {
+            CharacterDefinition def = CharacterCatalog.GetOrDefault("NV01", _logger, out _);
+            var hero = new CombatantState(new EntityId(1), PlayerId.NewId(), 0, "MonteCarlo", def, 0f, 0f);
+            var rarityCounts = new int[5];
+            int totalCardsDrawn = 0;
+
+            // 34,000 3-card offers = 102,000 real cards drawn through CardDrawEngine.TryCreateOffer.
+            const int totalOffers = 34000;
+            for (int i = 0; i < totalOffers; i++)
+            {
+                hero.PendingUpgradeCount = 1;
+                hero.ActiveCardOffer = null;
+                hero.DrawsWithoutK2 = 0;
+                hero.GuaranteedK2Remaining = 0;
+                Assert.IsTrue(_cards.TryCreateOffer(hero, out CardOffer offer, out string err), err);
+                Assert.AreEqual(3, offer.Items.Count);
+                Assert.AreEqual(3, offer.Items.Select(x => x.Card.Id).Distinct().Count(), "Offer must contain 3 distinct cards.");
+
+                for (int s = 0; s < offer.Items.Count; s++)
+                {
+                    rarityCounts[(int)offer.Items[s].Card.Rarity] += 1;
+                    totalCardsDrawn += 1;
+                }
+            }
+
+            float[] expectedPct = { 45f, 30f, 15f, 8f, 2f };
+            for (int r = 0; r < 5; r++)
+            {
+                float actualPct = (rarityCounts[r] / (float)totalCardsDrawn) * 100f;
+                Assert.AreEqual(expectedPct[r], actualPct, 2.0f, $"Engine rarity {r} drifted: {actualPct:F2}% vs {expectedPct[r]}%");
+            }
+        }
     }
 }

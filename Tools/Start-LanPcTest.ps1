@@ -216,8 +216,8 @@ if ($SmokeTest.IsPresent) {
                         $hJson.slotCount -eq 2 -and
                         $cJson.slotCount -eq 2 -and
                         $hJson.maxPlayers -eq $MaxPlayers -and
-                        $hJson.roomState -eq 'Playing' -and
-                        $cJson.roomState -eq 'Playing' -and
+                        $hJson.roomState -in @('Playing', 'FinalDuel') -and
+                        $cJson.roomState -in @('Playing', 'FinalDuel') -and
                         $hJson.playerId -ne $cJson.playerId) {
                         $ok = $true
                         break
@@ -238,7 +238,7 @@ if ($SmokeTest.IsPresent) {
             throw "SMOKE CYCLE $cycle FAILED after ${elapsedSec}s. Host=$hJson | Client=$cJson"
         }
 
-        Write-Output "[SMOKE CYCLE $cycle PASSED] launchToPlaying=${elapsedSec}s | slots=$($hJson.slotCount)/$($hJson.maxPlayers) | hostChar=$($hJson.characterId) | clientChar=$($cJson.characterId) | hostFps=$($hJson.fps) | clientFps=$($cJson.fps) | clientPing=$($cJson.pingMs)ms"
+        Write-Output "[SMOKE CYCLE $cycle PASSED] state=$($hJson.roomState) | launchToPlaying=${elapsedSec}s | slots=$($hJson.slotCount)/$($hJson.maxPlayers) | hostChar=$($hJson.characterId) | clientChar=$($cJson.characterId) | hostFps=$($hJson.fps) | clientFps=$($cJson.fps) | clientPing=$($cJson.pingMs)ms"
         Start-Sleep -Milliseconds 600
     }
 

@@ -1,7 +1,7 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 21:50:00
-Trạng thái tổng quan: [29/53 Tasks Completed - 55%]
+Cập nhật lần cuối: 2026-12-19 22:10:00
+Trạng thái tổng quan: [39/53 Tasks Completed - 74%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
 > `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
@@ -41,8 +41,8 @@ appandroi/
 │           │   ├── [x] Networking.asmdef
 │           │   ├── [x] Transport/ (NGO 3.3.1 + UnityTransport 6.7.0, LanNetworkRuntime + Timeout 5s, NgoLanSessionBridge, AndroidLanPermissionHelper SDK_INT-aware)
 │           │   ├── [/] Discovery/ (Runtime: UDP Subnet+Broadcast 1Hz + MulticastLock + Host IPv4 + 1-Tap Join | Pending Phase 2: QR Entry)
-│           │   ├── [/] Commands/ (Runtime: MoveInput + JoinPayload done | DTO+Guard only chờ Module 4: TriggerK2Rpc, CardRpc)
-│           │   ├── [/] Snapshots/ (Runtime: RoomSnapshot + SessionToken done | Chờ Module 3-5: WorldSnapshot/FullReconnectSnapshot kèm lastProcessedInputSeq & lastProcessedK2Seq)
+│           │   ├── [x] Commands/ (Runtime: MoveInput + JoinPayload + TriggerK2Rpc + CardOffer/Select + DevCmd Reject done)
+│           │   ├── [x] Snapshots/ (Runtime: RoomSnapshot <=1200B compact + SessionToken + WorldProps + ExpSync ReliableFragmentedSequenced & Delta done)
 │           │   └── [/] Synchronization/ (Runtime: 20Hz NetworkTick + AutoReconnect done | Cần triển khai thêm: Client-Side Prediction, Replay unconfirmed inputs, Reconciliation, Event ID dedupe & Interpolation)
 │           ├── Gameplay/
 │           │   ├── [x] Gameplay.asmdef
@@ -56,13 +56,13 @@ appandroi/
 │           │   ├── [x] Cards/ (CardCatalog 24+16+4, Rarity5Tier, K2CyclePity6to4, LegendaryCores)
 │           │   ├── [x] Skills/ (K2ChainManager, EqualRandomConsume, DominantFallbackFirst, K2Idempotency)
 │           │   ├── [x] Elements/ (ElementMatrix 8Systems, 4OpposingPairs theo BA 4.3)
-│           │   ├── [ ] Revival/ (ThreeLivesSystem, GhostState, Hearts10, Altar5s, Invuln2s)
-│           │   ├── [ ] Boss/ (BossEventOnce, ExpRefill, KillRewardKeepPercent)
-│           │   ├── [ ] FinalDuel/ (EndOfTickEvaluator ALIVE>=3/=2/=1/=0, TieBreaker Kills->Level->Damage->Draw)
-│           │   └── [ ] Bots/ (BotBrain 5-10Hz, Personalities, AutoFillSlots)
+│           │   ├── [x] Revival/ (ThreeLivesSystem, GhostState, Hearts10, Altar5s cumulative, Invuln2s)
+│           │   ├── [x] Boss/ (BossEventOnce, ExpRefill, KillRewardKeepPercent)
+│           │   ├── [x] FinalDuel/ (EndOfTickEvaluator ALIVE>=3/=2/=1/=0, TieBreaker Kills->Level->Damage->Draw)
+│           │   └── [x] Bots/ (BotBrain 5-10Hz, Personalities, AutoFillSlots, 1+6 full match)
 │           ├── Developer/
-│           │   ├── [ ] Developer.asmdef (#if DEVELOPMENT_BUILD || UNITY_EDITOR — Phase 1 Must-Have)
-│           │   └── [ ] DeveloperConsole/ (Host-Only: +EXP, +Level, PickCard, Add/Del K2, SpawnBoss, Die/Revive, AddBot, Cooldown, FPS/RAM/Ping)
+│           │   ├── [x] Developer.asmdef (#if DEVELOPMENT_BUILD || UNITY_EDITOR — Phase 1 Must-Have)
+│           │   └── [x] DeveloperConsole/ (Host-Only: +EXP, +Level, PickCard, Add/Del K2, SpawnBoss, Die/Revive, AddBot, Cooldown, FPS/RAM/Ping)
 │           ├── Presentation/
 │           │   ├── [ ] Presentation.asmdef
 │           │   ├── [x] Camera/ (Orthographic90Camera 24x13.5)
@@ -74,8 +74,8 @@ appandroi/
 │           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
 │           ├── [/] Scenes/ (Done: TestArena.unity URP Unlit + Walls 80x80 + 4 Chars + Dual Joysticks | Pending: Bootstrap, MainMenu, Lobby, Arena)
 │           └── Tests/
-│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfix, Arena, Chars, Stats, Combat, HostSmoothness, PcLanLaunch, EXP, Cards 100k, K1/K2/Status 96/96 | Pending: Revival, Boss, EndOfTick)
-│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose + FullPcLoop + Mod4 EXP/Card/K1/K2 9/9 | Pending: Bot6v1, DevConsoleHostOnly)
+│               ├── [x] EditMode/ (Done: Core, Session, Networking <=1200B, LanHotfix, Arena, Chars, Stats, Combat, HostSmoothness, PcLanLaunch, EXP, Cards 102k engine, K1/K2 organic/Status, Revival, Boss, EndOfTick, BotAI, DevMode 106/106)
+│               ├── [x] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose + FullPcLoop + Mod4 EXP/Card/K1-Client/K2 + 4p/7p Fragmented EXP/Boss/Reconnect/DevHostOnly 10/10)
 │               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + PC 2-Process Smoke 2/2 + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: Retest Host mượt Team 3.1 trên 2 Android thật, Reconnect thật, tải 7 máy thật, QR Join)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
 └── [/] Builds/ (Done: Android Minimal/2.5/2.6/3.0/3.1 + Windows PC LAN Test ArenaPcTest.exe | Pending: retest 3.1 trên 2 Android thật & tối ưu Release <100 MB)

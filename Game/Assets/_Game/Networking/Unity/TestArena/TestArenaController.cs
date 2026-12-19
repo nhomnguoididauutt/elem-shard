@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using Arena.Core;
 using Arena.Core.Unity;
+using Arena.Developer;
 using Arena.Gameplay;
 using Arena.Session;
 using Unity.Netcode;
@@ -29,6 +30,9 @@ namespace Arena.Networking.Unity
         private static readonly Color EnemyHpColor = new Color(0.95f, 0.28f, 0.26f, 1f);
         private static readonly Color ExpCrystalColor = new Color(0.196f, 0.898f, 1.0f, 1f);
         private static readonly Color GhostTint = new Color(0.75f, 0.90f, 1.0f, 0.55f);
+        private static readonly Color BossColor = new Color(0.86f, 0.14f, 0.24f, 1f);
+        private static readonly Color HeartColor = new Color(1.0f, 0.36f, 0.62f, 1f);
+        private static readonly Color AltarColor = new Color(0.98f, 0.82f, 0.28f, 1f);
 
         private sealed class AvatarView
         {
@@ -63,6 +67,10 @@ namespace Arena.Networking.Unity
         private readonly List<GameObject> _wallObjects = new List<GameObject>();
         private readonly List<GameObject> _projectilePool = new List<GameObject>();
         private readonly List<GameObject> _expOrbPool = new List<GameObject>();
+        private readonly List<GameObject> _heartPool = new List<GameObject>();
+        private readonly List<GameObject> _altarPool = new List<GameObject>();
+        private GameObject _bossObject;
+        private GameObject _worldPropsRoot;
         private readonly List<ActiveVfxInstance> _activeVfx = new List<ActiveVfxInstance>();
         private readonly Stack<ActiveVfxInstance> _vfxPool = new Stack<ActiveVfxInstance>();
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
@@ -79,6 +87,11 @@ namespace Arena.Networking.Unity
         private string _selectedRoomId = string.Empty;
         private string _localLanIp = "Unavailable";
         private string _uiValidationError = string.Empty;
+        private bool _devPanelOpen;
+        private float _devPerfTimer;
+        private long _cachedRamMb;
+        private int _devCardIndex;
+        private float _devCooldownScale = 1f;
         private LanPermissionStatus _permissionStatus = LanPermissionStatus.Pending;
         private int _androidSdkInt;
 
@@ -229,6 +242,19 @@ namespace Arena.Networking.Unity
             UpdatePcAutomationAndStateDump(Time.unscaledDeltaTime);
             UpdateDualInputs();
             UpdateActiveVfx(Time.unscaledDeltaTime);
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            _devPerfTimer += Time.unscaledDeltaTime;
+            if (_devPerfTimer >= 0.5f)
+            {
+                _devPerfTimer = 0f;
+                _cachedRamMb = UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() / (1024L * 1024L);
+            }
+
+            if (Keyboard.current != null && Keyboard.current.f1Key.wasPressedThisFrame)
+            {
+                _devPanelOpen = !_devPanelOpen;
+            }
+#endif
         }
 
         private void LateUpdate()
@@ -242,6 +268,7 @@ namespace Arena.Networking.Unity
             if (_runtime != null && _runtime.Role != LanRuntimeRole.None)
             {
                 SyncExpOrbVisuals(_runtime.LocalExpOrbs);
+                SyncWorldPropsVisuals();
             }
 
             UpdateCameraTracking();
@@ -258,6 +285,7 @@ namespace Arena.Networking.Unity
             ClearAvatars();
             ClearProjectiles();
             ClearExpOrbs();
+            ClearWorldPropsVisuals();
             ClearVfx();
 
             if (_runtimeFloorFallbackMaterial != null) Destroy(_runtimeFloorFallbackMaterial);
@@ -518,6 +546,15 @@ namespace Arena.Networking.Unity
                 if (inLobby)
                 {
                     GUILayout.Label("Pick Char -> Client READY -> Host START", _smallLabelStyle);
+                    if (_runtime.Role == LanRuntimeRole.Host)
+                    {
+                        GUILayout.BeginHorizontal();
+                        if (GUILayout.Button("+Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.AddBot();
+                        if (GUILayout.Button("-Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.RemoveBot();
+                        bool af = _runtime.HostSession != null && _runtime.HostSession.AutoFillEmptySlots;
+                        if (GUILayout.Button(af ? "AutoFill: ON" : "AutoFill: OFF", af ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(30f))) _runtime.ToggleAutoFillBots();
+                        GUILayout.EndHorizontal();
+                    }
                 }
 
                 GUILayout.Label($"{snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers}) [{snap.State}]", _smallLabelStyle);
@@ -543,12 +580,42 @@ namespace Arena.Networking.Unity
 
             if (!inLobby && TryFindLocalSlot(out SyncedSlotState activeSlot))
             {
+                if (snap.State == RoomState.FinalDuel)
+                {
+                    GUI.Label(new Rect((virtualWidth - 280f) * 0.5f, 68f, 280f, 30f), "⚔ FINAL DUEL — NO REVIVE ⚔", _titleStyle);
+                }
+
+                if (activeSlot.LifeState == (byte)LifeState.Ghost)
+                {
+                    GUI.Box(new Rect((virtualWidth - 340f) * 0.5f, virtualHeight - 170f, 340f, 56f),
+                        $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}  |  Bàn thờ: {activeSlot.AltarProgressSeconds:F1}/{_config.AltarDurationSeconds:F1}s",
+                        _panelStyle);
+                }
+
+                DrawEdgeDirectionalIndicators(virtualWidth, virtualHeight, snap, activeSlot);
                 DrawSkillAndUpgradeControls(virtualWidth, virtualHeight, activeSlot);
                 if (_runtime.HasActiveLocalCardOffer)
                 {
                     DrawCardOfferOverlay(virtualWidth, virtualHeight, activeSlot);
                 }
             }
+
+            if (snap.State == RoomState.Results && _runtime.HasWorldProps)
+            {
+                DrawResultsRankingOverlay(virtualWidth, virtualHeight);
+            }
+
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (GUI.Button(new Rect(virtualWidth - 96f, virtualHeight - 44f, 84f, 32f), _devPanelOpen ? "DEV [X]" : "DEV (F1)", _buttonStyle))
+            {
+                _devPanelOpen = !_devPanelOpen;
+            }
+
+            if (_devPanelOpen)
+            {
+                DrawDeveloperConsole(virtualWidth, virtualHeight);
+            }
+#endif
         }
 
         private void DrawSkillAndUpgradeControls(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
@@ -629,6 +696,277 @@ namespace Arena.Networking.Unity
             }
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
+        }
+
+        private void DrawEdgeDirectionalIndicators(float virtualWidth, float virtualHeight, RoomSnapshotMessage snap, SyncedSlotState localSlot)
+        {
+            if (_runtime.HasWorldProps && _runtime.LatestWorldProps.Boss.Spawned && _runtime.LatestWorldProps.Boss.Alive)
+            {
+                DrawSingleEdgeIndicator(virtualWidth, virtualHeight, localSlot.PosX, localSlot.PosZ,
+                    _runtime.LatestWorldProps.Boss.PosX, _runtime.LatestWorldProps.Boss.PosZ, "BOSS", BossColor, 0f);
+            }
+
+            if (snap.State == RoomState.FinalDuel)
+            {
+                for (int i = 0; i < snap.Slots.Count; i++)
+                {
+                    SyncedSlotState s = snap.Slots[i];
+                    if (s.PlayerId != _localPlayerId && s.LifeState == (byte)LifeState.Alive)
+                    {
+                        DrawSingleEdgeIndicator(virtualWidth, virtualHeight, localSlot.PosX, localSlot.PosZ,
+                            s.PosX, s.PosZ, "ĐỐI THỦ", EnemyHpColor, 26f);
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void DrawSingleEdgeIndicator(float vw, float vh, float fromX, float fromZ, float toX, float toZ, string label, Color color, float yOffset)
+        {
+            float dx = toX - fromX;
+            float dz = toZ - fromZ;
+            float dist = Mathf.Sqrt((dx * dx) + (dz * dz));
+            if (dist < 7.5f)
+            {
+                return;
+            }
+
+            float nx = dx / dist;
+            float nz = dz / dist;
+            float padX = vw * 0.42f;
+            float padY = vh * 0.36f;
+            float sx = Mathf.Clamp((vw * 0.5f) + (nx * padX), 60f, vw - 140f);
+            float sy = Mathf.Clamp((vh * 0.5f) - (nz * padY) + yOffset, 96f, vh - 120f);
+            string arrow = Mathf.Abs(nx) > Mathf.Abs(nz)
+                ? (nx > 0 ? "→" : "←")
+                : (nz > 0 ? "↑" : "↓");
+            Color prev = GUI.color;
+            GUI.color = color;
+            GUI.Box(new Rect(sx - 48f, sy - 14f, 108f, 28f), $"{label} {arrow} {dist:F0}m", _smallLabelStyle);
+            GUI.color = prev;
+        }
+
+        private void DrawResultsRankingOverlay(float virtualWidth, float virtualHeight)
+        {
+            IReadOnlyList<MatchRankingEntry> ranks = _runtime.LatestWorldProps.Rankings;
+            float w = Mathf.Clamp(virtualWidth * 0.58f, 420f, 640f);
+            float h = Mathf.Clamp(130f + (ranks.Count * 32f), 220f, 420f);
+            GUILayout.BeginArea(new Rect((virtualWidth - w) * 0.5f, (virtualHeight - h) * 0.45f, w, h), _panelStyle);
+            GUILayout.Label("KẾT QUẢ TRẬN ĐẤU", _titleStyle);
+            for (int i = 0; i < ranks.Count; i++)
+            {
+                MatchRankingEntry r = ranks[i];
+                string bossTag = r.KilledBoss ? " [BOSS]" : string.Empty;
+                string tieTag = r.IsSharedRank ? "=" : string.Empty;
+                GUILayout.Label($"#{r.Rank}{tieTag} {r.DisplayName} | K:{r.Kills} | Lv.{r.Level} | DMG:{Mathf.RoundToInt(r.TotalPlayerDamageDealt)}{bossTag}", _labelStyle);
+            }
+
+            GUILayout.Space(8f);
+            if (_runtime.Role == LanRuntimeRole.Host)
+            {
+                if (GUILayout.Button("PLAY AGAIN -> LOBBY", _selectedButtonStyle, GUILayout.Height(42f)))
+                {
+                    _runtime.ReturnToLobby();
+                }
+            }
+            else
+            {
+                GUILayout.Label("Waiting for Host to return to Lobby...", _smallLabelStyle);
+            }
+            GUILayout.EndArea();
+        }
+
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+        private void DrawDeveloperConsole(float virtualWidth, float virtualHeight)
+        {
+            const float w = 310f;
+            float h = Mathf.Min(virtualHeight - 64f, 470f);
+            GUILayout.BeginArea(new Rect(12f, virtualHeight - h - 12f, w, h), _panelStyle);
+            bool isHost = _runtime.Role == LanRuntimeRole.Host;
+            GUILayout.Label($"DEV CONSOLE | {(isHost ? "HOST" : "CLIENT READ-ONLY")}", _titleStyle);
+            GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | RAM: {_cachedRamMb} MB | Ping: {_runtime.PingMs} ms", _smallLabelStyle);
+            if (!string.IsNullOrEmpty(_runtime.LastDevMessage))
+            {
+                GUILayout.Label(_runtime.LastDevMessage, _smallLabelStyle);
+            }
+
+            GUI.enabled = isHost;
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("+100 EXP", _buttonStyle, GUILayout.Height(30f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.AddExp, _localPlayerId, intValue: 100));
+            if (GUILayout.Button("+1 Level", _buttonStyle, GUILayout.Height(30f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.LevelUp, _localPlayerId));
+            GUILayout.EndHorizontal();
+
+            IReadOnlyList<CardDefinition> allCards = CardCatalog.All;
+            _devCardIndex = Mathf.Clamp(_devCardIndex, 0, Math.Max(0, allCards.Count - 1));
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("<", _buttonStyle, GUILayout.Width(32f), GUILayout.Height(28f)))
+                _devCardIndex = (_devCardIndex - 1 + allCards.Count) % allCards.Count;
+            GUILayout.Label(allCards[_devCardIndex].Id, _smallLabelStyle);
+            if (GUILayout.Button(">", _buttonStyle, GUILayout.Width(32f), GUILayout.Height(28f)))
+                _devCardIndex = (_devCardIndex + 1) % allCards.Count;
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Grant Card", _buttonStyle, GUILayout.Height(28f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.GrantCard, _localPlayerId, stringValue: allCards[_devCardIndex].Id));
+            if (GUILayout.Button("+K2 Fire", _buttonStyle, GUILayout.Height(28f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.AddK2Skill, _localPlayerId, stringValue: "K2_FIREBALL"));
+            if (GUILayout.Button("-K2 Last", _buttonStyle, GUILayout.Height(28f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.RemoveK2Skill, _localPlayerId));
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Spawn Boss", _buttonStyle, GUILayout.Height(30f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.SpawnBoss, _localPlayerId));
+            if (GUILayout.Button("Add Bot", _buttonStyle, GUILayout.Height(30f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.AddBot, _localPlayerId, intValue: 1));
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Kill Self", _buttonStyle, GUILayout.Height(30f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.KillActor, _localPlayerId));
+            if (GUILayout.Button("Revive Self", _buttonStyle, GUILayout.Height(30f)))
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.ReviveActor, _localPlayerId));
+            GUILayout.EndHorizontal();
+
+            GUILayout.Label($"Cooldown Scale: {_devCooldownScale:F2}x", _smallLabelStyle);
+            float nextScale = GUILayout.HorizontalSlider(_devCooldownScale, 0f, 2f);
+            if (Mathf.Abs(nextScale - _devCooldownScale) > 0.05f)
+            {
+                _devCooldownScale = nextScale;
+                _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.SetCooldownScale, _localPlayerId, floatValue: _devCooldownScale));
+            }
+            GUI.enabled = true;
+            GUILayout.EndArea();
+        }
+#endif
+
+        private void SyncWorldPropsVisuals()
+        {
+            if (_runtime == null || !_runtime.HasWorldProps)
+            {
+                ClearWorldPropsVisuals();
+                return;
+            }
+
+            if (_worldPropsRoot == null)
+            {
+                _worldPropsRoot = new GameObject("WorldProps");
+            }
+
+            SyncedWorldPropsMessage wp = _runtime.LatestWorldProps;
+            if (wp.Boss.Spawned && wp.Boss.Alive)
+            {
+                if (_bossObject == null)
+                {
+                    _bossObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    _bossObject.name = "ArenaBoss";
+                    _bossObject.transform.SetParent(_worldPropsRoot.transform, false);
+                    _bossObject.transform.localScale = new Vector3(2.2f, 2.2f, 2.2f);
+                    Collider col = _bossObject.GetComponent<Collider>();
+                    if (col != null) Destroy(col);
+                    Renderer r = _bossObject.GetComponent<Renderer>();
+                    if (r != null)
+                    {
+                        r.sharedMaterial = ResolveAvatarMaterial();
+                        SetRendererColor(r, BossColor);
+                    }
+                }
+
+                _bossObject.SetActive(true);
+                _bossObject.transform.position = new Vector3(wp.Boss.PosX, 1.1f, wp.Boss.PosZ);
+            }
+            else if (_bossObject != null)
+            {
+                _bossObject.SetActive(false);
+            }
+
+            Material mat = ResolveAvatarMaterial();
+            int activeHearts = 0;
+            for (int i = 0; i < wp.Hearts.Count; i++)
+            {
+                SyncedHeartState h = wp.Hearts[i];
+                if (h.IsCollected) continue;
+                while (_heartPool.Count <= activeHearts)
+                {
+                    GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    sphere.name = $"Heart_{_heartPool.Count}";
+                    sphere.transform.SetParent(_worldPropsRoot.transform, false);
+                    sphere.transform.localScale = new Vector3(0.55f, 0.55f, 0.55f);
+                    Collider col = sphere.GetComponent<Collider>();
+                    if (col != null) Destroy(col);
+                    Renderer r = sphere.GetComponent<Renderer>();
+                    if (r != null)
+                    {
+                        r.sharedMaterial = mat;
+                        SetRendererColor(r, HeartColor);
+                    }
+
+                    _heartPool.Add(sphere);
+                }
+
+                GameObject go = _heartPool[activeHearts++];
+                go.SetActive(true);
+                go.transform.position = new Vector3(h.PosX, 0.35f, h.PosZ);
+            }
+
+            for (int i = activeHearts; i < _heartPool.Count; i++)
+            {
+                _heartPool[i].SetActive(false);
+            }
+
+            int activeAltars = 0;
+            for (int i = 0; i < wp.Altars.Count; i++)
+            {
+                SyncedAltarState a = wp.Altars[i];
+                if (!a.IsActive) continue;
+                while (_altarPool.Count <= activeAltars)
+                {
+                    GameObject disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                    disc.name = $"Altar_{_altarPool.Count}";
+                    disc.transform.SetParent(_worldPropsRoot.transform, false);
+                    Collider col = disc.GetComponent<Collider>();
+                    if (col != null) Destroy(col);
+                    Renderer r = disc.GetComponent<Renderer>();
+                    if (r != null)
+                    {
+                        r.sharedMaterial = mat;
+                        SetRendererColor(r, AltarColor);
+                    }
+
+                    _altarPool.Add(disc);
+                }
+
+                GameObject go = _altarPool[activeAltars++];
+                go.SetActive(true);
+                go.transform.position = new Vector3(a.PosX, 0.04f, a.PosZ);
+                go.transform.localScale = new Vector3(a.Radius * 2f, 0.04f, a.Radius * 2f);
+            }
+
+            for (int i = activeAltars; i < _altarPool.Count; i++)
+            {
+                _altarPool[i].SetActive(false);
+            }
+        }
+
+        private void ClearWorldPropsVisuals()
+        {
+            if (_bossObject != null)
+            {
+                _bossObject.SetActive(false);
+            }
+
+            for (int i = 0; i < _heartPool.Count; i++)
+            {
+                if (_heartPool[i] != null) _heartPool[i].SetActive(false);
+            }
+
+            for (int i = 0; i < _altarPool.Count; i++)
+            {
+                if (_altarPool[i] != null) _altarPool[i].SetActive(false);
+            }
         }
 
         private void DrawCharacterSelectorRow()

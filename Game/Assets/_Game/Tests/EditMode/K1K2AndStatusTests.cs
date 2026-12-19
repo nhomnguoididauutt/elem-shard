@@ -166,5 +166,41 @@ namespace Arena.Tests.EditMode
             Assert.IsTrue(target.Status.IsMovementBlocked);
             Assert.IsFalse(target.Status.IsHardCcActive, "Root must not disable attacks/K1/K2.");
         }
+
+        [Test]
+        public void HappyPath_K2ChainEarnedOrganicallyThroughCardOffers_FusesAndCastsWithoutForceSeed()
+        {
+            var combat = new CombatSystem(_config, _map, _clock, _random, _logger);
+            var playerId = PlayerId.NewId();
+            var slot = new PlayerSlot(playerId, "Organic", 0, isHost: true, isBot: false);
+            CombatantState hero = combat.AddOrUpdateCombatant(playerId, 0, "Organic", "NV01", RoomState.Playing);
+
+            int k2Picked = 0;
+            int maxAttempts = 60;
+            for (int i = 0; i < maxAttempts && k2Picked < 2; i++)
+            {
+                hero.PendingUpgradeCount = 1;
+                hero.ActiveCardOffer = null;
+                Assert.IsTrue(combat.Cards.TryCreateOffer(hero, out CardOffer offer, out string err), err);
+                int pickIndex = 0;
+                for (int c = 0; c < offer.Items.Count; c++)
+                {
+                    if (offer.Items[c].Card.Type == CardType.ActiveK2)
+                    {
+                        pickIndex = c;
+                        k2Picked += 1;
+                        break;
+                    }
+                }
+
+                CardSelectionResult sel = combat.Cards.TrySelectCard(hero, offer.OfferId, pickIndex, out _);
+                Assert.IsTrue(sel.Accepted, sel.ErrorCode);
+            }
+
+            Assert.GreaterOrEqual(hero.K2Chain.Entries.Count, 1, "Hero must earn at least 1 K2 skill through card offers.");
+            K2CastResult cast = combat.TriggerK2(slot, playerId, 1u, 1f, 0f, RoomState.Playing);
+            Assert.IsTrue(cast.Accepted, cast.ErrorCode);
+            Assert.GreaterOrEqual(cast.CastSkills.Count, 1);
+        }
     }
 }

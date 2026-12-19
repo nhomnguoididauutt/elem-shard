@@ -4,7 +4,8 @@
     "references": [
         "Game.Core",
         "Game.Session",
-        "Game.Gameplay"
+        "Game.Gameplay",
+        "Game.Developer"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

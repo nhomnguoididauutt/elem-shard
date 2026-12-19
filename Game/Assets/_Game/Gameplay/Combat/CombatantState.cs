@@ -46,6 +46,20 @@ namespace Arena.Gameplay
         public List<string> OwnedPassives { get; } = new List<string>();
         public List<string> OwnedLegendaries { get; } = new List<string>();
 
+        // Revival, Boss & ranking state (Module 5)
+        public int DeathCount { get; set; }
+        public bool UsedHeartRevive { get; set; }
+        public bool UsedAltarRevive { get; set; }
+        public int HeartsCollected { get; set; }
+        public float AltarProgressSeconds { get; set; }
+        public int RevivedDeathCount { get; set; } = -1;
+        public PlayerId LastHitByPlayerId { get; set; }
+        public bool KilledBoss { get; set; }
+        public int EliminatedOrder { get; set; }
+        public bool DiedThisTick { get; set; }
+        public bool DiedInFinalDuel { get; set; }
+        public bool HasPendingDeathProcessing { get; set; }
+
         public bool IsAlive => LifeState == LifeState.Alive;
 
         public CombatantState(
@@ -109,6 +123,18 @@ namespace Arena.Gameplay
             InvulnerableUntilSeconds = 0.0;
             Kills = 0;
             TotalPlayerDamageDealt = 0f;
+            DeathCount = 0;
+            UsedHeartRevive = false;
+            UsedAltarRevive = false;
+            HeartsCollected = 0;
+            AltarProgressSeconds = 0f;
+            RevivedDeathCount = -1;
+            LastHitByPlayerId = PlayerId.Empty;
+            KilledBoss = false;
+            EliminatedOrder = 0;
+            DiedThisTick = false;
+            DiedInFinalDuel = false;
+            HasPendingDeathProcessing = false;
         }
 
         public void AddPassive(string cardId)

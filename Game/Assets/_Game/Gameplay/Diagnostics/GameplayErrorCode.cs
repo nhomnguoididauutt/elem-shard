@@ -13,7 +13,12 @@ namespace Arena.Gameplay
         K2ChainEmpty = 8,
         K2OnCooldown = 9,
         K2DuplicateCast = 10,
-        K1OnCooldown = 11
+        K1OnCooldown = 11,
+        ReviveMethodExhausted = 12,
+        ReviveLockedInFinalDuel = 13,
+        BossAlreadySpawned = 14,
+        DevCmdUnauthorized = 15,
+        DevInvalidCardId = 16
     }
 
     public static class GameplayErrorCodeExtensions
@@ -33,6 +38,11 @@ namespace Arena.Gameplay
                 GameplayErrorCode.K2OnCooldown => "ERR_K2_ON_COOLDOWN",
                 GameplayErrorCode.K2DuplicateCast => "ERR_K2_DUPLICATE_CAST",
                 GameplayErrorCode.K1OnCooldown => "ERR_K1_ON_COOLDOWN",
+                GameplayErrorCode.ReviveMethodExhausted => "ERR_REVIVE_METHOD_EXHAUSTED",
+                GameplayErrorCode.ReviveLockedInFinalDuel => "ERR_REVIVE_LOCKED_IN_FINAL_DUEL",
+                GameplayErrorCode.BossAlreadySpawned => "ERR_BOSS_ALREADY_SPAWNED",
+                GameplayErrorCode.DevCmdUnauthorized => "ERR_DEV_CMD_UNAUTHORIZED",
+                GameplayErrorCode.DevInvalidCardId => "ERR_DEV_INVALID_CARD_ID",
                 _ => string.Empty
             };
         }

@@ -29,12 +29,14 @@ Giữ nguyên các đường dẫn riêng của Codex: `Tools/build_status.py` v
   - Tích hợp `StatusEffectController` (DoT `0.5s` đúng tổng sát thương, CC cap `1.5s` + miễn `0.5s`, Root không tước đánh/K1/K2), `ExpOrbSyncCodec`, `CardSyncCodec`, UI tinh thể EXP + K1/K2/Upgrade + bảng 3 lá trong `TestArena`.
   - Gia cố `Tools/Stop-LanPcTest.ps1` (kiểm tra PID + startTime + exePath, bỏ kill theo tên).
   - `96/96 EditMode`, `9/9 PlayMode`, rebuild Windows Mono incremental **`95.9s`**, PC 2-process smoke test `2/2` (`12.42s`/`12.55s`).
-- **Module 5 (Team 5) — Hồi sinh 3 mạng, Boss, Final Duel, Bot AI & Developer Mode Phase 1:**
-  - `Revival`: Ghost xuyên tường kẹp biên, 10 tim, tế đàn tích lũy 5s, bất tử 2s hủy khi đánh.
-  - `Boss`: 1 lần (`60–120s` hoặc `< 20%` EXP mặt đất), bổ sung `ExpCap - remaining`, kết liễu `+1 cấp` giữ `% EXP`.
-  - `Final Duel` & `EndOfTickEvaluator`: `ALIVE >=3 / =2 / =1 / =0` (tie-breaker `Kills -> Level -> TotalPlayerDamageDealt -> Đồng hạng 1`), chỉ hướng mép màn hình dùng chung Boss/Final Duel.
-  - `BotBrain` (`V0–V10`, 5–10 Hz trên Host, dùng chung `CharacterCommand`, tự lấp slot, 1 người + 6 Bot chơi hết trận!).
-  - `DeveloperConsole` (`#if DEVELOPMENT_BUILD || UNITY_EDITOR`, chỉ Host, đủ 10 công cụ + FPS/RAM/Ping).
+- **Module 5 (Team 5) — Hồi sinh 3 mạng, Boss, Final Duel, Bot AI & Developer Mode Phase 1 (`[x]` Hoàn tất, không build APK):**
+  - `Revival`: Ghost xuyên tường kẹp biên, 10 tim, tế đàn tích lũy 5s, bất tử 2s hủy khi đánh, khóa 1 lần/mạng.
+  - `Boss`: 1 lần (`60–120s` hoặc `< 20%` EXP mặt đất), bổ sung `ExpCap - remaining`, kết liễu `+1 cấp` giữ `% EXP`, từ chối trùng `ERR_BOSS_ALREADY_SPAWNED`.
+  - `Final Duel` & `EndOfTickEvaluator`: `ALIVE >=3 / =2 / =1 / =0` (tie-breaker `Kills -> Level -> TotalPlayerDamageDealt -> Đồng hạng 1`), 2 người vào `FinalDuel` ngay, `4->1` bỏ qua `FinalDuel`, chỉ hướng mép màn hình dùng chung Boss/Final Duel.
+  - `BotBrain` (`5–10 Hz` trên Host, `RandomStream.Bots`, unstuck `0.5s`, dùng chung `CharacterCommand` + `CardDrawEngine` + `K2Chain`, tự lấp slot, 1 người + 6 Bot chơi hết trận tới `Results`).
+  - `DeveloperConsole` (`#if DEVELOPMENT_BUILD || UNITY_EDITOR`, chỉ Host, chặn remote `Arena.DevCmd`, đủ 10 công cụ + FPS/RAM/Ping).
+  - Xử lý cảnh báo Codex: `ExpSync` dùng `ReliableFragmentedSequenced` (4p 98 hạt / `1376B`, 7p 164 hạt / `2300B`, `0 OverflowException`) + `ExpOrbDeltaCodec`, nén `RoomSnapshotCodec <= 1200B` giữ 20Hz `UnreliableSequenced`, sửa bug trùng ID trong `DrawThreeCards`.
+  - **`106/106 EditMode`**, **`10/10 PlayMode`**, rebuild Windows Mono incremental **`99.09s`**, PC 2-process smoke test `2/2` (`FinalDuel`, `12.23s`/`12.59s`).
 - **Vòng chơi hoàn chỉnh (Core Loop & Scene Flow):**
   - `Bootstrap` → `MainMenu` → `Host/Join` → `Lobby` → `Arena` → `Results` → quay lại `Lobby` cũ (chơi được cả 1 người + Bot lẫn LAN nhiều người).
   - Đồng bộ Client-Side Prediction cơ bản + reconciliation + interpolation mượt cho nhân vật ở xa.

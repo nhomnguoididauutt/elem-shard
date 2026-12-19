@@ -119,6 +119,9 @@ namespace Arena.Gameplay
         private readonly IGameLogger _logger;
         private readonly ExpOrbTable _expOrbs;
         private readonly CardDrawEngine _cards;
+        private readonly RevivalSystem _revival;
+        private readonly BossSystem _boss;
+        private readonly BotBrain _bots;
         private readonly Dictionary<PlayerId, CombatantState> _combatants = new Dictionary<PlayerId, CombatantState>();
         private readonly List<PlayerId> _combatantKeys = new List<PlayerId>();
         private readonly List<CombatantState> _combatantListBuffer = new List<CombatantState>(8);
@@ -127,19 +130,28 @@ namespace Arena.Gameplay
         private readonly List<ActiveGroundZone> _zones = new List<ActiveGroundZone>();
         private readonly List<CombatVisualEvent> _pendingVisualEvents = new List<CombatVisualEvent>();
         private readonly List<ActiveDotTickDamage> _dotTickBuffer = new List<ActiveDotTickDamage>(8);
+        private readonly List<MatchRankingEntry> _lastRankings = new List<MatchRankingEntry>();
 
         private uint _nextEntityId = 1u;
         private uint _nextProjectileId = 1u;
+        private int _matchParticipantCount = 2;
 
         public ArenaMap Map => _map;
         public ExpOrbTable ExpOrbs => _expOrbs;
         public CardDrawEngine Cards => _cards;
+        public RevivalSystem Revival => _revival;
+        public BossSystem Boss => _boss;
+        public BotBrain Bots => _bots;
         public K2ChainManager K2Manager => _cards.K2Manager;
         public int CombatantCount => _combatants.Count;
         public int ActiveProjectileCount => _projectiles.Count;
         public IReadOnlyList<ActiveProjectile> ActiveProjectiles => _projectiles;
         public IReadOnlyList<PlayerId> CombatantKeys => _combatantKeys;
+        public IReadOnlyList<MatchRankingEntry> LastRankings => _lastRankings;
         public bool ExpCollectionEnabled { get; set; }
+        public float DevCooldownScale { get; set; } = 1f;
+        public bool ExpOrbsDirty { get; set; }
+        public bool WorldPropsDirty { get; set; }
 
         public CombatSystem(GameConfig config, ArenaMap map, GameClock clock, GameRandom random, IGameLogger logger)
         {
@@ -151,6 +163,9 @@ namespace Arena.Gameplay
             _logger = logger;
             _expOrbs = new ExpOrbTable(_config, _map, rng);
             _cards = new CardDrawEngine(_config, rng, _logger);
+            _revival = new RevivalSystem(_config, _map, rng);
+            _boss = new BossSystem(_config, _map, rng);
+            _bots = new BotBrain(rng);
         }
 
         public CombatantState AddOrUpdateCombatant(PlayerId playerId, int slotIndex, string displayName, string characterId, RoomState roomState)
@@ -205,6 +220,12 @@ namespace Arena.Gameplay
             _zones.Clear();
             _pendingVisualEvents.Clear();
             _expOrbs.Clear();
+            _revival.Clear();
+            _boss.Clear();
+            _bots.Clear();
+            _lastRankings.Clear();
+            DevCooldownScale = 1f;
+
             for (int i = 0; i < _combatantKeys.Count; i++)
             {
                 CombatantState c = _combatants[_combatantKeys[i]];
@@ -215,12 +236,20 @@ namespace Arena.Gameplay
             if (spawnExpOrbs)
             {
                 int n = Math.Clamp(participantCount > 0 ? participantCount : _combatantKeys.Count, _config.MinRoomPlayers, _config.MaxRoomPlayers);
+                _matchParticipantCount = n;
                 _expOrbs.InitializeForMatch(n);
+                _revival.InitializeForMatch();
+                _boss.InitializeForMatch();
                 ExpCollectionEnabled = true;
+                ExpOrbsDirty = true;
+                WorldPropsDirty = true;
             }
             else
             {
+                _matchParticipantCount = Math.Max(_config.MinRoomPlayers, _combatantKeys.Count);
                 ExpCollectionEnabled = false;
+                ExpOrbsDirty = false;
+                WorldPropsDirty = true;
             }
         }
 
@@ -231,8 +260,74 @@ namespace Arena.Gameplay
             ClearProjectiles();
             _zones.Clear();
             _expOrbs.Clear();
+            _revival.Clear();
+            _boss.Clear();
+            _bots.Clear();
+            _lastRankings.Clear();
             _pendingVisualEvents.Clear();
+            DevCooldownScale = 1f;
             ExpCollectionEnabled = false;
+            ExpOrbsDirty = false;
+            WorldPropsDirty = false;
+        }
+
+        public void KillForTest(PlayerId victimId, PlayerId killerId)
+        {
+            if (!_combatants.TryGetValue(victimId, out CombatantState victim) || !victim.IsAlive)
+            {
+                return;
+            }
+
+            _combatants.TryGetValue(killerId, out CombatantState killer);
+            victim.RevokeInvulnerability();
+            victim.Status.ClearAll();
+            DamageCalculator.ApplyDamage(killer, victim, victim.MaxHp * 100f, _config, _clock, _combatRng, forceCrit: false, isBasicAttack: false);
+        }
+
+        public void ForceReviveForDev(PlayerId playerId)
+        {
+            if (_combatants.TryGetValue(playerId, out CombatantState actor))
+            {
+                _revival.ForceReviveForDev(actor, _clock.ElapsedSeconds);
+                WorldPropsDirty = true;
+            }
+        }
+
+        public void TickBots(IReadOnlyList<PlayerSlot> slots, RoomState roomState, float dt)
+        {
+            _bots.TickAll(slots, this, roomState, dt);
+        }
+
+        public EndOfTickOutcome EvaluateEndOfTick(RoomState currentRoomState)
+        {
+            FillCombatantBuffer();
+            EndOfTickOutcome outcome = EndOfTickEvaluator.Evaluate(currentRoomState, _combatantListBuffer, _revival);
+            if (outcome.EnteredFinalDuel)
+            {
+                WorldPropsDirty = true;
+            }
+
+            if (outcome.MatchEnded)
+            {
+                _lastRankings.Clear();
+                for (int i = 0; i < outcome.Rankings.Count; i++)
+                {
+                    _lastRankings.Add(outcome.Rankings[i]);
+                }
+
+                WorldPropsDirty = true;
+            }
+
+            return outcome;
+        }
+
+        private void FillCombatantBuffer()
+        {
+            _combatantListBuffer.Clear();
+            for (int i = 0; i < _combatantKeys.Count; i++)
+            {
+                _combatantListBuffer.Add(_combatants[_combatantKeys[i]]);
+            }
         }
 
         public int DrainVisualEvents(List<CombatVisualEvent> target)
@@ -378,6 +473,7 @@ namespace Arena.Gameplay
                 return result;
             }
 
+            actor.K2Chain.CooldownRemaining *= Math.Max(0f, DevCooldownScale);
             actor.RevokeInvulnerability();
             actor.Status.BreakStealth();
 
@@ -472,11 +568,52 @@ namespace Arena.Gameplay
 
             if (ExpCollectionEnabled)
             {
-                _expOrbs.CollectInTick(_combatantListBuffer);
+                List<ExpPickupResult> pickups = _expOrbs.CollectInTick(_combatantListBuffer);
+                if (pickups.Count > 0)
+                {
+                    ExpOrbsDirty = true;
+                }
             }
 
             StepProjectiles(deltaSeconds);
             StepGroundZones(deltaSeconds);
+
+            if (ExpCollectionEnabled)
+            {
+                bool bossSpawned = _boss.Step(
+                    deltaSeconds,
+                    _expOrbs,
+                    _combatantListBuffer,
+                    _clock,
+                    ev => _pendingVisualEvents.Add(ev),
+                    _matchParticipantCount
+                );
+                if (bossSpawned)
+                {
+                    ExpOrbsDirty = true;
+                    WorldPropsDirty = true;
+                }
+
+                if (_boss.HasSpawned)
+                {
+                    WorldPropsDirty = true;
+                }
+
+                for (int i = 0; i < _combatantListBuffer.Count; i++)
+                {
+                    CombatantState c = _combatantListBuffer[i];
+                    if (c.HasPendingDeathProcessing)
+                    {
+                        _revival.ProcessPendingDeath(c, _revival.RevivesLocked);
+                        WorldPropsDirty = true;
+                    }
+                }
+
+                if (_revival.StepGhostProgression(_combatantListBuffer, deltaSeconds, _clock.ElapsedSeconds, _cards))
+                {
+                    WorldPropsDirty = true;
+                }
+            }
         }
 
         private bool TryTriggerK1(CombatantState actor)
@@ -487,7 +624,7 @@ namespace Arena.Gameplay
             }
 
             actor.RevokeInvulnerability();
-            actor.K1CooldownRemaining = actor.Definition.K1CooldownSeconds;
+            actor.K1CooldownRemaining = actor.Definition.K1CooldownSeconds * Math.Max(0f, DevCooldownScale);
 
             switch (actor.Definition.K1Kind)
             {
@@ -1061,6 +1198,14 @@ namespace Arena.Gameplay
                 if ((dx * dx) + (dz * dz) <= hitRadiusSq) return target;
             }
 
+            if (_boss.IsAlive && _boss.State != null && _boss.State.PlayerId != proj.OwnerId && !proj.HitTargets.Contains(_boss.State.PlayerId))
+            {
+                float bRad = proj.Radius + 1.15f;
+                float dx = _boss.State.PosX - proj.X;
+                float dz = _boss.State.PosZ - proj.Z;
+                if ((dx * dx) + (dz * dz) <= bRad * bRad) return _boss.State;
+            }
+
             return null;
         }
 
@@ -1080,6 +1225,17 @@ namespace Arena.Gameplay
                 {
                     bestDistSq = distSq;
                     best = candidate;
+                }
+            }
+
+            if (_boss.IsAlive && _boss.State != null && _boss.State.PlayerId != actor.PlayerId)
+            {
+                float dx = _boss.State.PosX - actor.PosX;
+                float dz = _boss.State.PosZ - actor.PosZ;
+                float distSq = (dx * dx) + (dz * dz);
+                if (distSq <= bestDistSq)
+                {
+                    best = _boss.State;
                 }
             }
 

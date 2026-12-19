@@ -118,10 +118,18 @@ namespace Arena.Gameplay
             bool targetKilled = previousHp > 0f && target.CurrentHp <= 0f;
             if (targetKilled)
             {
+                target.LastHitByPlayerId = (attacker != null && attacker.PlayerId != target.PlayerId)
+                    ? attacker.PlayerId
+                    : PlayerId.Empty;
                 target.LifeState = LifeState.Eliminated;
-                if (attacker != null && attacker.PlayerId != target.PlayerId && !target.IsBoss)
+                if (!target.IsBoss)
                 {
-                    attacker.Kills += 1;
+                    target.DiedThisTick = true;
+                    target.HasPendingDeathProcessing = true;
+                    if (attacker != null && attacker.PlayerId != target.PlayerId)
+                    {
+                        attacker.Kills += 1;
+                    }
                 }
             }
 

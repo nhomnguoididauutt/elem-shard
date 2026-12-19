@@ -360,6 +360,7 @@ namespace Arena.Gameplay
 
             int guaranteedSlot = actor.GuaranteedK2Remaining > 0 ? _cardRng.NextInt(0, 3) : -1;
             var items = new List<CardOfferItem>(3);
+            var excludedIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool anyK2 = false;
 
             for (int slot = 0; slot < 3; slot++)
@@ -367,14 +368,15 @@ namespace Arena.Gameplay
                 CardDefinition picked;
                 if (slot == guaranteedSlot)
                 {
-                    picked = DrawK2Card(rarityWeights);
+                    picked = DrawK2Card(rarityWeights, excludedIds);
                 }
                 else
                 {
                     var rarity = (CardRarity)_cardRng.NextWeightedIndex(rarityWeights);
-                    picked = DrawCardOfRarity(actor, rarity, collectorStacks);
+                    picked = DrawCardOfRarity(actor, rarity, collectorStacks, excludedIds);
                 }
 
+                excludedIds.Add(picked.Id);
                 if (picked.Type == CardType.ActiveK2) anyK2 = true;
                 items.Add(new CardOfferItem(picked, PreviewK2(actor.K2Chain, picked)));
             }
@@ -384,15 +386,16 @@ namespace Arena.Gameplay
             return new CardOffer(_nextOfferId++, items, picks);
         }
 
-        private CardDefinition DrawK2Card(float[] rarityWeights)
+        private CardDefinition DrawK2Card(float[] rarityWeights, HashSet<string> excludedIds)
         {
             var rarity = (CardRarity)_cardRng.NextWeightedIndex(rarityWeights);
             var matching = new List<CardDefinition>();
             for (int i = 0; i < CardCatalog.K2Skills.Count; i++)
             {
-                if (CardCatalog.K2Skills[i].Rarity == rarity)
+                CardDefinition c = CardCatalog.K2Skills[i];
+                if (c.Rarity == rarity && (excludedIds == null || !excludedIds.Contains(c.Id)))
                 {
-                    matching.Add(CardCatalog.K2Skills[i]);
+                    matching.Add(c);
                 }
             }
 
@@ -401,19 +404,35 @@ namespace Arena.Gameplay
                 return matching[_cardRng.NextInt(0, matching.Count)];
             }
 
+            var fallback = new List<CardDefinition>();
+            for (int i = 0; i < CardCatalog.K2Skills.Count; i++)
+            {
+                CardDefinition c = CardCatalog.K2Skills[i];
+                if (excludedIds == null || !excludedIds.Contains(c.Id))
+                {
+                    fallback.Add(c);
+                }
+            }
+
+            if (fallback.Count > 0)
+            {
+                return fallback[_cardRng.NextInt(0, fallback.Count)];
+            }
+
             return CardCatalog.K2Skills[_cardRng.NextInt(0, CardCatalog.K2Skills.Count)];
         }
 
-        private CardDefinition DrawCardOfRarity(CombatantState actor, CardRarity rarity, int collectorStacks)
+        private CardDefinition DrawCardOfRarity(CombatantState actor, CardRarity rarity, int collectorStacks, HashSet<string> excludedIds)
         {
             if (rarity == CardRarity.Legendary)
             {
                 var available = new List<CardDefinition>();
                 for (int i = 0; i < CardCatalog.Legendaries.Count; i++)
                 {
-                    if (!actor.HasLegendary(CardCatalog.Legendaries[i].Id))
+                    CardDefinition leg = CardCatalog.Legendaries[i];
+                    if (!actor.HasLegendary(leg.Id) && (excludedIds == null || !excludedIds.Contains(leg.Id)))
                     {
-                        available.Add(CardCatalog.Legendaries[i]);
+                        available.Add(leg);
                     }
                 }
 
@@ -431,24 +450,35 @@ namespace Arena.Gameplay
 
             for (int i = 0; i < CardCatalog.Passives.Count; i++)
             {
-                if (CardCatalog.Passives[i].Rarity == rarity)
+                CardDefinition c = CardCatalog.Passives[i];
+                if (c.Rarity == rarity && (excludedIds == null || !excludedIds.Contains(c.Id)))
                 {
-                    pool.Add(CardCatalog.Passives[i]);
+                    pool.Add(c);
                     weights.Add(1f);
                 }
             }
 
             for (int i = 0; i < CardCatalog.K2Skills.Count; i++)
             {
-                if (CardCatalog.K2Skills[i].Rarity == rarity)
+                CardDefinition c = CardCatalog.K2Skills[i];
+                if (c.Rarity == rarity && (excludedIds == null || !excludedIds.Contains(c.Id)))
                 {
-                    pool.Add(CardCatalog.K2Skills[i]);
+                    pool.Add(c);
                     weights.Add(k2Weight);
                 }
             }
 
             if (pool.Count == 0)
             {
+                for (int i = 0; i < CardCatalog.All.Count; i++)
+                {
+                    CardDefinition c = CardCatalog.All[i];
+                    if (excludedIds == null || !excludedIds.Contains(c.Id))
+                    {
+                        return c;
+                    }
+                }
+
                 return CardCatalog.Passives[0];
             }
 

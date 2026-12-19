@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using Arena.Core;
+using Arena.Developer;
 using Arena.Gameplay;
 using Arena.Session;
 
@@ -63,6 +64,8 @@ namespace Arena.Networking
         public float ShieldAmount { get; }
         public bool IsStealthed { get; }
         public int RerollCharges { get; }
+        public int HeartsCollected { get; }
+        public float AltarProgressSeconds { get; }
 
         public SyncedSlotState(
             int slotIndex,
@@ -93,7 +96,9 @@ namespace Arena.Networking
             byte k2DominantElement = 0,
             float shieldAmount = 0f,
             bool isStealthed = false,
-            int rerollCharges = 0)
+            int rerollCharges = 0,
+            int heartsCollected = 0,
+            float altarProgressSeconds = 0f)
         {
             SlotIndex = slotIndex;
             PlayerId = playerId;
@@ -124,6 +129,8 @@ namespace Arena.Networking
             ShieldAmount = Math.Max(0f, shieldAmount);
             IsStealthed = isStealthed;
             RerollCharges = Math.Max(0, rerollCharges);
+            HeartsCollected = Math.Max(0, heartsCollected);
+            AltarProgressSeconds = Math.Max(0f, altarProgressSeconds);
         }
     }
 
@@ -204,66 +211,77 @@ namespace Arena.Networking
 
     public static class RoomSnapshotCodec
     {
-        private const int MaxProjectilesInSnapshot = 128;
+        public const int MaxUnreliableSnapshotBytes = 1200;
+        private const int MaxProjectilesInSnapshot = 64;
+        private const int ProjectileEncodedBytes = 16;
 
         public static byte[] Encode(RoomSnapshotMessage message)
         {
-            using var stream = new MemoryStream(640);
+            using var stream = new MemoryStream(512);
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
             writer.Write(message.RoomId ?? string.Empty);
             writer.Write(message.RoomName ?? string.Empty);
             writer.Write((byte)message.State);
-            writer.Write(message.MaxPlayers);
+            writer.Write((byte)Math.Clamp(message.MaxPlayers, 0, 255));
             writer.Write(message.ProtocolVersion ?? string.Empty);
-            writer.Write(message.Slots.Count);
+            writer.Write((byte)Math.Clamp(message.Slots.Count, 0, 32));
 
-            for (int i = 0; i < message.Slots.Count; i++)
+            int slotCount = Math.Min(message.Slots.Count, 32);
+            for (int i = 0; i < slotCount; i++)
             {
                 SyncedSlotState slot = message.Slots[i];
-                writer.Write(slot.SlotIndex);
-                writer.Write(slot.PlayerId.ToString());
+                byte flags = 0;
+                if (slot.IsHost) flags |= 1 << 0;
+                if (slot.IsBot) flags |= 1 << 1;
+                if (slot.IsReady) flags |= 1 << 2;
+                if (slot.IsInvulnerable) flags |= 1 << 3;
+                if (slot.IsStealthed) flags |= 1 << 4;
+
+                writer.Write((byte)Math.Clamp(slot.SlotIndex, 0, 255));
+                writer.Write(slot.PlayerId.Value.ToByteArray());
                 writer.Write(slot.DisplayName ?? string.Empty);
                 writer.Write((byte)slot.ConnectionState);
-                writer.Write(slot.IsHost);
-                writer.Write(slot.IsBot);
-                writer.Write(slot.PosX);
-                writer.Write(slot.PosZ);
+                writer.Write(flags);
+                writer.Write(QuantizePosition(slot.PosX));
+                writer.Write(QuantizePosition(slot.PosZ));
                 writer.Write(slot.CharacterId ?? CharacterCatalog.DefaultCharacterId);
-                writer.Write(slot.IsReady);
-                writer.Write(slot.AimX);
-                writer.Write(slot.AimZ);
-                writer.Write(slot.CurrentHp);
-                writer.Write(slot.MaxHp);
+                writer.Write(QuantizeUnitAxis(slot.AimX));
+                writer.Write(QuantizeUnitAxis(slot.AimZ));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.CurrentHp), 0, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.MaxHp), 0, ushort.MaxValue));
                 writer.Write(slot.LifeState);
-                writer.Write(slot.IsInvulnerable);
-                writer.Write(slot.Kills);
-                writer.Write(slot.TotalPlayerDamageDealt);
-                writer.Write(slot.Level);
-                writer.Write(slot.CurrentExp);
-                writer.Write(slot.ExpToNextLevel);
-                writer.Write(slot.PendingUpgradeCount);
-                writer.Write(slot.K1Cooldown);
-                writer.Write(slot.K2Cooldown);
+                writer.Write((ushort)Math.Clamp(slot.Kills, 0, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.TotalPlayerDamageDealt), 0, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp(slot.Level, 1, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp(slot.CurrentExp, 0, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp(slot.ExpToNextLevel, 1, ushort.MaxValue));
+                writer.Write((byte)Math.Clamp(slot.PendingUpgradeCount, 0, 255));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.K1Cooldown * 100f), 0, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.K2Cooldown * 100f), 0, ushort.MaxValue));
                 writer.Write((byte)Math.Clamp(slot.K2SkillCount, 0, 255));
                 writer.Write(slot.K2DominantElement);
-                writer.Write(slot.ShieldAmount);
-                writer.Write(slot.IsStealthed);
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.ShieldAmount), 0, ushort.MaxValue));
                 writer.Write((byte)Math.Clamp(slot.RerollCharges, 0, 255));
+                writer.Write((byte)Math.Clamp(slot.HeartsCollected, 0, 255));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.AltarProgressSeconds * 100f), 0, ushort.MaxValue));
             }
 
-            int projCount = Math.Min(message.Projectiles.Count, MaxProjectilesInSnapshot);
-            writer.Write(projCount);
+            writer.Flush();
+            int remainingBudget = Math.Max(0, MaxUnreliableSnapshotBytes - (int)stream.Position - 2);
+            int maxByBudget = remainingBudget / ProjectileEncodedBytes;
+            int projCount = Math.Min(Math.Min(message.Projectiles.Count, MaxProjectilesInSnapshot), maxByBudget);
+            writer.Write((ushort)projCount);
             for (int i = 0; i < projCount; i++)
             {
                 SyncedProjectileState p = message.Projectiles[i];
                 writer.Write(p.Id);
                 writer.Write((byte)Math.Clamp(p.OwnerSlot, 0, 255));
                 writer.Write(p.Kind);
-                writer.Write(p.X);
-                writer.Write(p.Z);
-                writer.Write(p.DirX);
-                writer.Write(p.DirZ);
-                writer.Write(p.Radius);
+                writer.Write(QuantizePosition(p.X));
+                writer.Write(QuantizePosition(p.Z));
+                writer.Write(QuantizeUnitAxis(p.DirX));
+                writer.Write(QuantizeUnitAxis(p.DirZ));
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(p.Radius * 100f), 0, ushort.MaxValue));
             }
 
             writer.Flush();
@@ -287,57 +305,66 @@ namespace Arena.Networking
                 byte rawState = reader.ReadByte();
                 if (!Enum.IsDefined(typeof(RoomState), (int)rawState)) return false;
 
-                int maxPlayers = reader.ReadInt32();
+                int maxPlayers = reader.ReadByte();
                 string version = reader.ReadString();
-                int count = reader.ReadInt32();
+                int count = reader.ReadByte();
                 if (count < 0 || count > 32) return false;
 
                 var slots = new List<SyncedSlotState>(count);
                 for (int i = 0; i < count; i++)
                 {
-                    int slotIndex = reader.ReadInt32();
-                    if (!PlayerId.TryParse(reader.ReadString(), out PlayerId pid)) return false;
+                    int slotIndex = reader.ReadByte();
+                    byte[] guidBytes = reader.ReadBytes(16);
+                    if (guidBytes.Length != 16) return false;
+                    var guid = new Guid(guidBytes);
+                    if (guid == Guid.Empty) return false;
+                    var pid = new PlayerId(guid);
 
                     string displayName = reader.ReadString();
                     byte rawConn = reader.ReadByte();
                     if (!Enum.IsDefined(typeof(ConnectionState), (int)rawConn)) return false;
 
-                    bool isHost = reader.ReadBoolean();
-                    bool isBot = reader.ReadBoolean();
-                    float posX = reader.ReadSingle();
-                    float posZ = reader.ReadSingle();
+                    byte flags = reader.ReadByte();
+                    bool isHost = (flags & (1 << 0)) != 0;
+                    bool isBot = (flags & (1 << 1)) != 0;
+                    bool isReady = (flags & (1 << 2)) != 0;
+                    bool isInvuln = (flags & (1 << 3)) != 0;
+                    bool stealthed = (flags & (1 << 4)) != 0;
+
+                    float posX = DequantizePosition(reader.ReadInt16());
+                    float posZ = DequantizePosition(reader.ReadInt16());
                     string characterId = reader.ReadString();
-                    bool isReady = reader.ReadBoolean();
-                    float aimX = reader.ReadSingle();
-                    float aimZ = reader.ReadSingle();
-                    float currentHp = reader.ReadSingle();
-                    float maxHp = reader.ReadSingle();
+                    float aimX = DequantizeUnitAxis(reader.ReadSByte());
+                    float aimZ = DequantizeUnitAxis(reader.ReadSByte());
+                    float currentHp = reader.ReadUInt16();
+                    float maxHp = reader.ReadUInt16();
                     byte lifeState = reader.ReadByte();
-                    bool isInvuln = reader.ReadBoolean();
-                    int kills = reader.ReadInt32();
-                    float dmgDealt = reader.ReadSingle();
-                    int level = reader.ReadInt32();
-                    int currentExp = reader.ReadInt32();
-                    int expToNext = reader.ReadInt32();
-                    int pendingUpgrades = reader.ReadInt32();
-                    float k1Cd = reader.ReadSingle();
-                    float k2Cd = reader.ReadSingle();
+                    int kills = reader.ReadUInt16();
+                    float dmgDealt = reader.ReadUInt16();
+                    int level = reader.ReadUInt16();
+                    int currentExp = reader.ReadUInt16();
+                    int expToNext = reader.ReadUInt16();
+                    int pendingUpgrades = reader.ReadByte();
+                    float k1Cd = reader.ReadUInt16() / 100f;
+                    float k2Cd = reader.ReadUInt16() / 100f;
                     int k2Count = reader.ReadByte();
                     byte k2Dom = reader.ReadByte();
-                    float shield = reader.ReadSingle();
-                    bool stealthed = reader.ReadBoolean();
+                    float shield = reader.ReadUInt16();
                     int rerolls = reader.ReadByte();
+                    int hearts = reader.ReadByte();
+                    float altarProgress = reader.ReadUInt16() / 100f;
 
                     slots.Add(new SyncedSlotState(
                         slotIndex, pid, displayName, (ConnectionState)rawConn, isHost, isBot, posX, posZ,
                         characterId, isReady, aimX, aimZ, currentHp, maxHp, lifeState, isInvuln, kills, dmgDealt,
-                        level, currentExp, expToNext, pendingUpgrades, k1Cd, k2Cd, k2Count, k2Dom, shield, stealthed, rerolls));
+                        level, currentExp, expToNext, pendingUpgrades, k1Cd, k2Cd, k2Count, k2Dom, shield, stealthed,
+                        rerolls, hearts, altarProgress));
                 }
 
                 var projectiles = new List<SyncedProjectileState>();
-                if (stream.Position < stream.Length)
+                if (stream.Position + 2 <= stream.Length)
                 {
-                    int projCount = reader.ReadInt32();
+                    int projCount = reader.ReadUInt16();
                     if (projCount < 0 || projCount > MaxProjectilesInSnapshot) return false;
 
                     for (int i = 0; i < projCount; i++)
@@ -346,11 +373,11 @@ namespace Arena.Networking
                             reader.ReadUInt32(),
                             reader.ReadByte(),
                             reader.ReadByte(),
-                            reader.ReadSingle(),
-                            reader.ReadSingle(),
-                            reader.ReadSingle(),
-                            reader.ReadSingle(),
-                            reader.ReadSingle()));
+                            DequantizePosition(reader.ReadInt16()),
+                            DequantizePosition(reader.ReadInt16()),
+                            DequantizeUnitAxis(reader.ReadSByte()),
+                            DequantizeUnitAxis(reader.ReadSByte()),
+                            reader.ReadUInt16() / 100f));
                     }
                 }
 
@@ -360,6 +387,11 @@ namespace Arena.Networking
             catch (EndOfStreamException) { return false; }
             catch (IOException) { return false; }
         }
+
+        private static short QuantizePosition(float v) => (short)Math.Clamp((int)MathF.Round(v * 100f), short.MinValue, short.MaxValue);
+        private static float DequantizePosition(short v) => v / 100f;
+        private static sbyte QuantizeUnitAxis(float v) => (sbyte)Math.Clamp((int)MathF.Round(v * 127f), -127, 127);
+        private static float DequantizeUnitAxis(sbyte v) => v / 127f;
     }
 
     public static class SessionTokenCodec
@@ -602,9 +634,11 @@ namespace Arena.Networking
 
     public static class CombatVisualEventCodec
     {
+        public const int MaxEventsPerBatch = 32;
+
         public static byte[] EncodeBatch(IReadOnlyList<CombatVisualEvent> events)
         {
-            int count = events != null ? Math.Min(events.Count, 64) : 0;
+            int count = events != null ? Math.Min(events.Count, MaxEventsPerBatch) : 0;
             using var stream = new MemoryStream(4 + (count * 32));
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
             writer.Write(count);
@@ -652,6 +686,302 @@ namespace Arena.Networking
                         reader.ReadInt32()));
                 }
 
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public static class ExpOrbDeltaCodec
+    {
+        public static byte[] EncodeDelta(IReadOnlyList<uint> removedIds, IReadOnlyList<ExpOrbRecord> addedOrbs)
+        {
+            int removedCount = removedIds != null ? Math.Min(removedIds.Count, 512) : 0;
+            int addedCount = addedOrbs != null ? Math.Min(addedOrbs.Count, 512) : 0;
+            using var stream = new MemoryStream(8 + (removedCount * 4) + (addedCount * 14));
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(removedCount);
+            for (int i = 0; i < removedCount; i++)
+            {
+                writer.Write(removedIds[i]);
+            }
+
+            writer.Write(addedCount);
+            for (int i = 0; i < addedCount; i++)
+            {
+                ExpOrbRecord o = addedOrbs[i];
+                writer.Write(o.OrbId);
+                writer.Write(o.PosX);
+                writer.Write(o.PosZ);
+                writer.Write((ushort)Math.Clamp(o.Value, 1, ushort.MaxValue));
+            }
+
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecodeDelta(byte[] payload, out List<uint> removedIds, out List<ExpOrbRecord> addedOrbs)
+        {
+            removedIds = new List<uint>();
+            addedOrbs = new List<ExpOrbRecord>();
+            if (payload == null || payload.Length < 8) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                int removedCount = reader.ReadInt32();
+                if (removedCount < 0 || removedCount > 512) return false;
+                for (int i = 0; i < removedCount; i++)
+                {
+                    removedIds.Add(reader.ReadUInt32());
+                }
+
+                int addedCount = reader.ReadInt32();
+                if (addedCount < 0 || addedCount > 512) return false;
+                for (int i = 0; i < addedCount; i++)
+                {
+                    addedOrbs.Add(new ExpOrbRecord(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadUInt16()));
+                }
+
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public readonly struct SyncedBossState
+    {
+        public bool Spawned { get; }
+        public bool Alive { get; }
+        public float PosX { get; }
+        public float PosZ { get; }
+        public float CurrentHp { get; }
+        public float MaxHp { get; }
+
+        public SyncedBossState(bool spawned, bool alive, float posX, float posZ, float currentHp, float maxHp)
+        {
+            Spawned = spawned;
+            Alive = alive;
+            PosX = posX;
+            PosZ = posZ;
+            CurrentHp = currentHp;
+            MaxHp = maxHp;
+        }
+    }
+
+    public readonly struct SyncedHeartState
+    {
+        public uint HeartId { get; }
+        public float PosX { get; }
+        public float PosZ { get; }
+        public bool IsCollected { get; }
+
+        public SyncedHeartState(uint heartId, float posX, float posZ, bool isCollected)
+        {
+            HeartId = heartId;
+            PosX = posX;
+            PosZ = posZ;
+            IsCollected = isCollected;
+        }
+    }
+
+    public readonly struct SyncedAltarState
+    {
+        public uint AltarId { get; }
+        public float PosX { get; }
+        public float PosZ { get; }
+        public float Radius { get; }
+        public bool IsActive { get; }
+
+        public SyncedAltarState(uint altarId, float posX, float posZ, float radius, bool isActive)
+        {
+            AltarId = altarId;
+            PosX = posX;
+            PosZ = posZ;
+            Radius = radius;
+            IsActive = isActive;
+        }
+    }
+
+    public readonly struct SyncedWorldPropsMessage
+    {
+        public bool RevivesLocked { get; }
+        public SyncedBossState Boss { get; }
+        public IReadOnlyList<SyncedHeartState> Hearts { get; }
+        public IReadOnlyList<SyncedAltarState> Altars { get; }
+        public IReadOnlyList<MatchRankingEntry> Rankings { get; }
+
+        public SyncedWorldPropsMessage(
+            bool revivesLocked,
+            SyncedBossState boss,
+            IReadOnlyList<SyncedHeartState> hearts,
+            IReadOnlyList<SyncedAltarState> altars,
+            IReadOnlyList<MatchRankingEntry> rankings)
+        {
+            RevivesLocked = revivesLocked;
+            Boss = boss;
+            Hearts = hearts ?? Array.Empty<SyncedHeartState>();
+            Altars = altars ?? Array.Empty<SyncedAltarState>();
+            Rankings = rankings ?? Array.Empty<MatchRankingEntry>();
+        }
+    }
+
+    public static class WorldPropsSyncCodec
+    {
+        public static byte[] Encode(SyncedWorldPropsMessage msg)
+        {
+            using var stream = new MemoryStream(256);
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(msg.RevivesLocked);
+            writer.Write(msg.Boss.Spawned);
+            writer.Write(msg.Boss.Alive);
+            writer.Write(msg.Boss.PosX);
+            writer.Write(msg.Boss.PosZ);
+            writer.Write(msg.Boss.CurrentHp);
+            writer.Write(msg.Boss.MaxHp);
+
+            writer.Write((byte)Math.Clamp(msg.Hearts.Count, 0, 64));
+            for (int i = 0; i < Math.Min(msg.Hearts.Count, 64); i++)
+            {
+                SyncedHeartState h = msg.Hearts[i];
+                writer.Write(h.HeartId);
+                writer.Write(h.PosX);
+                writer.Write(h.PosZ);
+                writer.Write(h.IsCollected);
+            }
+
+            writer.Write((byte)Math.Clamp(msg.Altars.Count, 0, 16));
+            for (int i = 0; i < Math.Min(msg.Altars.Count, 16); i++)
+            {
+                SyncedAltarState a = msg.Altars[i];
+                writer.Write(a.AltarId);
+                writer.Write(a.PosX);
+                writer.Write(a.PosZ);
+                writer.Write(a.Radius);
+                writer.Write(a.IsActive);
+            }
+
+            writer.Write((byte)Math.Clamp(msg.Rankings.Count, 0, 16));
+            for (int i = 0; i < Math.Min(msg.Rankings.Count, 16); i++)
+            {
+                MatchRankingEntry r = msg.Rankings[i];
+                writer.Write((byte)Math.Clamp(r.Rank, 0, 255));
+                writer.Write(r.IsSharedRank);
+                writer.Write(r.PlayerId.Value.ToByteArray());
+                writer.Write(r.DisplayName ?? string.Empty);
+                writer.Write((byte)Math.Clamp(r.SlotIndex, 0, 255));
+                writer.Write((ushort)Math.Clamp(r.Kills, 0, ushort.MaxValue));
+                writer.Write((ushort)Math.Clamp(r.Level, 1, ushort.MaxValue));
+                writer.Write(r.TotalPlayerDamageDealt);
+                writer.Write(r.KilledBoss);
+                writer.Write(r.IsSurvivor);
+            }
+
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecode(byte[] payload, out SyncedWorldPropsMessage msg)
+        {
+            msg = default;
+            if (payload == null || payload.Length < 19) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                bool locked = reader.ReadBoolean();
+                var boss = new SyncedBossState(
+                    reader.ReadBoolean(),
+                    reader.ReadBoolean(),
+                    reader.ReadSingle(),
+                    reader.ReadSingle(),
+                    reader.ReadSingle(),
+                    reader.ReadSingle());
+
+                int heartCount = reader.ReadByte();
+                var hearts = new List<SyncedHeartState>(heartCount);
+                for (int i = 0; i < heartCount; i++)
+                {
+                    hearts.Add(new SyncedHeartState(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadBoolean()));
+                }
+
+                int altarCount = reader.ReadByte();
+                var altars = new List<SyncedAltarState>(altarCount);
+                for (int i = 0; i < altarCount; i++)
+                {
+                    altars.Add(new SyncedAltarState(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadBoolean()));
+                }
+
+                int rankCount = reader.ReadByte();
+                var ranks = new List<MatchRankingEntry>(rankCount);
+                for (int i = 0; i < rankCount; i++)
+                {
+                    byte rank = reader.ReadByte();
+                    bool shared = reader.ReadBoolean();
+                    byte[] gBytes = reader.ReadBytes(16);
+                    var pid = gBytes.Length == 16 && new Guid(gBytes) != Guid.Empty ? new PlayerId(new Guid(gBytes)) : PlayerId.Empty;
+                    ranks.Add(new MatchRankingEntry(
+                        rank,
+                        shared,
+                        pid,
+                        reader.ReadString(),
+                        reader.ReadByte(),
+                        reader.ReadUInt16(),
+                        reader.ReadUInt16(),
+                        reader.ReadSingle(),
+                        reader.ReadBoolean(),
+                        reader.ReadBoolean()));
+                }
+
+                msg = new SyncedWorldPropsMessage(locked, boss, hearts, altars, ranks);
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public static class DevCommandCodec
+    {
+        public static byte[] Encode(DeveloperCommand cmd)
+        {
+            using var stream = new MemoryStream(64);
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write((byte)cmd.Kind);
+            writer.Write(cmd.TargetPlayerId.Value.ToByteArray());
+            writer.Write(cmd.IntValue);
+            writer.Write(cmd.FloatValue);
+            writer.Write(cmd.StringValue ?? string.Empty);
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecode(byte[] payload, out DeveloperCommand cmd)
+        {
+            cmd = default;
+            if (payload == null || payload.Length < 25) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                byte rawKind = reader.ReadByte();
+                if (!Enum.IsDefined(typeof(DevCommandKind), (int)rawKind)) return false;
+
+                byte[] guidBytes = reader.ReadBytes(16);
+                if (guidBytes.Length != 16) return false;
+                var guid = new Guid(guidBytes);
+                PlayerId targetId = guid == Guid.Empty ? PlayerId.Empty : new PlayerId(guid);
+                cmd = new DeveloperCommand(
+                    (DevCommandKind)rawKind,
+                    targetId,
+                    reader.ReadInt32(),
+                    reader.ReadSingle(),
+                    reader.ReadString());
                 return true;
             }
             catch (EndOfStreamException) { return false; }

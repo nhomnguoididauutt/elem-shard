@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq;
 using Arena.Core;
+using Arena.Developer;
 using Arena.Gameplay;
 using Arena.Networking;
 using Arena.Networking.Unity;
@@ -229,13 +230,14 @@ namespace Arena.Tests.PlayMode
             Assert.IsTrue(_host.StartMatch(), "Host must be able to start match when both players are ready.");
 
             float waitPlaying = 0f;
-            while (waitPlaying < 6f && _host.HostSession.State != RoomState.Playing)
+            while (waitPlaying < 6f && _host.HostSession.State != RoomState.FinalDuel)
             {
                 waitPlaying += Time.unscaledDeltaTime;
                 yield return null;
             }
 
-            Assert.AreEqual(RoomState.Playing, _host.HostSession.State, "Room must transition from Countdown/Loading to Playing.");
+            // 2-player match enters FinalDuel immediately at End-of-Tick per BA 5.2.
+            Assert.AreEqual(RoomState.FinalDuel, _host.HostSession.State, "2-player match must transition to FinalDuel.");
 
             Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(hostId, out var hostCombatant));
             Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(clientId, out var clientCombatant));
@@ -313,13 +315,13 @@ namespace Arena.Tests.PlayMode
 
             Assert.IsTrue(_host.StartMatch());
             wait = 0f;
-            while (wait < 6f && _host.HostSession.State != RoomState.Playing)
+            while (wait < 6f && _host.HostSession.State != RoomState.FinalDuel)
             {
                 wait += Time.unscaledDeltaTime;
                 yield return null;
             }
 
-            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+            Assert.AreEqual(RoomState.FinalDuel, _host.HostSession.State);
             Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(hostId, out var hostC));
             Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(clientId, out var clientC));
 
@@ -362,13 +364,13 @@ namespace Arena.Tests.PlayMode
 
             Assert.IsTrue(_host.StartMatch());
             wait = 0f;
-            while (wait < 6f && _host.HostSession.State != RoomState.Playing)
+            while (wait < 6f && _host.HostSession.State != RoomState.FinalDuel)
             {
                 wait += Time.unscaledDeltaTime;
                 yield return null;
             }
 
-            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+            Assert.AreEqual(RoomState.FinalDuel, _host.HostSession.State);
 
             // Test disconnect + valid token reconnect restores exact slot without duplicate avatar.
             _client.StopSession();
@@ -412,13 +414,13 @@ namespace Arena.Tests.PlayMode
 
             Assert.IsTrue(_host.StartMatch());
             wait = 0f;
-            while (wait < 6f && _host.HostSession.State != RoomState.Playing)
+            while (wait < 6f && _host.HostSession.State != RoomState.FinalDuel)
             {
                 wait += Time.unscaledDeltaTime;
                 yield return null;
             }
 
-            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+            Assert.AreEqual(RoomState.FinalDuel, _host.HostSession.State);
             Assert.Greater(_host.Simulation.Combat.ExpOrbs.RemainingGroundExp, 0, "EXP orbs must spawn at match start.");
 
             // Place a test orb right on Client and grant enough EXP for an upgrade offer.
@@ -462,6 +464,95 @@ namespace Arena.Tests.PlayMode
             _client.TriggerLocalK2(explicitSeq: seq);
             yield return new WaitForSecondsRealtime(0.25f);
             Assert.AreEqual(2, clientC.K2Chain.Entries.Count, "Duplicate K2 seq=5 must be ignored even at cd=0.");
+
+            // Test Client -> Host K1 trigger over UDP (NV01 Shield or movement).
+            float clientK1Before = clientC.K1CooldownRemaining;
+            _client.TriggerLocalK1();
+            yield return new WaitForSecondsRealtime(0.25f);
+            Assert.Greater(clientC.K1CooldownRemaining, clientK1Before, "Client K1 must reach Host and trigger cooldown over UDP.");
+        }
+
+        [UnityTest]
+        public IEnumerator FourAndSevenSlotRooms_FragmentedExpSync_BossRefill_Reconnect_AndHostOnlyDevMode()
+        {
+            // Verify both 4-player (98 orbs / 1376B) and 7-player (164 orbs / 2300B) rooms sync ALL orbs cleanly via ReliableFragmentedSequenced.
+            int[] roomSizes = { 4, 7 };
+            for (int r = 0; r < roomSizes.Length; r++)
+            {
+                int targetSlots = roomSizes[r];
+                ushort port = (ushort)(17780 + r);
+                _host = CreateRuntime($"HostRoom{targetSlots}", out _hostGo);
+                _client = CreateRuntime($"ClientRoom{targetSlots}", out _clientGo);
+
+                var hostId = PlayerId.NewId();
+                var clientId = PlayerId.NewId();
+                Assert.IsTrue(_host.StartHost(hostId, "Host", $"Room{targetSlots}", 7, string.Empty, port, enableBroadcast: false));
+                Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+                Assert.IsTrue(_client.StartClient(clientId, "Client", ep));
+                yield return WaitUntilConnected(_client, 5f);
+                Assert.IsTrue(_client.IsConnected);
+
+                string validToken = _client.SavedReconnectToken;
+                Assert.IsTrue(_host.ConfigureBots(targetSlots - 2, autoFillEmptySlots: false));
+                Assert.AreEqual(targetSlots, _host.HostSession.Slots.Count);
+
+                _client.ToggleLocalReady();
+                float wait = 0f;
+                while (wait < 2f && !_host.HostSession.FindSlot(clientId).IsReady) { wait += Time.unscaledDeltaTime; yield return null; }
+                Assert.IsTrue(_host.StartMatch());
+                wait = 0f;
+                while (wait < 6f && _host.HostSession.State != RoomState.Playing) { wait += Time.unscaledDeltaTime; yield return null; }
+                Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+
+                int expectedOrbs = (250 + (550 * targetSlots)) / 25;
+                wait = 0f;
+                while (wait < 3f && _client.LastFullExpSyncOrbCount != expectedOrbs) { wait += Time.unscaledDeltaTime; yield return null; }
+                Assert.AreEqual(expectedOrbs, _client.LastFullExpSyncOrbCount, $"{targetSlots}-slot room must receive initial full fragmented sync of all {expectedOrbs} EXP orbs over UDP without OverflowException.");
+                wait = 0f;
+                while (wait < 2f && _client.LocalExpOrbs.Count != _host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs().Count) { wait += Time.unscaledDeltaTime; yield return null; }
+                Assert.AreEqual(_host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs().Count, _client.LocalExpOrbs.Count, "Client EXP orb count must match Host live uncollected count after delta pickups.");
+
+                // Test Host-only DevMode rejects unauthorized Client packet.
+                int beforeRejects = _host.DevUnauthorizedAttemptsReceived;
+                _client.SendUnauthorizedDevCommandAttemptForTest(new DeveloperCommand(DevCommandKind.SpawnBoss, clientId));
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.Greater(_host.DevUnauthorizedAttemptsReceived, beforeRejects, "Host must reject Client DevCommand packets.");
+                Assert.IsFalse(_host.Simulation.Combat.Boss.HasSpawned);
+
+                // Deplete orbs -> verify Boss auto-spawns (< 20% EXP) & refills EXP cap once; DevMode second SpawnBoss must reject.
+                foreach (ExpOrbRecord o in _host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs()) o.IsCollected = true;
+                _host.Simulation.Combat.ExpOrbsDirty = true;
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(_host.Simulation.Combat.Boss.HasSpawned, "Boss must auto-spawn when ground EXP falls below 20%.");
+                DevCommandResult dupBoss = _host.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.SpawnBoss, hostId));
+                Assert.IsFalse(dupBoss.Accepted, "Second Boss spawn via DevMode must be rejected.");
+                Assert.AreEqual(GameplayErrorCode.BossAlreadySpawned.ToCodeString(), dupBoss.ErrorCode);
+                wait = 0f;
+                while (wait < 3f && (!_client.HasWorldProps || !_client.LatestWorldProps.Boss.Spawned || _client.LocalExpOrbs.Count != _host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs().Count))
+                {
+                    wait += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                Assert.IsTrue(_client.LatestWorldProps.Boss.Spawned, "Boss spawn must sync to Client.");
+                Assert.AreEqual(_host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs().Count, _client.LocalExpOrbs.Count, "Post-Boss EXP refill must match Host live count on Client.");
+
+                // Reconnect Client and verify full fragmented EXP sync arrives again.
+                _client.StopSession();
+                yield return new WaitForSecondsRealtime(0.6f);
+                CleanupRuntime(ref _client, ref _clientGo);
+                _client = CreateRuntime($"ClientRoom{targetSlots}_Rec", out _clientGo);
+                Assert.IsTrue(_client.StartClient(clientId, "Client", ep, reconnectToken: validToken));
+                yield return WaitUntilConnected(_client, 5f);
+                int hostCountAtReconnect = _host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs().Count;
+                wait = 0f;
+                while (wait < 3f && _client.LastFullExpSyncOrbCount == 0) { wait += Time.unscaledDeltaTime; yield return null; }
+                Assert.Greater(_client.LastFullExpSyncOrbCount, 0, "Reconnected Client must receive full fragmented EXP orb sync.");
+                Assert.AreEqual(_host.Simulation.Combat.ExpOrbs.GetUncollectedOrbs().Count, _client.LocalExpOrbs.Count, "Reconnected Client EXP orbs must match Host live count.");
+
+                CleanupRuntime(ref _client, ref _clientGo);
+                CleanupRuntime(ref _host, ref _hostGo);
+            }
         }
 
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)

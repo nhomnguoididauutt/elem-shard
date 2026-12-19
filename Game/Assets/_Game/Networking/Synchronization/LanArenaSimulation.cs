@@ -306,7 +306,9 @@ namespace Arena.Networking
                     (byte)c.K2Chain.DominantElement,
                     c.Status.ShieldAmount,
                     c.Status.IsStealthed,
-                    c.RerollCharges
+                    c.RerollCharges,
+                    c.HeartsCollected,
+                    c.AltarProgressSeconds
                 ));
             }
 
@@ -336,6 +338,48 @@ namespace Arena.Networking
                 _snapshotSlotsBuffer,
                 _snapshotProjectilesBuffer
             );
+        }
+        public SyncedWorldPropsMessage BuildWorldPropsSnapshot()
+        {
+            SyncedBossState boss = _combat.Boss.HasSpawned && _combat.Boss.State != null
+                ? new SyncedBossState(
+                    true,
+                    _combat.Boss.IsAlive,
+                    _combat.Boss.State.PosX,
+                    _combat.Boss.State.PosZ,
+                    _combat.Boss.State.CurrentHp,
+                    _combat.Boss.State.MaxHp)
+                : default;
+
+            var hearts = new List<SyncedHeartState>(_combat.Revival.Hearts.Count);
+            for (int i = 0; i < _combat.Revival.Hearts.Count; i++)
+            {
+                HeartPickupRecord h = _combat.Revival.Hearts[i];
+                hearts.Add(new SyncedHeartState(h.HeartId, h.PosX, h.PosZ, h.IsCollected));
+            }
+
+            var altars = new List<SyncedAltarState>(_combat.Revival.Altars.Count);
+            for (int i = 0; i < _combat.Revival.Altars.Count; i++)
+            {
+                AltarRecord a = _combat.Revival.Altars[i];
+                altars.Add(new SyncedAltarState(a.AltarId, a.PosX, a.PosZ, a.Radius, a.IsActive));
+            }
+
+            return new SyncedWorldPropsMessage(
+                _combat.Revival.RevivesLocked,
+                boss,
+                hearts,
+                altars,
+                _combat.LastRankings
+            );
+        }
+
+        public void TickBots(RoomSession session, float dt)
+        {
+            if (session != null)
+            {
+                _combat.TickBots(session.Slots, session.State, dt);
+            }
         }
     }
 }

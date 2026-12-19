@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Arena.Core;
+using Arena.Developer;
 using Arena.Gameplay;
 using Arena.Session;
 using Unity.Collections;
@@ -31,6 +32,9 @@ namespace Arena.Networking.Unity
         public const string CardOfferMessageName = "Arena.CardOffer";
         public const string CardSelectMessageName = "Arena.CardSelect";
         public const string ExpSyncMessageName = "Arena.ExpSync";
+        public const string ExpDeltaMessageName = "Arena.ExpDelta";
+        public const string WorldPropsMessageName = "Arena.WorldProps";
+        public const string DevCommandMessageName = "Arena.DevCmd";
         public const string ErrorConnectTimeout = "ERR_CONNECT_TIMEOUT";
         public const string ErrorConnectFailed = "ERR_CONNECT_FAILED";
         public const string ErrorStartClientFailed = "ERR_START_CLIENT_FAILED";
@@ -53,7 +57,12 @@ namespace Arena.Networking.Unity
 
         private readonly List<CombatVisualEvent> _visualEventBuffer = new List<CombatVisualEvent>(16);
         private readonly List<ExpOrbRecord> _localExpOrbs = new List<ExpOrbRecord>(64);
+        private readonly Dictionary<uint, ExpOrbRecord> _sentOrbSnapshot = new Dictionary<uint, ExpOrbRecord>(200);
+        private readonly List<uint> _deltaRemovedBuffer = new List<uint>(16);
+        private readonly List<ExpOrbRecord> _deltaAddedBuffer = new List<ExpOrbRecord>(16);
         private int _lastSentExpCount = -1;
+        private double _worldPropsPublishTimer;
+        private DeveloperCommandExecutor _devExecutor;
         private bool _messagesRegistered;
         private bool _clientCallbacksAttached;
         private bool _isManualDisconnect;
@@ -101,7 +110,12 @@ namespace Arena.Networking.Unity
         public bool HasSnapshot { get; private set; }
         public SyncedCardOfferMessage ActiveLocalCardOffer { get; private set; }
         public bool HasActiveLocalCardOffer { get; private set; }
+        public SyncedWorldPropsMessage LatestWorldProps { get; private set; }
+        public bool HasWorldProps { get; private set; }
         public IReadOnlyList<ExpOrbRecord> LocalExpOrbs => _localExpOrbs;
+        public int LastFullExpSyncOrbCount { get; private set; }
+        public string LastDevMessage { get; private set; } = string.Empty;
+        public int DevUnauthorizedAttemptsReceived { get; private set; }
         public IReadOnlyList<ActiveProjectile> HostActiveProjectiles =>
             Role == LanRuntimeRole.Host && _simulation != null ? _simulation.Combat.ActiveProjectiles : Array.Empty<ActiveProjectile>();
 
@@ -147,6 +161,7 @@ namespace Arena.Networking.Unity
 
         public event Action<RoomSnapshotMessage> SnapshotUpdated;
         public event Action<List<CombatVisualEvent>> CombatEventsReceived;
+        public event Action<SyncedWorldPropsMessage> WorldPropsUpdated;
 
         public void Initialize(NetworkManager networkManager, UnityTransport transport, GameConfig config = null)
         {
@@ -221,6 +236,8 @@ namespace Arena.Networking.Unity
             _lastHostState = _hostSession.State;
             _simulation.Clear();
             _simulation.EnsureAvatar(hostId, 0, hostName, _localSelectedCharacterId, _hostSession.State);
+            _devExecutor = new DeveloperCommandExecutor(_hostSession, _simulation.Combat, _config);
+            DevUnauthorizedAttemptsReceived = 0;
 
             _bridge = new NgoLanSessionBridge(_networkManager, _hostSession);
             _bridge.AttachHostCallbacks();
@@ -521,9 +538,140 @@ namespace Arena.Networking.Unity
 
             LastErrorCode = string.Empty;
             _simulation.ResetForMatch();
+            _sentOrbSnapshot.Clear();
+            _localExpOrbs.Clear();
+            HasWorldProps = false;
+            LatestWorldProps = default;
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            PublishHostWorldProps();
             LastStatusMessage = $"Returned to Lobby ({HostLanIpAddress}:{_activeGamePort})";
             return true;
+        }
+
+        public bool ConfigureBots(int manualBotCount, bool autoFillEmptySlots)
+        {
+            if (Role != LanRuntimeRole.Host || _hostSession == null)
+            {
+                return false;
+            }
+
+            SessionResult res = _hostSession.ConfigureBots(LocalPlayerId, manualBotCount, autoFillEmptySlots);
+            if (!res.Success)
+            {
+                LastErrorCode = res.ErrorCode;
+                LastStatusMessage = res.Message;
+                return false;
+            }
+
+            SyncBotAvatarsWithSession();
+            PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            return true;
+        }
+
+        public bool AddBot()
+        {
+            if (Role != LanRuntimeRole.Host || _hostSession == null) return false;
+            int currentBots = 0;
+            for (int i = 0; i < _hostSession.Slots.Count; i++)
+            {
+                if (_hostSession.Slots[i].IsBot) currentBots += 1;
+            }
+
+            return ConfigureBots(currentBots + 1, _hostSession.AutoFillEmptySlots);
+        }
+
+        public bool RemoveBot()
+        {
+            if (Role != LanRuntimeRole.Host || _hostSession == null) return false;
+            int currentBots = 0;
+            for (int i = 0; i < _hostSession.Slots.Count; i++)
+            {
+                if (_hostSession.Slots[i].IsBot) currentBots += 1;
+            }
+
+            return ConfigureBots(Math.Max(0, currentBots - 1), _hostSession.AutoFillEmptySlots);
+        }
+
+        public bool ToggleAutoFillBots()
+        {
+            if (Role != LanRuntimeRole.Host || _hostSession == null) return false;
+            int currentBots = 0;
+            for (int i = 0; i < _hostSession.Slots.Count; i++)
+            {
+                if (_hostSession.Slots[i].IsBot) currentBots += 1;
+            }
+
+            return ConfigureBots(currentBots, !_hostSession.AutoFillEmptySlots);
+        }
+
+        public DevCommandResult ExecuteHostDevCommand(DeveloperCommand command)
+        {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (Role != LanRuntimeRole.Host || _hostSession == null || _devExecutor == null)
+            {
+                LastErrorCode = GameplayErrorCode.DevCmdUnauthorized.ToCodeString();
+                LastDevMessage = "Only Host may execute developer commands.";
+                return DevCommandResult.Reject(GameplayErrorCode.DevCmdUnauthorized, LastDevMessage);
+            }
+
+            DevCommandResult res = _devExecutor.Execute(LocalPlayerId, command);
+            LastErrorCode = res.Accepted ? string.Empty : res.ErrorCode;
+            LastDevMessage = string.IsNullOrEmpty(res.Message) ? (res.Accepted ? "OK" : res.ErrorCode) : res.Message;
+            if (res.Accepted)
+            {
+                if (command.Kind == DevCommandKind.AddBot) SyncBotAvatarsWithSession();
+                if (command.Kind == DevCommandKind.SpawnBoss) PublishHostExpSync(forceFull: true);
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                PublishHostWorldProps();
+            }
+
+            return res;
+#else
+            LastErrorCode = GameplayErrorCode.DevCmdUnauthorized.ToCodeString();
+            return DevCommandResult.Reject(GameplayErrorCode.DevCmdUnauthorized, "Dev mode disabled in release build.");
+#endif
+        }
+
+        public void SendUnauthorizedDevCommandAttemptForTest(DeveloperCommand command)
+        {
+            if (Role != LanRuntimeRole.Client || !IsConnected || _networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            byte[] payload = DevCommandCodec.Encode(command);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessage(
+                DevCommandMessageName,
+                NetworkManager.ServerClientId,
+                writer,
+                NetworkDelivery.ReliableSequenced
+            );
+        }
+
+        private void SyncBotAvatarsWithSession()
+        {
+            if (_hostSession == null || _simulation == null) return;
+            var activeIds = new HashSet<PlayerId>();
+            for (int i = 0; i < _hostSession.Slots.Count; i++)
+            {
+                PlayerSlot s = _hostSession.Slots[i];
+                activeIds.Add(s.PlayerId);
+                _simulation.EnsureAvatar(s.PlayerId, s.SlotIndex, s.DisplayName, s.CharacterId, _hostSession.State);
+            }
+
+            var toRemove = new List<PlayerId>();
+            IReadOnlyList<PlayerId> keys = _simulation.Combat.CombatantKeys;
+            for (int i = 0; i < keys.Count; i++)
+            {
+                if (!activeIds.Contains(keys[i])) toRemove.Add(keys[i]);
+            }
+
+            for (int i = 0; i < toRemove.Count; i++)
+            {
+                _simulation.RemoveAvatar(toRemove[i]);
+            }
         }
 
         public void BroadcastHostSnapshot(bool reliable = true)
@@ -571,9 +719,14 @@ namespace Arena.Networking.Unity
             _pendingAimTap = false;
             _pendingPressK1 = false;
             _localExpOrbs.Clear();
+            _sentOrbSnapshot.Clear();
+            LastFullExpSyncOrbCount = 0;
             _lastSentExpCount = -1;
             HasActiveLocalCardOffer = false;
             ActiveLocalCardOffer = default;
+            HasWorldProps = false;
+            LatestWorldProps = default;
+            _devExecutor = null;
             _localReady = false;
             _lastHostState = RoomState.Offline;
             HostLanIpAddress = string.Empty;
@@ -646,14 +799,30 @@ namespace Arena.Networking.Unity
                     if (_lastHostState == RoomState.Playing)
                     {
                         _simulation.ResetForMatch(spawnExpOrbs: true, participantCount: _hostSession.Slots.Count);
+                        _sentOrbSnapshot.Clear();
                         _lastSentExpCount = -1;
-                        PublishHostExpSync();
+                        PublishHostExpSync(forceFull: true);
+                        PublishHostWorldProps();
                         LastStatusMessage = "Match PLAYING — Fight!";
+                    }
+                    else if (_lastHostState == RoomState.FinalDuel)
+                    {
+                        PublishHostWorldProps();
+                        LastStatusMessage = "FINAL DUEL — 2 ALIVE!";
+                    }
+                    else if (_lastHostState == RoomState.Results)
+                    {
+                        PublishHostWorldProps();
+                        LastStatusMessage = "MATCH ENDED — Results";
                     }
                     else if (_lastHostState == RoomState.Lobby)
                     {
                         HasActiveLocalCardOffer = false;
                         _localExpOrbs.Clear();
+                        _sentOrbSnapshot.Clear();
+                        HasWorldProps = false;
+                        LatestWorldProps = default;
+                        PublishHostWorldProps();
                     }
                     else if (_lastHostState == RoomState.Countdown)
                     {
@@ -664,15 +833,50 @@ namespace Arena.Networking.Unity
                 }
 
                 ApplyLocalHostInput();
+                if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
+                {
+                    _simulation.TickBots(_hostSession, dt);
+                }
+
                 _simulation.Step(dt);
+
+                if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
+                {
+                    EndOfTickOutcome outcome = _simulation.Combat.EvaluateEndOfTick(_hostSession.State);
+                    if (outcome.NextRoomState == RoomState.FinalDuel && _hostSession.State == RoomState.Playing)
+                    {
+                        _hostSession.TransitionToFinalDuel(LocalPlayerId);
+                        _lastHostState = _hostSession.State;
+                        PublishHostWorldProps();
+                        PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                        LastStatusMessage = "FINAL DUEL — 2 ALIVE!";
+                    }
+                    else if (outcome.NextRoomState == RoomState.Results)
+                    {
+                        _hostSession.TransitionToResults(LocalPlayerId);
+                        _lastHostState = _hostSession.State;
+                        PublishHostWorldProps();
+                        PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                        LastStatusMessage = "MATCH ENDED — Results";
+                    }
+                }
+
                 FlushCombatVisualEvents();
                 if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
                 {
-                    int uncollected = _simulation.Combat.ExpOrbs.RemainingGroundExp;
-                    if (uncollected != _lastSentExpCount)
+                    if (_simulation.Combat.ExpOrbsDirty)
                     {
-                        _lastSentExpCount = uncollected;
-                        PublishHostExpSync();
+                        _simulation.Combat.ExpOrbsDirty = false;
+                        _lastSentExpCount = _simulation.Combat.ExpOrbs.RemainingGroundExp;
+                        PublishHostExpSync(forceFull: false);
+                    }
+
+                    _worldPropsPublishTimer += dt;
+                    if (_simulation.Combat.WorldPropsDirty && _worldPropsPublishTimer >= 0.15)
+                    {
+                        _worldPropsPublishTimer = 0.0;
+                        _simulation.Combat.WorldPropsDirty = false;
+                        PublishHostWorldProps();
                     }
                 }
 
@@ -894,6 +1098,7 @@ namespace Arena.Networking.Unity
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(TriggerK2MessageName, HandleServerTriggerK2);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RequestCardOfferMessageName, HandleServerRequestCardOffer);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CardSelectMessageName, HandleServerCardSelect);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(DevCommandMessageName, HandleServerDevCommand);
             }
             else if (Role == LanRuntimeRole.Client)
             {
@@ -902,6 +1107,8 @@ namespace Arena.Networking.Unity
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CombatEventsMessageName, HandleClientCombatEvents);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CardOfferMessageName, HandleClientCardOffer);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ExpSyncMessageName, HandleClientExpSync);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ExpDeltaMessageName, HandleClientExpDelta);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(WorldPropsMessageName, HandleClientWorldProps);
             }
 
             _messagesRegistered = true;
@@ -926,6 +1133,9 @@ namespace Arena.Networking.Unity
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CombatEventsMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CardOfferMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ExpSyncMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ExpDeltaMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(WorldPropsMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(DevCommandMessageName);
             _messagesRegistered = false;
         }
 
@@ -952,9 +1162,10 @@ namespace Arena.Networking.Unity
             }
 
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
-            if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
+            if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel || _hostSession.State == RoomState.Results)
             {
-                PublishHostExpSync(clientId);
+                PublishHostExpSync(clientId, forceFull: true);
+                PublishHostWorldProps(clientId);
             }
         }
 
@@ -1164,7 +1375,67 @@ namespace Arena.Networking.Unity
             HasActiveLocalCardOffer = !msg.IsClosed && msg.OfferId != 0 && msg.Items.Count > 0;
         }
 
-        private void PublishHostExpSync(ulong? specificClientId = null)
+        private void HandleServerDevCommand(ulong senderClientId, FastBufferReader reader)
+        {
+            // Strict Host-only enforcement: reject every remote Client attempt regardless of payload.
+            if (senderClientId != NetworkManager.ServerClientId)
+            {
+                DevUnauthorizedAttemptsReceived += 1;
+                LastErrorCode = GameplayErrorCode.DevCmdUnauthorized.ToCodeString();
+                _logger?.Log(Arena.Core.LogLevel.Warning, LastErrorCode, $"Rejected unauthorized DevCommand from client {senderClientId}.");
+            }
+        }
+
+        private void PublishHostWorldProps(ulong? specificClientId = null)
+        {
+            if (_simulation == null)
+            {
+                return;
+            }
+
+            SyncedWorldPropsMessage msg = _simulation.BuildWorldPropsSnapshot();
+            LatestWorldProps = msg;
+            HasWorldProps = true;
+            WorldPropsUpdated?.Invoke(msg);
+
+            if (_networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening)
+            {
+                return;
+            }
+
+            if (!specificClientId.HasValue && _networkManager.ConnectedClientsIds.Count <= 1)
+            {
+                return;
+            }
+
+            byte[] payload = WorldPropsSyncCodec.Encode(msg);
+            NetworkDelivery delivery = payload.Length > 1150
+                ? NetworkDelivery.ReliableFragmentedSequenced
+                : NetworkDelivery.ReliableSequenced;
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            if (specificClientId.HasValue)
+            {
+                _networkManager.CustomMessagingManager.SendNamedMessage(WorldPropsMessageName, specificClientId.Value, writer, delivery);
+            }
+            else
+            {
+                _networkManager.CustomMessagingManager.SendNamedMessageToAll(WorldPropsMessageName, writer, delivery);
+            }
+        }
+
+        private void HandleClientWorldProps(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (WorldPropsSyncCodec.TryDecode(bytes, out SyncedWorldPropsMessage msg))
+            {
+                LatestWorldProps = msg;
+                HasWorldProps = true;
+                WorldPropsUpdated?.Invoke(msg);
+            }
+        }
+
+        private void PublishHostExpSync(ulong? specificClientId = null, bool forceFull = false)
         {
             _simulation.Combat.ExpOrbs.CopyUncollectedOrbs(_localExpOrbs);
             if (_networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening)
@@ -1177,16 +1448,67 @@ namespace Arena.Networking.Unity
                 return;
             }
 
+            // Use compact delta updates when broadcasting incremental pickups to connected clients.
+            if (!forceFull && !specificClientId.HasValue && _sentOrbSnapshot.Count > 0)
+            {
+                _deltaRemovedBuffer.Clear();
+                _deltaAddedBuffer.Clear();
+                var currentIds = new HashSet<uint>(_localExpOrbs.Count);
+                for (int i = 0; i < _localExpOrbs.Count; i++)
+                {
+                    ExpOrbRecord orb = _localExpOrbs[i];
+                    currentIds.Add(orb.OrbId);
+                    if (!_sentOrbSnapshot.ContainsKey(orb.OrbId))
+                    {
+                        _deltaAddedBuffer.Add(orb);
+                    }
+                }
+
+                foreach (uint prevId in _sentOrbSnapshot.Keys)
+                {
+                    if (!currentIds.Contains(prevId))
+                    {
+                        _deltaRemovedBuffer.Add(prevId);
+                    }
+                }
+
+                if (_deltaRemovedBuffer.Count == 0 && _deltaAddedBuffer.Count == 0)
+                {
+                    return;
+                }
+
+                byte[] deltaPayload = ExpOrbDeltaCodec.EncodeDelta(_deltaRemovedBuffer, _deltaAddedBuffer);
+                if (deltaPayload.Length <= 1150)
+                {
+                    using var deltaWriter = new FastBufferWriter(deltaPayload.Length + 4, Allocator.Temp);
+                    deltaWriter.WriteBytesSafe(deltaPayload);
+                    _networkManager.CustomMessagingManager.SendNamedMessageToAll(ExpDeltaMessageName, deltaWriter, NetworkDelivery.ReliableSequenced);
+                    RebuildSentOrbSnapshot();
+                    return;
+                }
+            }
+
+            // Full sync uses ReliableFragmentedSequenced to support 4-player (98 orbs / 1376B) and 7-player (164 orbs / 2300B) rooms safely.
             byte[] payload = ExpOrbSyncCodec.Encode(_localExpOrbs);
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
             if (specificClientId.HasValue)
             {
-                _networkManager.CustomMessagingManager.SendNamedMessage(ExpSyncMessageName, specificClientId.Value, writer, NetworkDelivery.ReliableSequenced);
+                _networkManager.CustomMessagingManager.SendNamedMessage(ExpSyncMessageName, specificClientId.Value, writer, NetworkDelivery.ReliableFragmentedSequenced);
             }
             else
             {
-                _networkManager.CustomMessagingManager.SendNamedMessageToAll(ExpSyncMessageName, writer, NetworkDelivery.ReliableSequenced);
+                _networkManager.CustomMessagingManager.SendNamedMessageToAll(ExpSyncMessageName, writer, NetworkDelivery.ReliableFragmentedSequenced);
+                RebuildSentOrbSnapshot();
+            }
+        }
+
+        private void RebuildSentOrbSnapshot()
+        {
+            _sentOrbSnapshot.Clear();
+            for (int i = 0; i < _localExpOrbs.Count; i++)
+            {
+                _sentOrbSnapshot[_localExpOrbs[i].OrbId] = _localExpOrbs[i];
             }
         }
 
@@ -1197,6 +1519,32 @@ namespace Arena.Networking.Unity
             {
                 _localExpOrbs.Clear();
                 _localExpOrbs.AddRange(orbs);
+                LastFullExpSyncOrbCount = orbs.Count;
+            }
+        }
+
+        private void HandleClientExpDelta(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (!ExpOrbDeltaCodec.TryDecodeDelta(bytes, out List<uint> removedIds, out List<ExpOrbRecord> addedOrbs))
+            {
+                return;
+            }
+
+            if (removedIds.Count > 0)
+            {
+                var removedSet = new HashSet<uint>(removedIds);
+                _localExpOrbs.RemoveAll(o => removedSet.Contains(o.OrbId));
+            }
+
+            if (addedOrbs.Count > 0)
+            {
+                var existingIds = new HashSet<uint>(_localExpOrbs.Count);
+                for (int i = 0; i < _localExpOrbs.Count; i++) existingIds.Add(_localExpOrbs[i].OrbId);
+                for (int i = 0; i < addedOrbs.Count; i++)
+                {
+                    if (!existingIds.Contains(addedOrbs[i].OrbId)) _localExpOrbs.Add(addedOrbs[i]);
+                }
             }
         }
 

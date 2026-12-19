@@ -7,6 +7,7 @@
         "Game.Session",
         "Game.Gameplay",
         "Game.Gameplay.Unity",
+        "Game.Developer",
         "Game.Networking",
         "Game.Networking.Unity",
         "Unity.Netcode.Runtime",

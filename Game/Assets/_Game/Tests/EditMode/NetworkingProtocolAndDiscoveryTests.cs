@@ -1,5 +1,7 @@
+using System.Collections.Generic;
 using System.Text;
 using Arena.Core;
+using Arena.Gameplay;
 using Arena.Networking;
 using Arena.Networking.Unity;
 using Arena.Session;
@@ -118,6 +120,40 @@ namespace Arena.Tests.EditMode
             Assert.IsNotNull(typeof(NetworkManager));
             Assert.IsNotNull(typeof(Unity.Netcode.Transports.UTP.UnityTransport));
             Assert.IsNotNull(typeof(NetworkDriver));
+        }
+
+        [Test]
+        public void Boundary_RoomSnapshot7PlayersWith60Projectiles_StaysStrictlyWithinUnreliableBudget()
+        {
+            var slots = new List<SyncedSlotState>(7);
+            for (int i = 0; i < 7; i++)
+            {
+                slots.Add(new SyncedSlotState(
+                    i, PlayerId.NewId(), $"Player_{i + 1}", ConnectionState.Connected, i == 0, i > 1,
+                    i * 3f, -i * 2f, "NV02", true, 0.7f, 0.7f, 120f, 150f, 0, false, 3, 450f, 5, 80, 100, 2, 1.5f, 3.2f, 4, 1, 30f, false, 1, 4, 2.5f));
+            }
+
+            var projectiles = new List<SyncedProjectileState>(60);
+            for (uint i = 0; i < 60; i++)
+            {
+                projectiles.Add(new SyncedProjectileState(i + 1, (int)(i % 7), 1, i * 0.5f, -i * 0.3f, 1f, 0f, 0.35f));
+            }
+
+            var snap = new RoomSnapshotMessage("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", "Full Room 7P", RoomState.Playing, 7, "0.1.0", slots, projectiles);
+            byte[] encoded = RoomSnapshotCodec.Encode(snap);
+            Assert.LessOrEqual(encoded.Length, RoomSnapshotCodec.MaxUnreliableSnapshotBytes, $"20Hz Unreliable snapshot ({encoded.Length}B) exceeded {RoomSnapshotCodec.MaxUnreliableSnapshotBytes}B.");
+            Assert.IsTrue(RoomSnapshotCodec.TryDecode(encoded, out RoomSnapshotMessage decoded));
+            Assert.AreEqual(7, decoded.Slots.Count);
+            Assert.AreEqual(4, decoded.Slots[3].HeartsCollected);
+            Assert.AreEqual(2.5f, decoded.Slots[3].AltarProgressSeconds, 0.02f);
+            Assert.Greater(decoded.Projectiles.Count, 10);
+
+            var deltaBytes = ExpOrbDeltaCodec.EncodeDelta(new uint[] { 1u, 2u, 3u }, new List<ExpOrbRecord> { new ExpOrbRecord(999u, 1f, 2f, 25) });
+            Assert.Less(deltaBytes.Length, 40);
+            Assert.IsTrue(ExpOrbDeltaCodec.TryDecodeDelta(deltaBytes, out List<uint> rem, out List<ExpOrbRecord> add));
+            Assert.AreEqual(3, rem.Count);
+            Assert.AreEqual(1, add.Count);
+            Assert.AreEqual(999u, add[0].OrbId);
         }
     }
 }
