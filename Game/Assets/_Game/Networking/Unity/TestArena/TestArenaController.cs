@@ -847,6 +847,26 @@ namespace Arena.Networking.Unity
                     GUI.Label(new Rect((virtualWidth - 280f) * 0.5f, 68f, 280f, 30f), "⚔ FINAL DUEL — NO REVIVE ⚔", _titleStyle);
                 }
 
+                if (_runtime.HasWorldProps && _runtime.LatestWorldProps.Boss.Spawned && _runtime.LatestWorldProps.Boss.Alive)
+                {
+                    SyncedBossState b = _runtime.LatestWorldProps.Boss;
+                    float barW = 300f;
+                    float barX = (virtualWidth - barW) * 0.5f;
+                    float barY = snap.State == RoomState.FinalDuel ? 98f : 68f;
+                    float hpRatio = b.MaxHp > 0.01f ? Mathf.Clamp01(b.CurrentHp / b.MaxHp) : 0f;
+                    GUIContent bossContent = ArenaIconRegistry.BuildContent(
+                        ArenaIconRegistry.IconBoss,
+                        $"BOSS  {Mathf.CeilToInt(b.CurrentHp)}/{Mathf.CeilToInt(b.MaxHp)} ({Mathf.RoundToInt(hpRatio * 100f)}%)");
+                    GUI.Box(new Rect(barX, barY, barW, 30f), bossContent, _panelStyle);
+                }
+
+                // Compact EXP progress bar at top-left below status bar.
+                float expRatio = activeSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)activeSlot.CurrentExp / activeSlot.ExpToNextLevel) : 0f;
+                GUIContent expBarContent = ArenaIconRegistry.BuildContent(
+                    ArenaIconRegistry.IconExp,
+                    $"Lv.{activeSlot.Level}  EXP {activeSlot.CurrentExp}/{activeSlot.ExpToNextLevel} ({Mathf.RoundToInt(expRatio * 100f)}%)");
+                GUI.Box(new Rect(14f, 68f, 250f, 30f), expBarContent, _panelStyle);
+
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
                     GUIContent ghostContent = ArenaIconRegistry.BuildContent(
@@ -957,10 +977,18 @@ namespace Arena.Networking.Unity
                     _ => string.Empty
                 };
 
-                string text = $"[{i + 1}] {card.DisplayName}\n({card.Rarity})\n{card.Description}{k2Tag}";
+                string rarityBadge = card.Rarity switch
+                {
+                    CardRarity.Legendary => "★ [HUYỀN THOẠI] ★",
+                    CardRarity.Epic => "[SỬ THI]",
+                    CardRarity.Rare => "[HIẾM]",
+                    _ => "[THƯỜNG]"
+                };
+                string text = $"[{i + 1}] {card.DisplayName}\n{rarityBadge}\n{card.Description}{k2Tag}";
                 GUIContent cardContent = ArenaIconRegistry.BuildContent(card.Id, text);
                 GUI.enabled = !item.AlreadyPicked;
-                if (GUILayout.Button(cardContent, _roomButtonStyle, GUILayout.Height(180f)))
+                GUIStyle cardStyle = card.Rarity == CardRarity.Legendary ? _selectedButtonStyle : _roomButtonStyle;
+                if (GUILayout.Button(cardContent, cardStyle, GUILayout.Height(180f)))
                 {
                     _runtime.SelectLocalCard(offer.OfferId, i);
                 }
@@ -2049,37 +2077,13 @@ namespace Arena.Networking.Unity
             else
             {
                 var k2Kind = (K2DeliveryKind)(encodedKind - 10);
-                switch (k2Kind)
-                {
-                    case K2DeliveryKind.ProjectileExplosive:
-                        color = ElementVfxPalette.GetColor(ElementType.Fire);
-                        scale = new Vector3(baseDiam * 1.45f, baseDiam * 1.45f, baseDiam * 1.45f);
-                        break;
-                    case K2DeliveryKind.ProjectileSlow:
-                        color = ElementVfxPalette.GetColor(ElementType.Ice);
-                        scale = new Vector3(baseDiam * 0.65f, baseDiam * 0.65f, baseDiam * 2.0f);
-                        break;
-                    case K2DeliveryKind.ProjectileKnockback:
-                        color = ElementVfxPalette.GetColor(ElementType.Wind);
-                        scale = new Vector3(baseDiam * 2.1f, baseDiam * 0.5f, baseDiam * 0.8f);
-                        break;
-                    case K2DeliveryKind.ProjectilePierce:
-                        color = ElementVfxPalette.GetColor(ElementType.Light);
-                        scale = new Vector3(baseDiam * 0.45f, baseDiam * 0.45f, baseDiam * 2.7f);
-                        break;
-                    case K2DeliveryKind.ProjectilePoison:
-                        color = ElementVfxPalette.GetColor(ElementType.Poison);
-                        scale = new Vector3(baseDiam * 0.6f, baseDiam * 0.6f, baseDiam * 1.9f);
-                        break;
-                    case K2DeliveryKind.ProjectileLifeSteal:
-                        color = ElementVfxPalette.GetColor(ElementType.Dark);
-                        scale = new Vector3(baseDiam * 1.25f, baseDiam * 1.25f, baseDiam * 1.25f);
-                        break;
-                    default:
-                        color = ElementVfxPalette.GetColor(ElementType.None);
-                        scale = new Vector3(baseDiam, baseDiam, baseDiam);
-                        break;
-                }
+                ElementType elem = ElementalVfxCatalog.GetElementForK2Delivery(k2Kind);
+                ElementalVfxSpec spec = ElementalVfxCatalog.GetForElement(elem);
+                color = spec.PrimaryColor;
+                scale = new Vector3(
+                    baseDiam * spec.ProjectileScaleFactor.x,
+                    baseDiam * spec.ProjectileScaleFactor.y,
+                    baseDiam * spec.ProjectileScaleFactor.z);
             }
 
             go.transform.position = new Vector3(x, 0.55f, z);
@@ -2142,7 +2146,12 @@ namespace Arena.Networking.Unity
             Collider col = go.GetComponent<Collider>();
             if (col != null) Destroy(col);
             Renderer r = go.GetComponent<Renderer>();
-            if (r != null) r.sharedMaterial = ResolveAvatarMaterial();
+            if (r != null)
+            {
+                r.sharedMaterial = ResolveAvatarMaterial();
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
             return new ActiveVfxInstance { Go = go, Renderer = r };
         }
 

@@ -628,6 +628,30 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void VisualUpgrade_EightElementVfxProfiles_HaveDistinctColorsShapes_AndClutterFreeDurations()
+        {
+            ElementType[] elements =
+            {
+                ElementType.Fire, ElementType.Ice, ElementType.Lightning, ElementType.Wind,
+                ElementType.Poison, ElementType.Earth, ElementType.Light, ElementType.Dark
+            };
+
+            var seenColors = new HashSet<Color>();
+            for (int i = 0; i < elements.Length; i++)
+            {
+                ElementalVfxSpec spec = ElementalVfxCatalog.GetForElement(elements[i]);
+                Assert.AreEqual(elements[i], spec.Element);
+                Assert.IsTrue(seenColors.Add(spec.PrimaryColor), $"Element {elements[i]} must have a distinct VFX color.");
+                Assert.Greater(spec.ProjectileScaleFactor.magnitude, 0.5f);
+                Assert.LessOrEqual(spec.ImpactDurationSeconds, 0.50f, "VFX duration must stay short to avoid multi-skill clutter.");
+            }
+
+            Assert.AreEqual(ElementType.Earth, ElementalVfxCatalog.GetElementForK2Delivery(K2DeliveryKind.ProjectileKnockback));
+            Assert.AreEqual(ElementType.Wind, ElementalVfxCatalog.GetElementForK2Delivery(K2DeliveryKind.ProjectilePierce));
+            Assert.AreEqual(ElementType.Fire, ElementalVfxCatalog.GetElementForK2Delivery(K2DeliveryKind.ProjectileExplosive));
+        }
+
+        [Test]
         public void Milestone6C_QrOfflineCamera_OffCenterWithLobbyClutter_LightingVariants_AndMisdecodeSafety()
         {
             var payload = new RoomQrPayload("192.168.1.99", 7777, "lobby-qr-99", "0.1.0", hasPassword: false);
