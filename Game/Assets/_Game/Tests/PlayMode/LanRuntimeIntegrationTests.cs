@@ -170,6 +170,28 @@ namespace Arena.Tests.PlayMode
             Assert.AreEqual(LanRuntimeRole.None, _host.Role);
         }
 
+        [UnityTest]
+        public IEnumerator ClientConnectToUnreachablePort_TimesOutCleanly_WithoutHanging()
+        {
+            const ushort unreachablePort = 17999;
+            _client = CreateRuntime("ClientTimeout", out _clientGo);
+            _client.ConnectTimeoutSeconds = 1.2f;
+
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", unreachablePort, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(PlayerId.NewId(), "TimeoutTester", ep));
+
+            float elapsed = 0f;
+            while (elapsed < 3.0f && _client.Role == LanRuntimeRole.Client)
+            {
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(LanRuntimeRole.None, _client.Role, "Client must exit Connecting state on timeout.");
+            Assert.IsFalse(_client.IsConnected);
+            Assert.AreEqual(LanNetworkRuntime.ErrorConnectTimeout, _client.LastErrorCode);
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;

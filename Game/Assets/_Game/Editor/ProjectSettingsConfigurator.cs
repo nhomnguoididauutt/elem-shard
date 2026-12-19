@@ -10,6 +10,7 @@ namespace Arena.Editor
     {
         private const string DefaultGameConfigPath = "Assets/_Game/Core/Unity/DefaultGameConfig.asset";
         private const string MobileRpAssetPath = "Assets/Settings/Mobile_RPAsset.asset";
+        public const string UrpUnlitShaderName = "Universal Render Pipeline/Unlit";
 
         [MenuItem("Arena/Setup/Apply Android & Default Config")]
         public static void ApplyDefaults()
@@ -40,6 +41,8 @@ namespace Arena.Editor
                 }
             }
 
+            EnsureAlwaysIncludedShader(UrpUnlitShaderName);
+
             if (AssetDatabase.LoadAssetAtPath<GameConfigAsset>(DefaultGameConfigPath) == null)
             {
                 var configAsset = ScriptableObject.CreateInstance<GameConfigAsset>();
@@ -48,6 +51,37 @@ namespace Arena.Editor
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
+        }
+
+        public static void EnsureAlwaysIncludedShader(string shaderName)
+        {
+            Shader shader = Shader.Find(shaderName);
+            if (shader == null)
+            {
+                throw new System.InvalidOperationException($"Required shader not found: {shaderName}");
+            }
+
+            Object[] graphicsAssets = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/GraphicsSettings.asset");
+            if (graphicsAssets == null || graphicsAssets.Length == 0)
+            {
+                throw new System.InvalidOperationException("Unable to load ProjectSettings/GraphicsSettings.asset.");
+            }
+
+            var serialized = new SerializedObject(graphicsAssets[0]);
+            SerializedProperty alwaysIncluded = serialized.FindProperty("m_AlwaysIncludedShaders");
+            for (int i = 0; i < alwaysIncluded.arraySize; i++)
+            {
+                if (alwaysIncluded.GetArrayElementAtIndex(i).objectReferenceValue == shader)
+                {
+                    return;
+                }
+            }
+
+            int index = alwaysIncluded.arraySize;
+            alwaysIncluded.InsertArrayElementAtIndex(index);
+            alwaysIncluded.GetArrayElementAtIndex(index).objectReferenceValue = shader;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(graphicsAssets[0]);
         }
     }
 }

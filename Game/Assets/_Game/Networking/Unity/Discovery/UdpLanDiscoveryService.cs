@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
 
@@ -12,6 +13,10 @@ namespace Arena.Networking.Unity
         private UdpClient _client;
         private bool _disposed;
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private UnityEngine.AndroidJavaObject _multicastLock;
+#endif
+
         public bool IsListening => _client != null && !_disposed;
 
         public UdpLanDiscoveryService(int broadcastPort = DefaultBroadcastPort)
@@ -24,6 +29,7 @@ namespace Arena.Networking.Unity
             ThrowIfDisposed();
             Stop();
 
+            AcquireMulticastLock();
             _client = new UdpClient();
             _client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
             _client.EnableBroadcast = true;
@@ -33,6 +39,11 @@ namespace Arena.Networking.Unity
         public void Broadcast(RoomBroadcastDto dto)
         {
             ThrowIfDisposed();
+            if (_broadcastPort <= 0)
+            {
+                return;
+            }
+
             if (_client == null)
             {
                 _client = new UdpClient();
@@ -40,7 +51,27 @@ namespace Arena.Networking.Unity
             }
 
             byte[] payload = LanBroadcastCodec.Encode(dto);
-            _client.Send(payload, payload.Length, new IPEndPoint(IPAddress.Broadcast, _broadcastPort));
+            IReadOnlyList<IPEndPoint> targets = LanNetworkAddressHelper.GetBroadcastEndpoints(_broadcastPort);
+            int sentCount = 0;
+            SocketException lastException = null;
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                try
+                {
+                    _client.Send(payload, payload.Length, targets[i]);
+                    sentCount += 1;
+                }
+                catch (SocketException ex)
+                {
+                    lastException = ex;
+                }
+            }
+
+            if (sentCount == 0 && lastException != null)
+            {
+                throw lastException;
+            }
         }
 
         public int PollIncoming(LanRoomRegistry registry)
@@ -57,7 +88,10 @@ namespace Arena.Networking.Unity
                 byte[] buffer = _client.Receive(ref remote);
                 if (LanBroadcastCodec.TryDecode(buffer, out RoomBroadcastDto dto))
                 {
-                    registry.Upsert(dto, remote.Address.ToString());
+                    string hostIp = remote.Address.IsIPv4MappedToIPv6
+                        ? remote.Address.MapToIPv4().ToString()
+                        : remote.Address.ToString();
+                    registry.Upsert(dto, hostIp);
                     receivedCount += 1;
                 }
             }
@@ -68,6 +102,7 @@ namespace Arena.Networking.Unity
 
         public void Stop()
         {
+            ReleaseMulticastLock();
             if (_client == null)
             {
                 return;
@@ -93,6 +128,61 @@ namespace Arena.Networking.Unity
 
             _disposed = true;
             Stop();
+        }
+
+        private void AcquireMulticastLock()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (_multicastLock != null)
+            {
+                return;
+            }
+
+            try
+            {
+                using var unityPlayer = new UnityEngine.AndroidJavaClass("com.unity3d.player.UnityPlayer");
+                using var activity = unityPlayer.GetStatic<UnityEngine.AndroidJavaObject>("currentActivity");
+                using var wifiManager = activity.Call<UnityEngine.AndroidJavaObject>("getSystemService", "wifi");
+                if (wifiManager == null)
+                {
+                    return;
+                }
+
+                _multicastLock = wifiManager.Call<UnityEngine.AndroidJavaObject>("createMulticastLock", "ArenaLanDiscovery");
+                _multicastLock.Call("setReferenceCounted", false);
+                _multicastLock.Call("acquire");
+            }
+            catch (Exception)
+            {
+                ReleaseMulticastLock();
+            }
+#endif
+        }
+
+        private void ReleaseMulticastLock()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (_multicastLock == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (_multicastLock.Call<bool>("isHeld"))
+                {
+                    _multicastLock.Call("release");
+                }
+            }
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                _multicastLock.Dispose();
+                _multicastLock = null;
+            }
+#endif
         }
 
         private void ThrowIfDisposed()

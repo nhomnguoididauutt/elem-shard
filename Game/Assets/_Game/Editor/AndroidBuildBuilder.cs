@@ -13,6 +13,7 @@ namespace Arena.Editor
         private const string LanTestScenePath = "Assets/_Game/Scenes/TestArena.unity";
         private const string RelativeOutputApk = "../Builds/Android/Development/Arena_Module1_Minimal.apk";
         private const string RelativeLanTestApk = "../Builds/Android/Development/Arena_Team2_5_LanTest.apk";
+        private const string RelativeLanHotfixApk = "../Builds/Android/Development/Arena_Team2_6_LanHotfix.apk";
 
         [MenuItem("Arena/Build/Build Minimal Android APK")]
         public static void BuildMinimalApk()
@@ -29,6 +30,13 @@ namespace Arena.Editor
             }
 
             BuildApkInternal(LanTestScenePath, RelativeLanTestApk);
+        }
+
+        [MenuItem("Arena/Build/Build LAN Hotfix Android APK")]
+        public static void BuildLanHotfixApk()
+        {
+            TestArenaSceneBuilder.BuildScene();
+            BuildApkInternal(LanTestScenePath, RelativeLanHotfixApk);
         }
 
         private static void BuildApkInternal(string scenePath, string relativeOutputApk)

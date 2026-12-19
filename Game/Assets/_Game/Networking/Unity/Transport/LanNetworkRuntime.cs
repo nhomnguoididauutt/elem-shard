@@ -21,6 +21,10 @@ namespace Arena.Networking.Unity
         public const string MoveInputMessageName = "Arena.MoveInput";
         public const string RoomSnapshotMessageName = "Arena.RoomSnapshot";
         public const string SessionTokenMessageName = "Arena.SessionToken";
+        public const string ErrorConnectTimeout = "ERR_CONNECT_TIMEOUT";
+        public const string ErrorConnectFailed = "ERR_CONNECT_FAILED";
+        public const string ErrorStartClientFailed = "ERR_START_CLIENT_FAILED";
+        public const float DefaultConnectTimeoutSeconds = 5.0f;
         private const float BroadcastIntervalSeconds = 1.0f;
 
         private NetworkManager _networkManager;
@@ -39,6 +43,8 @@ namespace Arena.Networking.Unity
         private bool _messagesRegistered;
         private bool _clientCallbacksAttached;
         private bool _isManualDisconnect;
+        private bool _isConnectingAttempt;
+        private double _connectAttemptElapsed;
         private double _broadcastElapsed;
         private ushort _activeGamePort;
         private uint _localMoveSeq;
@@ -57,6 +63,12 @@ namespace Arena.Networking.Unity
         public bool IsConnected => _networkManager != null && _networkManager.IsConnectedClient;
         public bool IsHostRunning => Role == LanRuntimeRole.Host && _networkManager != null && _networkManager.IsHost;
         public bool IsReconnecting => _reconnectController != null && _reconnectController.IsReconnecting;
+        public float ConnectTimeoutSeconds { get; set; } = DefaultConnectTimeoutSeconds;
+        public string HostLanIpAddress { get; private set; } = string.Empty;
+        public ushort ActiveGamePort => _activeGamePort;
+        public bool IsDiscoveryListening => _discoveryService != null && _discoveryService.IsListening;
+        public bool IsConnecting => _isConnectingAttempt;
+        public string ActiveEndpointDisplay => _lastEndpoint.Port > 0 ? $"{_lastEndpoint.IpAddress}:{_lastEndpoint.Port}" : string.Empty;
         public string SavedReconnectToken => _reconnectController != null ? _reconnectController.SavedReconnectToken : string.Empty;
         public RoomSession HostSession => _hostSession;
         public LanArenaSimulation Simulation => _simulation;
@@ -141,6 +153,9 @@ namespace Arena.Networking.Unity
             _lastRoomId = string.Empty;
             _lastPasswordPlain = passwordPlain ?? string.Empty;
             _isManualDisconnect = false;
+            _isConnectingAttempt = false;
+            _connectAttemptElapsed = 0.0;
+            HostLanIpAddress = LanNetworkAddressHelper.GetPrimaryLanIpv4();
             LastErrorCode = string.Empty;
 
             _hostSession = RoomSession.CreateHostRoom(hostId, hostName, roomName, maxPlayers, passwordPlain, ProtocolVersion, _config, _clock);
@@ -185,7 +200,7 @@ namespace Arena.Networking.Unity
             }
 
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
-            LastStatusMessage = $"Hosting '{roomName}' on :{gamePort}";
+            LastStatusMessage = $"Hosting '{roomName}' at {HostLanIpAddress}:{gamePort}";
             return true;
         }
 
@@ -211,6 +226,9 @@ namespace Arena.Networking.Unity
             _lastRoomId = roomId ?? string.Empty;
             _lastPasswordPlain = passwordPlain ?? string.Empty;
             _isManualDisconnect = false;
+            _isConnectingAttempt = false;
+            _connectAttemptElapsed = 0.0;
+            HostLanIpAddress = string.Empty;
             LastErrorCode = string.Empty;
 
             if (!string.IsNullOrEmpty(reconnectToken))
@@ -281,6 +299,9 @@ namespace Arena.Networking.Unity
             }
 
             _simulation?.Clear();
+            _isConnectingAttempt = false;
+            _connectAttemptElapsed = 0.0;
+            HostLanIpAddress = string.Empty;
             Role = LanRuntimeRole.None;
             LocalSlotIndex = -1;
             HasSnapshot = false;
@@ -302,10 +323,15 @@ namespace Arena.Networking.Unity
             );
 
             AttachClientCallbacks();
+            _isConnectingAttempt = true;
+            _connectAttemptElapsed = 0.0;
             bool started = _networkManager.StartClient();
             if (!started)
             {
-                LastStatusMessage = "StartClient failed";
+                _isConnectingAttempt = false;
+                Role = LanRuntimeRole.None;
+                LastErrorCode = ErrorStartClientFailed;
+                LastStatusMessage = $"Failed to start client for {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}";
                 return false;
             }
 
@@ -347,9 +373,9 @@ namespace Arena.Networking.Unity
                                 _activeGamePort
                             ));
                         }
-                        catch (Exception)
+                        catch (Exception ex)
                         {
-                            StopDiscovery();
+                            LastStatusMessage = $"Hosting at {HostLanIpAddress}:{_activeGamePort} (broadcast retry: {ex.Message})";
                         }
                     }
                 }
@@ -365,6 +391,32 @@ namespace Arena.Networking.Unity
                 if (_discoveryService != null && _discoveryService.IsListening)
                 {
                     _discoveryService.PollIncoming(_roomRegistry);
+                }
+
+                if (_isConnectingAttempt && !IsConnected)
+                {
+                    _connectAttemptElapsed += dt;
+                    if (_connectAttemptElapsed >= ConnectTimeoutSeconds)
+                    {
+                        _isConnectingAttempt = false;
+                        if (string.IsNullOrEmpty(_reconnectController.SavedReconnectToken))
+                        {
+                            _reconnectController.Cancel();
+                            CleanupNetworkForRestart();
+                            Role = LanRuntimeRole.None;
+                            LastErrorCode = ErrorConnectTimeout;
+                            LastStatusMessage = $"Connect timeout ({ConnectTimeoutSeconds:F0}s) to {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}";
+                            return;
+                        }
+
+                        UnregisterMessageHandlers();
+                        if (_networkManager != null && _networkManager.IsListening)
+                        {
+                            _networkManager.Shutdown();
+                        }
+
+                        LastStatusMessage = $"Reconnect attempt timed out — retrying...";
+                    }
                 }
 
                 if (IsConnected && _networkTicks.ConsumeTicks(dt) > 0)
@@ -611,6 +663,8 @@ namespace Arena.Networking.Unity
         {
             if (_networkManager != null && clientId == _networkManager.LocalClientId)
             {
+                _isConnectingAttempt = false;
+                _connectAttemptElapsed = 0.0;
                 _reconnectController.MarkConnected();
                 LastErrorCode = string.Empty;
                 LastStatusMessage = $"Connected to {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}";
@@ -624,10 +678,23 @@ namespace Arena.Networking.Unity
                 return;
             }
 
+            _isConnectingAttempt = false;
+            _connectAttemptElapsed = 0.0;
+
             string reason = _networkManager.DisconnectReason ?? string.Empty;
             if (!string.IsNullOrEmpty(reason))
             {
                 LastErrorCode = reason;
+            }
+
+            if (!_isManualDisconnect && string.IsNullOrEmpty(_reconnectController.SavedReconnectToken))
+            {
+                _reconnectController.Cancel();
+                CleanupNetworkForRestart();
+                Role = LanRuntimeRole.None;
+                LastErrorCode = string.IsNullOrEmpty(reason) ? ErrorConnectFailed : reason;
+                LastStatusMessage = $"Connect failed ({_lastEndpoint.IpAddress}:{_lastEndpoint.Port}): {LastErrorCode}";
+                return;
             }
 
             if (_isManualDisconnect || LanClientReconnectController.IsTerminalReason(reason))

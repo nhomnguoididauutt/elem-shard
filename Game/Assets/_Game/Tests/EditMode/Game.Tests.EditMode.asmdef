@@ -7,8 +7,10 @@
         "Game.Session",
         "Game.Networking",
         "Game.Networking.Unity",
+        "Game.Editor",
         "Unity.Netcode.Runtime",
         "Unity.Networking.Transport",
+        "Unity.RenderPipelines.Universal.Runtime",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

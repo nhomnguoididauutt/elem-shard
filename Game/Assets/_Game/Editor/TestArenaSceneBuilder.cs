@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using Arena.Core.Unity;
 using Arena.Networking.Unity;
@@ -6,6 +7,7 @@ using Unity.Netcode.Transports.UTP;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace Arena.Editor
@@ -13,24 +15,45 @@ namespace Arena.Editor
     public static class TestArenaSceneBuilder
     {
         public const string ScenePath = "Assets/_Game/Scenes/TestArena.unity";
+        public const string FloorMaterialPath = "Assets/_Game/Art/Materials/TestArenaFloor.mat";
+        public const string AvatarMaterialPath = "Assets/_Game/Art/Materials/TestArenaAvatar.mat";
+        public const string UnlitShaderName = "Universal Render Pipeline/Unlit";
         private const string DefaultConfigPath = "Assets/_Game/Core/Unity/DefaultGameConfig.asset";
 
         [MenuItem("Arena/Setup/Build TestArena Scene")]
         public static void BuildScene()
         {
+            ProjectSettingsConfigurator.ApplyDefaults();
+
             string dir = Path.GetDirectoryName(ScenePath);
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
             }
 
+            Material floorMaterial = EnsureUnlitMaterial(
+                FloorMaterialPath,
+                new Color(0.722f, 0.808f, 0.745f, 1f),
+                enableInstancing: false
+            );
+            Material avatarMaterial = EnsureUnlitMaterial(
+                AvatarMaterialPath,
+                Color.white,
+                enableInstancing: true
+            );
+
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
             var cameraGo = new GameObject("Main Camera");
             cameraGo.tag = "MainCamera";
             Camera cam = cameraGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = new Color(0.18f, 0.23f, 0.28f, 1f);
             cam.orthographic = true;
-            cam.orthographicSize = 6.75f;
+            cam.orthographicSize = 8.0f;
+            cam.nearClipPlane = 0.3f;
+            cam.farClipPlane = 60f;
+            cameraGo.AddComponent<UniversalAdditionalCameraData>();
             cameraGo.transform.position = new Vector3(0f, 18f, 0f);
             cameraGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
 
@@ -58,12 +81,44 @@ namespace Arena.Editor
             serializedController.FindProperty("_networkManager").objectReferenceValue = networkManager;
             serializedController.FindProperty("_transport").objectReferenceValue = transport;
             serializedController.FindProperty("_runtime").objectReferenceValue = runtime;
+            serializedController.FindProperty("_floorMaterial").objectReferenceValue = floorMaterial;
+            serializedController.FindProperty("_avatarMaterial").objectReferenceValue = avatarMaterial;
             serializedController.ApplyModifiedPropertiesWithoutUndo();
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            Debug.Log($"[TestArenaSceneBuilder] Saved {ScenePath}");
+            Debug.Log($"[TestArenaSceneBuilder] Saved {ScenePath} with URP Unlit materials.");
+        }
+
+        private static Material EnsureUnlitMaterial(string assetPath, Color baseColor, bool enableInstancing)
+        {
+            string dir = Path.GetDirectoryName(assetPath);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            Shader shader = Shader.Find(UnlitShaderName);
+            if (shader == null)
+            {
+                throw new InvalidOperationException($"Shader not found: {UnlitShaderName}");
+            }
+
+            Material material = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+            if (material == null)
+            {
+                material = new Material(shader);
+                AssetDatabase.CreateAsset(material, assetPath);
+            }
+
+            material.shader = shader;
+            material.SetColor("_BaseColor", baseColor);
+            material.SetColor("_Color", baseColor);
+            material.SetFloat("_Surface", 0f);
+            material.enableInstancing = enableInstancing;
+            EditorUtility.SetDirty(material);
+            return material;
         }
     }
 }
