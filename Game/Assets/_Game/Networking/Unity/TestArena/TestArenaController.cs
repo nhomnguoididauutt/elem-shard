@@ -767,55 +767,62 @@ namespace Arena.Networking.Unity
             float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 390f);
             GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, Mathf.Min(virtualHeight * 0.48f, 300f)), _panelStyle);
             GUILayout.BeginHorizontal();
+            Color prevRoomBtnBg = GUI.backgroundColor;
             if (_runtime.Role == LanRuntimeRole.Host)
             {
-                if (inLobby && GUILayout.Button("START", _buttonStyle, GUILayout.Height(40f)))
+                GUI.backgroundColor = new Color(0.20f, 0.80f, 0.52f, 1f);
+                if (inLobby && GUILayout.Button("BẮT ĐẦU", _selectedButtonStyle, GUILayout.Height(40f)))
                 {
                     _runtime.StartMatch();
                 }
-                else if (!inLobby && GUILayout.Button("REMATCH", _buttonStyle, GUILayout.Height(40f)))
+                else if (!inLobby && GUILayout.Button("CHƠI LẠI", _buttonStyle, GUILayout.Height(40f)))
                 {
                     _runtime.ReturnToLobby();
                 }
             }
             else
             {
-                if (inLobby && GUILayout.Button(_runtime.LocalReady ? "UNREADY" : "READY", _runtime.LocalReady ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(40f)))
+                GUI.backgroundColor = _runtime.LocalReady ? new Color(0.92f, 0.68f, 0.18f, 1f) : new Color(0.24f, 0.68f, 0.94f, 1f);
+                if (inLobby && GUILayout.Button(_runtime.LocalReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG", _runtime.LocalReady ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(40f)))
                 {
                     _runtime.ToggleLocalReady();
                 }
-                else if (!inLobby && GUILayout.Button("Reconnect", _buttonStyle, GUILayout.Height(40f)))
+                else if (!inLobby && GUILayout.Button("KẾT NỐI LẠI", _buttonStyle, GUILayout.Height(40f)))
                 {
                     _runtime.SimulateNetworkDisconnect();
                 }
             }
 
-            if (GUILayout.Button("LEAVE", _buttonStyle, GUILayout.Height(40f)))
+            GUI.backgroundColor = new Color(0.76f, 0.30f, 0.34f, 1f);
+            if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(40f)))
             {
                 LeaveCurrentRoomToLanLobby();
             }
 
-            if (GUILayout.Button("MENU", _buttonStyle, GUILayout.Width(68f), GUILayout.Height(40f)))
+            GUI.backgroundColor = new Color(0.42f, 0.48f, 0.62f, 1f);
+            if (GUILayout.Button("← MENU", _buttonStyle, GUILayout.Width(74f), GUILayout.Height(40f)))
             {
+                GUI.backgroundColor = prevRoomBtnBg;
                 ReturnToMainMenu();
                 GUILayout.EndHorizontal();
                 GUILayout.EndArea();
                 return;
             }
+            GUI.backgroundColor = prevRoomBtnBg;
             GUILayout.EndHorizontal();
 
             if (_runtime.HasSnapshot)
             {
                 if (inLobby)
                 {
-                    GUILayout.Label("Pick Char -> Client READY -> Host START", _smallLabelStyle);
+                    GUILayout.Label("Chọn nhân vật → Khách Sẵn sàng → Chủ phòng Bắt đầu", _smallLabelStyle);
                     if (_runtime.Role == LanRuntimeRole.Host)
                     {
                         GUILayout.BeginHorizontal();
                         if (GUILayout.Button("+Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.AddBot();
                         if (GUILayout.Button("-Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.RemoveBot();
                         bool af = _runtime.HostSession != null && _runtime.HostSession.AutoFillEmptySlots;
-                        if (GUILayout.Button(af ? "AutoFill: ON" : "AutoFill: OFF", af ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(30f))) _runtime.ToggleAutoFillBots();
+                        if (GUILayout.Button(af ? "Tự thêm Bot: BẬT" : "Tự thêm Bot: TẮT", af ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(30f))) _runtime.ToggleAutoFillBots();
                         GUILayout.EndHorizontal();
                         DrawHostQrPreview();
                     }

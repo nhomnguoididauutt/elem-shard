@@ -233,7 +233,9 @@ namespace Arena.Bootstrap
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("TẠO PHÒNG LAN (HOST + QR)", _btnStyle, GUILayout.Height(52f)))
+            Color prevBg = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.20f, 0.78f, 0.56f, 1f);
+            if (GUILayout.Button("TẠO PHÒNG LAN (CHỦ PHÒNG + QR)", _btnStyle, GUILayout.Height(52f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 PendingSceneLaunch.Mode = PendingArenaLaunchMode.HostLanRoom;
@@ -241,7 +243,8 @@ namespace Arena.Bootstrap
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("THAM GIA LAN / DÁN MÃ QR", _btnStyle, GUILayout.Height(52f)))
+            GUI.backgroundColor = new Color(0.24f, 0.62f, 0.92f, 1f);
+            if (GUILayout.Button("THAM GIA PHÒNG LAN / QUÉT & DÁN QR", _btnStyle, GUILayout.Height(52f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 _statusMessage = string.Empty;
@@ -249,21 +252,24 @@ namespace Arena.Bootstrap
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("CÀI ĐẶT", _btnStyle, GUILayout.Height(48f)))
+            GUI.backgroundColor = new Color(0.45f, 0.50f, 0.64f, 1f);
+            if (GUILayout.Button("CÀI ĐẶT", _btnStyle, GUILayout.Height(46f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 _showSettings = true;
             }
 
             GUILayout.Space(8f);
-            if (GUILayout.Button("THOÁT GAME", _btnStyle, GUILayout.Height(44f)))
+            GUI.backgroundColor = new Color(0.72f, 0.24f, 0.30f, 1f);
+            if (GUILayout.Button("THOÁT GAME", _btnStyle, GUILayout.Height(42f)))
             {
                 AudioManager.Play(SfxGroup.UiClick);
                 Application.Quit();
             }
+            GUI.backgroundColor = prevBg;
 
             GUILayout.FlexibleSpace();
-            GUILayout.Label("v1.0.0-rc1+ux — Android 60 FPS target", _labelStyle);
+            GUILayout.Label("Đấu Trường Tinh Thạch Nguyên Tố — v1.0.0-rc1+ux", _labelStyle);
             GUILayout.EndArea();
         }
 
