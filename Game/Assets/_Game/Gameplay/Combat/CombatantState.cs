@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Arena.Core;
 
 namespace Arena.Gameplay
@@ -12,6 +13,8 @@ namespace Arena.Gameplay
         public CharacterDefinition Definition { get; private set; }
         public string CharacterId => Definition.Id;
         public RuntimeStats Stats { get; private set; }
+        public StatusEffectController Status { get; } = new StatusEffectController();
+        public K2ChainState K2Chain { get; } = new K2ChainState();
         public bool IsBoss { get; }
 
         public LifeState LifeState { get; set; }
@@ -25,9 +28,23 @@ namespace Arena.Gameplay
         public float MaxHp => Stats.Get(StatId.MaxHp);
         public double InvulnerableUntilSeconds { get; private set; }
         public float AttackCooldownRemaining { get; set; }
+        public float K1CooldownRemaining { get; set; }
         public float HitFlashRemaining { get; set; }
         public int Kills { get; set; }
         public float TotalPlayerDamageDealt { get; set; }
+
+        // Progression, cards & pity state (Module 4)
+        public int Level { get; set; } = 1;
+        public int CurrentExp { get; set; }
+        public int PendingUpgradeCount { get; set; }
+        public int RerollCharges { get; set; }
+        public int DoublePickOffersRemaining { get; set; }
+        public int DrawsWithoutK2 { get; set; }
+        public int GuaranteedK2Remaining { get; set; }
+        public int ReincarnationCount { get; set; }
+        public CardOffer ActiveCardOffer { get; set; }
+        public List<string> OwnedPassives { get; } = new List<string>();
+        public List<string> OwnedLegendaries { get; } = new List<string>();
 
         public bool IsAlive => LifeState == LifeState.Alive;
 
@@ -60,12 +77,26 @@ namespace Arena.Gameplay
             Stats = new RuntimeStats(definition.BaseStats);
             CurrentHp = MaxHp;
             AttackCooldownRemaining = 0f;
+            K1CooldownRemaining = 0f;
             InvulnerableUntilSeconds = 0.0;
         }
 
         public void ResetForMatch(float startX, float startZ)
         {
             Stats = new RuntimeStats(Definition.BaseStats);
+            Status.ClearAll();
+            K2Chain.ClearAll();
+            OwnedPassives.Clear();
+            OwnedLegendaries.Clear();
+            ActiveCardOffer = null;
+            Level = 1;
+            CurrentExp = 0;
+            PendingUpgradeCount = 0;
+            RerollCharges = 0;
+            DoublePickOffersRemaining = 0;
+            DrawsWithoutK2 = 0;
+            GuaranteedK2Remaining = 0;
+            ReincarnationCount = 0;
             LifeState = LifeState.Alive;
             PosX = startX;
             PosZ = startZ;
@@ -73,10 +104,54 @@ namespace Arena.Gameplay
             MoveZ = 0f;
             CurrentHp = MaxHp;
             AttackCooldownRemaining = 0f;
+            K1CooldownRemaining = 0f;
             HitFlashRemaining = 0f;
             InvulnerableUntilSeconds = 0.0;
             Kills = 0;
             TotalPlayerDamageDealt = 0f;
+        }
+
+        public void AddPassive(string cardId)
+        {
+            if (!string.IsNullOrEmpty(cardId))
+            {
+                OwnedPassives.Add(cardId);
+            }
+        }
+
+        public void AddLegendary(string cardId)
+        {
+            if (!string.IsNullOrEmpty(cardId) && !HasLegendary(cardId))
+            {
+                OwnedLegendaries.Add(cardId);
+            }
+        }
+
+        public bool HasLegendary(string cardId)
+        {
+            for (int i = 0; i < OwnedLegendaries.Count; i++)
+            {
+                if (string.Equals(OwnedLegendaries[i], cardId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public int CountPassive(string cardId)
+        {
+            int count = 0;
+            for (int i = 0; i < OwnedPassives.Count; i++)
+            {
+                if (string.Equals(OwnedPassives[i], cardId, StringComparison.OrdinalIgnoreCase))
+                {
+                    count += 1;
+                }
+            }
+
+            return count;
         }
 
         public void SetPosition(float x, float z)

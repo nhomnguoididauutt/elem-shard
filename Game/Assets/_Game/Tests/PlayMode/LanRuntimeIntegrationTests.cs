@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Linq;
 using Arena.Core;
+using Arena.Gameplay;
 using Arena.Networking;
 using Arena.Networking.Unity;
 using Arena.Session;
@@ -382,6 +383,85 @@ namespace Arena.Tests.PlayMode
             Assert.AreEqual(originalSlot, _client.LocalSlotIndex);
             Assert.AreEqual(2, _host.HostSession.Slots.Count);
             Assert.AreEqual(2, _host.Simulation.ActiveAvatarCount);
+        }
+
+        [UnityTest]
+        public IEnumerator HostAndClient_ExpPickup_CardOffer_K1_AndK2IdempotentOverUdp()
+        {
+            const ushort port = 17777;
+            _host = CreateRuntime("HostMod4", out _hostGo);
+            _client = CreateRuntime("ClientMod4", out _clientGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+
+            _host.SelectLocalCharacter("NV01");
+            Assert.IsTrue(_host.StartHost(hostId, "HostM4", "Mod4Room", 7, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "ClientM4", ep));
+
+            yield return WaitUntilConnected(_client, 5f);
+            _client.ToggleLocalReady();
+
+            float wait = 0f;
+            while (wait < 2f && !_host.HostSession.FindSlot(clientId).IsReady)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.IsTrue(_host.StartMatch());
+            wait = 0f;
+            while (wait < 6f && _host.HostSession.State != RoomState.Playing)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+            Assert.Greater(_host.Simulation.Combat.ExpOrbs.RemainingGroundExp, 0, "EXP orbs must spawn at match start.");
+
+            // Place a test orb right on Client and grant enough EXP for an upgrade offer.
+            Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(clientId, out var clientC));
+            _host.Simulation.Combat.ExpOrbs.AddOrbForTesting(clientC.PosX, clientC.PosZ, 50);
+            yield return new WaitForSecondsRealtime(0.3f);
+            Assert.GreaterOrEqual(clientC.PendingUpgradeCount, 1, "Client must level up from EXP pickup.");
+
+            _client.RequestLocalCardOffer();
+            wait = 0f;
+            while (wait < 2f && !_client.HasActiveLocalCardOffer)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.IsTrue(_client.HasActiveLocalCardOffer, "Client must receive private 3-card offer over UDP.");
+            _client.SelectLocalCard(_client.ActiveLocalCardOffer.OfferId, 0);
+            yield return new WaitForSecondsRealtime(0.25f);
+            Assert.IsFalse(_client.HasActiveLocalCardOffer);
+
+            // Trigger K1 (Shield on NV01) over UDP.
+            _host.TriggerLocalK1();
+            yield return new WaitForSecondsRealtime(0.15f);
+            Assert.IsTrue(_host.Simulation.Combat.TryGetCombatant(hostId, out var hostC));
+            Assert.Greater(hostC.Status.ShieldAmount, 0f);
+
+            // Seed 3-skill K2 chain on Client with zero cooldown and test duplicate seq idempotency over UDP.
+            clientC.Stats.AddModifier(new StatModifier("test_cdr", StatId.CooldownReduction, StatModifierLayer.Flat, 1.2f));
+            clientC.K2Chain.ForceSeedChain(new[]
+            {
+                CardCatalog.GetById("K2_FIREBALL"),
+                CardCatalog.GetById("K2_LIGHTNING_BOLT"),
+                CardCatalog.GetById("K2_WIND_BLADE")
+            });
+
+            uint seq = _client.TriggerLocalK2(explicitSeq: 5u);
+            yield return new WaitForSecondsRealtime(0.25f);
+            Assert.AreEqual(2, clientC.K2Chain.Entries.Count, "First K2 cast consumes exactly 1 skill.");
+
+            _client.TriggerLocalK2(explicitSeq: seq);
+            yield return new WaitForSecondsRealtime(0.25f);
+            Assert.AreEqual(2, clientC.K2Chain.Entries.Count, "Duplicate K2 seq=5 must be ignored even at cd=0.");
         }
 
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)

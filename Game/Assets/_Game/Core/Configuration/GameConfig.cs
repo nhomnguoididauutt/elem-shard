@@ -40,6 +40,10 @@ namespace Arena.Core
         public float MeleeExtraProjectileAngleDeg { get; }
         public float MeleePierceAngleBonusDeg { get; }
         public float SecondarySlashDamageRatio { get; }
+        public float DotTickIntervalSeconds { get; }
+        public float HardCcMaxContinuousSeconds { get; }
+        public float HardCcImmunitySeconds { get; }
+        public int DefaultExpOrbValue { get; }
 
         public GameConfig(
             int expBase,
@@ -71,7 +75,11 @@ namespace Arena.Core
             float meleeBaseSweepAngleDeg = GameConfigDefaults.MeleeBaseSweepAngleDeg,
             float meleeExtraProjectileAngleDeg = GameConfigDefaults.MeleeExtraProjectileAngleDeg,
             float meleePierceAngleBonusDeg = GameConfigDefaults.MeleePierceAngleBonusDeg,
-            float secondarySlashDamageRatio = GameConfigDefaults.SecondarySlashDamageRatio)
+            float secondarySlashDamageRatio = GameConfigDefaults.SecondarySlashDamageRatio,
+            float dotTickIntervalSeconds = GameConfigDefaults.DotTickIntervalSeconds,
+            float hardCcMaxContinuousSeconds = GameConfigDefaults.HardCcMaxContinuousSeconds,
+            float hardCcImmunitySeconds = GameConfigDefaults.HardCcImmunitySeconds,
+            int defaultExpOrbValue = GameConfigDefaults.DefaultExpOrbValue)
         {
             ExpBase = expBase;
             ExpPerPlayer = expPerPlayer;
@@ -102,6 +110,10 @@ namespace Arena.Core
             MeleeExtraProjectileAngleDeg = meleeExtraProjectileAngleDeg;
             MeleePierceAngleBonusDeg = meleePierceAngleBonusDeg;
             SecondarySlashDamageRatio = secondarySlashDamageRatio;
+            DotTickIntervalSeconds = dotTickIntervalSeconds;
+            HardCcMaxContinuousSeconds = hardCcMaxContinuousSeconds;
+            HardCcImmunitySeconds = hardCcImmunitySeconds;
+            DefaultExpOrbValue = defaultExpOrbValue;
 
             if (rarityWeights == null)
             {
@@ -151,7 +163,11 @@ namespace Arena.Core
                 meleeBaseSweepAngleDeg: GameConfigDefaults.MeleeBaseSweepAngleDeg,
                 meleeExtraProjectileAngleDeg: GameConfigDefaults.MeleeExtraProjectileAngleDeg,
                 meleePierceAngleBonusDeg: GameConfigDefaults.MeleePierceAngleBonusDeg,
-                secondarySlashDamageRatio: GameConfigDefaults.SecondarySlashDamageRatio
+                secondarySlashDamageRatio: GameConfigDefaults.SecondarySlashDamageRatio,
+                dotTickIntervalSeconds: GameConfigDefaults.DotTickIntervalSeconds,
+                hardCcMaxContinuousSeconds: GameConfigDefaults.HardCcMaxContinuousSeconds,
+                hardCcImmunitySeconds: GameConfigDefaults.HardCcImmunitySeconds,
+                defaultExpOrbValue: GameConfigDefaults.DefaultExpOrbValue
             );
 
             GameConfigValidator.Validate(config);
@@ -268,6 +284,10 @@ namespace Arena.Core
             RequireFiniteNonNegative(config.MeleeExtraProjectileAngleDeg, nameof(config.MeleeExtraProjectileAngleDeg));
             RequireFiniteNonNegative(config.MeleePierceAngleBonusDeg, nameof(config.MeleePierceAngleBonusDeg));
             RequireFiniteRange(config.SecondarySlashDamageRatio, 0f, 2f, nameof(config.SecondarySlashDamageRatio));
+            RequireFinitePositive(config.DotTickIntervalSeconds, nameof(config.DotTickIntervalSeconds));
+            RequireFinitePositive(config.HardCcMaxContinuousSeconds, nameof(config.HardCcMaxContinuousSeconds));
+            RequireFiniteNonNegative(config.HardCcImmunitySeconds, nameof(config.HardCcImmunitySeconds));
+            RequirePositive(config.DefaultExpOrbValue, nameof(config.DefaultExpOrbValue));
 
             if (config.RarityWeights == null || config.RarityWeights.Count != GameConfig.RarityTierCount)
             {

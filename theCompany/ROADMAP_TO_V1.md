@@ -21,12 +21,14 @@ Giữ nguyên các đường dẫn riêng của Codex: `Tools/build_status.py` v
   - `WindowsStandaloneSupport` Mono (`ArenaPcTest.exe`) + `Tools/Start-LanPcTest.ps1` / `Stop-LanPcTest.ps1` + `Docs/PC_LAN_TEST_GUIDE.md`.
   - `80/80 EditMode`, `8/8 PlayMode`, smoke test 2 chu kỳ OS process thật (`12.63s` & `12.58s` từ khởi chạy tới `[Playing]`, `2/7`, chọn trùng `NV02`, ~307–318 FPS).
   - Chừa sẵn 7 slot cho Bot ở Module 5; chưa triển khai AI/EXP/K2 sớm.
-- **Module 4 (Team 4) — EXP, Bộ thẻ, K1 & K2 đồng bộ Host:**
+- **Module 4 (Team 4) — EXP, Bộ thẻ, K1 & K2 đồng bộ Host (`[x]` Hoàn tất, không build APK):**
   - `ExpOrbTable` (`ExpCap = 250 + 550×N`, `ExpRequired = 40 + 15×(L-1)` từ `GameConfig`, atomic pickup, không trùng).
-  - `CardDatabase` SO (5 phẩm chất, `May mắn`/`Tiên tri`, bảo hiểm K2 chu kỳ `6→4`, lõi Legendary `Người hồi quy`, `Kẻ chuyển sinh`, `Kho dự trữ`, `Song tuyển`).
-  - K1 thực thụ cho 4 nhân vật MVP (Shield, Dash, Teleport, Stealth).
-  - `K2ChainManager` (8 hệ / 4 cặp khắc theo phân xử của Codex, tung đồng thời độc lập, tiêu hao ngang nhau kể cả chủ đạo, fallback đầu chuỗi, `TriggerK2Rpc` Reliable + `k2CommandSeq` idempotency cả khi `cd == 0` & reconnect).
-  - Tích hợp UI thẻ bài, nút K1/K2, đồng bộ Host & test PC 2-instance + EditMode 100k rút bài.
+  - `CardCatalog` (`24+16+4=44` lá từ `bộthẻ.md`, ánh xạ 8 hệ BA) + `CardDrawEngine` (`Tiên tri → chuẩn hóa → May mắn`, bảo hiểm K2 chu kỳ `6→4`, lõi Legendary, `Con bạc`, `Song tuyển`, Monte Carlo 100k lượt đạt chuẩn `±1%`).
+  - K1 thực thụ cho 4 nhân vật MVP (Shield, Dash, Teleport, Stealth — sửa bug tự hủy tàng hình khi giữ ngắm).
+  - `K2ChainManager` (8 hệ / 4 cặp khắc BA 4.3, trùng lá K2 có `entryId` riêng, tiêu hao ngang nhau kể cả chủ đạo, fallback đầu chuỗi, `TriggerK2` Reliable + `k2CommandSeq` idempotency cả khi `cd == 0` & reconnect).
+  - Tích hợp `StatusEffectController` (DoT `0.5s` đúng tổng sát thương, CC cap `1.5s` + miễn `0.5s`, Root không tước đánh/K1/K2), `ExpOrbSyncCodec`, `CardSyncCodec`, UI tinh thể EXP + K1/K2/Upgrade + bảng 3 lá trong `TestArena`.
+  - Gia cố `Tools/Stop-LanPcTest.ps1` (kiểm tra PID + startTime + exePath, bỏ kill theo tên).
+  - `96/96 EditMode`, `9/9 PlayMode`, rebuild Windows Mono incremental **`95.9s`**, PC 2-process smoke test `2/2` (`12.42s`/`12.55s`).
 - **Module 5 (Team 5) — Hồi sinh 3 mạng, Boss, Final Duel, Bot AI & Developer Mode Phase 1:**
   - `Revival`: Ghost xuyên tường kẹp biên, 10 tim, tế đàn tích lũy 5s, bất tử 2s hủy khi đánh.
   - `Boss`: 1 lần (`60–120s` hoặc `< 20%` EXP mặt đất), bổ sung `ExpCap - remaining`, kết liễu `+1 cấp` giữ `% EXP`.

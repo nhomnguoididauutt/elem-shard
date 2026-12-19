@@ -9,7 +9,8 @@ namespace Arena.Gameplay
     {
         MeleeSlash = 0,
         Explosion = 1,
-        DamageHit = 2
+        DamageHit = 2,
+        SkillCast = 3
     }
 
     public readonly struct CombatVisualEvent
@@ -51,17 +52,22 @@ namespace Arena.Gameplay
     {
         public bool Accepted { get; }
         public bool TriggeredAttack { get; }
+        public bool TriggeredK1 { get; }
         public string ErrorCode { get; }
 
-        private CombatCommandResult(bool accepted, bool triggeredAttack, string errorCode)
+        private CombatCommandResult(bool accepted, bool triggeredAttack, bool triggeredK1, string errorCode)
         {
             Accepted = accepted;
             TriggeredAttack = triggeredAttack;
+            TriggeredK1 = triggeredK1;
             ErrorCode = errorCode ?? string.Empty;
         }
 
-        public static CombatCommandResult Ok(bool triggeredAttack = false) => new CombatCommandResult(true, triggeredAttack, string.Empty);
-        public static CombatCommandResult Reject(GameplayErrorCode code) => new CombatCommandResult(false, false, code.ToCodeString());
+        public static CombatCommandResult Ok(bool triggeredAttack = false, bool triggeredK1 = false) =>
+            new CombatCommandResult(true, triggeredAttack, triggeredK1, string.Empty);
+
+        public static CombatCommandResult Reject(GameplayErrorCode code) =>
+            new CombatCommandResult(false, false, false, code.ToCodeString());
     }
 
     public sealed class ActiveProjectile
@@ -70,6 +76,8 @@ namespace Arena.Gameplay
         public PlayerId OwnerId;
         public int OwnerSlot;
         public AttackKind Kind;
+        public K2DeliveryKind K2Kind;
+        public bool IsBasicAttack;
         public float X;
         public float Z;
         public float DirX;
@@ -80,7 +88,26 @@ namespace Arena.Gameplay
         public float Damage;
         public float RemainingDistance;
         public int RemainingPierce;
+        public float EffectDuration;
+        public float EffectValue;
         public readonly HashSet<PlayerId> HitTargets = new HashSet<PlayerId>();
+    }
+
+    public sealed class ActiveGroundZone
+    {
+        public PlayerId OwnerId;
+        public int OwnerSlot;
+        public K2DeliveryKind Kind;
+        public float X;
+        public float Z;
+        public float Radius;
+        public float DamagePerSecond;
+        public float RemainingSeconds;
+        public float DelayRemaining;
+        public float SecondaryValue;
+        public float EffectDuration;
+        public float TickAccumulator;
+        public bool Detonated;
     }
 
     public sealed class CombatSystem
@@ -90,28 +117,40 @@ namespace Arena.Gameplay
         private readonly GameClock _clock;
         private readonly DeterministicRng _combatRng;
         private readonly IGameLogger _logger;
+        private readonly ExpOrbTable _expOrbs;
+        private readonly CardDrawEngine _cards;
         private readonly Dictionary<PlayerId, CombatantState> _combatants = new Dictionary<PlayerId, CombatantState>();
         private readonly List<PlayerId> _combatantKeys = new List<PlayerId>();
+        private readonly List<CombatantState> _combatantListBuffer = new List<CombatantState>(8);
         private readonly List<ActiveProjectile> _projectiles = new List<ActiveProjectile>();
         private readonly Stack<ActiveProjectile> _projectilePool = new Stack<ActiveProjectile>();
+        private readonly List<ActiveGroundZone> _zones = new List<ActiveGroundZone>();
         private readonly List<CombatVisualEvent> _pendingVisualEvents = new List<CombatVisualEvent>();
+        private readonly List<ActiveDotTickDamage> _dotTickBuffer = new List<ActiveDotTickDamage>(8);
 
         private uint _nextEntityId = 1u;
         private uint _nextProjectileId = 1u;
 
         public ArenaMap Map => _map;
+        public ExpOrbTable ExpOrbs => _expOrbs;
+        public CardDrawEngine Cards => _cards;
+        public K2ChainManager K2Manager => _cards.K2Manager;
         public int CombatantCount => _combatants.Count;
         public int ActiveProjectileCount => _projectiles.Count;
         public IReadOnlyList<ActiveProjectile> ActiveProjectiles => _projectiles;
         public IReadOnlyList<PlayerId> CombatantKeys => _combatantKeys;
+        public bool ExpCollectionEnabled { get; set; }
 
         public CombatSystem(GameConfig config, ArenaMap map, GameClock clock, GameRandom random, IGameLogger logger)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _map = map ?? throw new ArgumentNullException(nameof(map));
             _clock = clock ?? throw new ArgumentNullException(nameof(clock));
-            _combatRng = (random ?? new GameRandom(1L)).GetStream(RandomStream.Boss);
+            GameRandom rng = random ?? new GameRandom(1L);
+            _combatRng = rng.GetStream(RandomStream.Boss);
             _logger = logger;
+            _expOrbs = new ExpOrbTable(_config, _map, rng);
+            _cards = new CardDrawEngine(_config, rng, _logger);
         }
 
         public CombatantState AddOrUpdateCombatant(PlayerId playerId, int slotIndex, string displayName, string characterId, RoomState roomState)
@@ -160,15 +199,28 @@ namespace Arena.Gameplay
             }
         }
 
-        public void ResetAllForNewMatch()
+        public void ResetAllForNewMatch(bool spawnExpOrbs = false, int participantCount = 0)
         {
             ClearProjectiles();
+            _zones.Clear();
             _pendingVisualEvents.Clear();
+            _expOrbs.Clear();
             for (int i = 0; i < _combatantKeys.Count; i++)
             {
                 CombatantState c = _combatants[_combatantKeys[i]];
                 (float sx, float sz) = _map.GetSpawnPoint(c.SlotIndex, _config.MaxRoomPlayers);
                 c.ResetForMatch(sx, sz);
+            }
+
+            if (spawnExpOrbs)
+            {
+                int n = Math.Clamp(participantCount > 0 ? participantCount : _combatantKeys.Count, _config.MinRoomPlayers, _config.MaxRoomPlayers);
+                _expOrbs.InitializeForMatch(n);
+                ExpCollectionEnabled = true;
+            }
+            else
+            {
+                ExpCollectionEnabled = false;
             }
         }
 
@@ -177,7 +229,10 @@ namespace Arena.Gameplay
             _combatants.Clear();
             _combatantKeys.Clear();
             ClearProjectiles();
+            _zones.Clear();
+            _expOrbs.Clear();
             _pendingVisualEvents.Clear();
+            ExpCollectionEnabled = false;
         }
 
         public int DrainVisualEvents(List<CombatVisualEvent> target)
@@ -217,7 +272,8 @@ namespace Arena.Gameplay
             float aimX,
             float aimY,
             bool aimTap,
-            RoomState roomState)
+            RoomState roomState,
+            bool pressK1 = false)
         {
             if (!_combatants.TryGetValue(playerId, out CombatantState actor))
             {
@@ -235,7 +291,7 @@ namespace Arena.Gameplay
             {
                 actor.MoveX = 0f;
                 actor.MoveZ = 0f;
-                return aimTap || HasAimIntent(aimX, aimY)
+                return (aimTap || pressK1 || HasAimIntent(aimX, aimY))
                     ? CombatCommandResult.Reject(GameplayErrorCode.ActionForbiddenInState)
                     : CombatCommandResult.Ok();
             }
@@ -245,7 +301,7 @@ namespace Arena.Gameplay
             actor.MoveZ = nz;
 
             bool wantsAttack = aimTap || HasAimIntent(aimX, aimY);
-            if (!wantsAttack)
+            if (!wantsAttack && !pressK1)
             {
                 return CombatCommandResult.Ok();
             }
@@ -255,41 +311,92 @@ namespace Arena.Gameplay
                 return CombatCommandResult.Reject(GameplayErrorCode.ActionForbiddenInState);
             }
 
-            // Allow free movement in Lobby to preserve LAN connectivity tests, while restricting attacks to active matches.
             if (roomState != RoomState.Playing && roomState != RoomState.FinalDuel)
             {
-                if (HasAimIntent(aimX, aimY))
-                {
-                    actor.SetAim(aimX, aimY);
-                }
-
+                if (HasAimIntent(aimX, aimY)) actor.SetAim(aimX, aimY);
                 return CombatCommandResult.Ok();
             }
 
-            if (aimTap)
+            if (actor.Status.IsHardCcActive)
             {
-                CombatantState nearest = FindNearestLivingEnemy(actor, actor.Stats.Get(StatId.AttackRange));
-                if (nearest != null)
-                {
-                    actor.SetAim(nearest.PosX - actor.PosX, nearest.PosZ - actor.PosZ);
-                }
-                else if (HasAimIntent(aimX, aimY))
-                {
-                    actor.SetAim(aimX, aimY);
-                }
+                return CombatCommandResult.Reject(GameplayErrorCode.ActionForbiddenInState);
             }
-            else
+
+            if (HasAimIntent(aimX, aimY))
             {
                 actor.SetAim(aimX, aimY);
             }
 
-            if (actor.AttackCooldownRemaining > 0f)
+            bool triggeredK1 = false;
+            if (pressK1)
             {
-                return CombatCommandResult.Ok();
+                triggeredK1 = TryTriggerK1(actor);
             }
 
-            TriggerBasicAttack(actor);
-            return CombatCommandResult.Ok(triggeredAttack: true);
+            bool triggeredAttack = false;
+            if (wantsAttack && !(triggeredK1 && actor.Definition.K1Kind == K1Kind.Stealth))
+            {
+                if (aimTap)
+                {
+                    CombatantState nearest = FindNearestLivingEnemy(actor, actor.Stats.Get(StatId.AttackRange));
+                    if (nearest != null)
+                    {
+                        actor.SetAim(nearest.PosX - actor.PosX, nearest.PosZ - actor.PosZ);
+                    }
+                }
+
+                if (actor.AttackCooldownRemaining <= 0f)
+                {
+                    TriggerBasicAttack(actor);
+                    triggeredAttack = true;
+                }
+            }
+
+            return CombatCommandResult.Ok(triggeredAttack, triggeredK1);
+        }
+
+        public K2CastResult TriggerK2(PlayerSlot slot, PlayerId playerId, uint k2CommandSeq, float aimX, float aimY, RoomState roomState)
+        {
+            if (roomState != RoomState.Playing && roomState != RoomState.FinalDuel)
+            {
+                return K2CastResult.Reject(k2CommandSeq, GameplayErrorCode.ActionForbiddenInState);
+            }
+
+            if (!_combatants.TryGetValue(playerId, out CombatantState actor) || !actor.IsAlive || actor.Status.IsHardCcActive)
+            {
+                return K2CastResult.Reject(k2CommandSeq, GameplayErrorCode.ActionForbiddenInState);
+            }
+
+            if (((aimX * aimX) + (aimY * aimY)) > 0.01f)
+            {
+                actor.SetAim(aimX, aimY);
+            }
+
+            K2CastResult result = _cards.K2Manager.TryTriggerCast(slot, actor, k2CommandSeq);
+            if (!result.Accepted)
+            {
+                return result;
+            }
+
+            actor.RevokeInvulnerability();
+            actor.Status.BreakStealth();
+
+            float skillPower = actor.Stats.Get(StatId.SkillDamage);
+            for (int i = 0; i < result.CastSkills.Count; i++)
+            {
+                ExecuteK2Skill(actor, result.CastSkills[i], skillPower);
+            }
+
+            int aftershockStacks = actor.CountPassive("P_AFTERSHOCK");
+            if (aftershockStacks > 0)
+            {
+                float dmg = actor.Stats.Get(StatId.AttackDamage) * 0.40f * aftershockStacks;
+                float radius = 2.5f * actor.Stats.Get(StatId.AreaSize);
+                DealRadialDamage(actor, actor.PosX, actor.PosZ, radius, dmg, isBasicAttack: false);
+                _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.Explosion, actor.SlotIndex, actor.PosX, actor.PosZ, 0f, 0f, radius, 360f, (int)MathF.Round(dmg)));
+            }
+
+            return result;
         }
 
         public void Step(float deltaSeconds)
@@ -300,17 +407,32 @@ namespace Arena.Gameplay
             }
 
             float radius = _config.DefaultCharacterRadius;
+            _combatantListBuffer.Clear();
+
             for (int i = 0; i < _combatantKeys.Count; i++)
             {
                 CombatantState actor = _combatants[_combatantKeys[i]];
-                if (actor.AttackCooldownRemaining > 0f)
+                _combatantListBuffer.Add(actor);
+
+                if (actor.AttackCooldownRemaining > 0f) actor.AttackCooldownRemaining = Math.Max(0f, actor.AttackCooldownRemaining - deltaSeconds);
+                if (actor.K1CooldownRemaining > 0f) actor.K1CooldownRemaining = Math.Max(0f, actor.K1CooldownRemaining - deltaSeconds);
+                if (actor.K2Chain.CooldownRemaining > 0f) actor.K2Chain.CooldownRemaining = Math.Max(0f, actor.K2Chain.CooldownRemaining - deltaSeconds);
+                if (actor.HitFlashRemaining > 0f) actor.HitFlashRemaining = Math.Max(0f, actor.HitFlashRemaining - deltaSeconds);
+
+                actor.Status.StepTimers(deltaSeconds);
+
+                if (actor.LifeState == LifeState.Eliminated)
                 {
-                    actor.AttackCooldownRemaining = Math.Max(0f, actor.AttackCooldownRemaining - deltaSeconds);
+                    continue;
                 }
 
-                if (actor.HitFlashRemaining > 0f)
+                // Process exact-total DoT damage ticks.
+                _dotTickBuffer.Clear();
+                actor.Status.StepDoTs(deltaSeconds, _config, _dotTickBuffer);
+                for (int d = 0; d < _dotTickBuffer.Count; d++)
                 {
-                    actor.HitFlashRemaining = Math.Max(0f, actor.HitFlashRemaining - deltaSeconds);
+                    _combatants.TryGetValue(_dotTickBuffer[d].SourceId, out CombatantState src);
+                    DamageCalculator.ApplyDamage(src, actor, _dotTickBuffer[d].Damage, _config, _clock, _combatRng, forceCrit: false, isBasicAttack: false);
                 }
 
                 if (actor.LifeState == LifeState.Eliminated)
@@ -318,16 +440,25 @@ namespace Arena.Gameplay
                     continue;
                 }
 
-                float speed = actor.Stats.Get(StatId.MoveSpeed);
-                (float nextX, float nextZ) = _map.MoveWithSweptCollision(
-                    actor.PosX,
-                    actor.PosZ,
-                    actor.MoveX * speed * deltaSeconds,
-                    actor.MoveZ * speed * deltaSeconds,
-                    radius,
-                    ignoreWalls: actor.LifeState == LifeState.Ghost
-                );
-                actor.SetPosition(nextX, nextZ);
+                if (!actor.Status.IsMovementBlocked)
+                {
+                    float speed = actor.Stats.Get(StatId.MoveSpeed) * actor.Status.MoveSpeedMultiplier;
+                    int berserkStacks = actor.CountPassive("P_BERSERK");
+                    if (berserkStacks > 0 && (actor.CurrentHp / Math.Max(1f, actor.MaxHp)) < 0.35f)
+                    {
+                        speed *= 1f + (0.10f * berserkStacks);
+                    }
+
+                    (float nextX, float nextZ) = _map.MoveWithSweptCollision(
+                        actor.PosX,
+                        actor.PosZ,
+                        actor.MoveX * speed * deltaSeconds,
+                        actor.MoveZ * speed * deltaSeconds,
+                        radius,
+                        ignoreWalls: actor.LifeState == LifeState.Ghost
+                    );
+                    actor.SetPosition(nextX, nextZ);
+                }
 
                 if (actor.IsAlive)
                 {
@@ -339,13 +470,394 @@ namespace Arena.Gameplay
                 }
             }
 
+            if (ExpCollectionEnabled)
+            {
+                _expOrbs.CollectInTick(_combatantListBuffer);
+            }
+
             StepProjectiles(deltaSeconds);
+            StepGroundZones(deltaSeconds);
+        }
+
+        private bool TryTriggerK1(CombatantState actor)
+        {
+            if (actor.K1CooldownRemaining > 0f)
+            {
+                return false;
+            }
+
+            actor.RevokeInvulnerability();
+            actor.K1CooldownRemaining = actor.Definition.K1CooldownSeconds;
+
+            switch (actor.Definition.K1Kind)
+            {
+                case K1Kind.Shield:
+                    actor.Status.GrantShield(actor.MaxHp * 0.30f, 3.0f);
+                    break;
+
+                case K1Kind.Dash:
+                    (float dx, float dz) = _map.MoveWithSweptCollision(
+                        actor.PosX, actor.PosZ,
+                        actor.AimX * 4.5f, actor.AimZ * 4.5f,
+                        _config.DefaultCharacterRadius,
+                        ignoreWalls: false
+                    );
+                    actor.SetPosition(dx, dz);
+                    break;
+
+                case K1Kind.Teleport:
+                    (float tx, float tz) = _map.MoveWithSweptCollision(
+                        actor.PosX, actor.PosZ,
+                        actor.AimX * 5.0f, actor.AimZ * 5.0f,
+                        _config.DefaultCharacterRadius,
+                        ignoreWalls: false
+                    );
+                    actor.SetPosition(tx, tz);
+                    break;
+
+                case K1Kind.Stealth:
+                    actor.Status.GrantStealth(3.0f);
+                    break;
+            }
+
+            _pendingVisualEvents.Add(new CombatVisualEvent(
+                CombatVisualEventKind.SkillCast,
+                actor.SlotIndex,
+                actor.PosX,
+                actor.PosZ,
+                actor.AimX,
+                actor.AimZ,
+                1.4f,
+                360f,
+                (int)actor.Definition.K1Kind
+            ));
+            return true;
+        }
+
+        private void ExecuteK2Skill(CombatantState actor, CardDefinition skill, float skillPower)
+        {
+            float baseDmg = skillPower * skill.PowerRatio;
+            float areaScale = actor.Stats.Get(StatId.AreaSize);
+            float scaledRadius = skill.Radius * areaScale;
+
+            switch (skill.DeliveryKind)
+            {
+                case K2DeliveryKind.ProjectileExplosive:
+                case K2DeliveryKind.ProjectileSlow:
+                case K2DeliveryKind.ProjectileKnockback:
+                case K2DeliveryKind.ProjectilePierce:
+                case K2DeliveryKind.ProjectilePoison:
+                case K2DeliveryKind.ProjectileLifeSteal:
+                    SpawnK2Projectile(actor, skill, baseDmg, scaledRadius);
+                    break;
+
+                case K2DeliveryKind.SelfAuraFreeze:
+                    DealRadialDamage(actor, actor.PosX, actor.PosZ, scaledRadius, baseDmg, isBasicAttack: false, CcKind.Freeze, skill.Duration, 1f);
+                    _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.Explosion, actor.SlotIndex, actor.PosX, actor.PosZ, 0f, 0f, scaledRadius, 360f, (int)MathF.Round(baseDmg)));
+                    break;
+
+                case K2DeliveryKind.SelfShield:
+                    actor.Status.GrantShield(baseDmg, skill.Duration, stackAmount: true);
+                    _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.SkillCast, actor.SlotIndex, actor.PosX, actor.PosZ, 0f, 0f, 1.5f, 360f, (int)MathF.Round(baseDmg)));
+                    break;
+
+                case K2DeliveryKind.LineInstant:
+                    ExecuteLineInstant(actor, baseDmg, skill.Range);
+                    break;
+
+                case K2DeliveryKind.ChainLightning:
+                    ExecuteChainLightning(actor, skillPower, skill.Range, scaledRadius);
+                    break;
+
+                case K2DeliveryKind.ConeSlow:
+                    ExecuteConeSlow(actor, baseDmg, skill.Range, skill.Duration, skill.SecondaryValue);
+                    break;
+
+                case K2DeliveryKind.GroundLineDot:
+                case K2DeliveryKind.GroundVortex:
+                case K2DeliveryKind.GroundDarkDebuff:
+                case K2DeliveryKind.DelayedRootArea:
+                    SpawnGroundZone(actor, skill, baseDmg, scaledRadius);
+                    break;
+            }
+        }
+
+        private void SpawnK2Projectile(CombatantState actor, CardDefinition skill, float dmg, float scaledRadius)
+        {
+            ActiveProjectile proj = AcquireProjectile();
+            proj.Id = _nextProjectileId++;
+            proj.OwnerId = actor.PlayerId;
+            proj.OwnerSlot = actor.SlotIndex;
+            proj.Kind = skill.DeliveryKind == K2DeliveryKind.ProjectileExplosive ? AttackKind.RangedExplosiveOrb : AttackKind.RangedProjectile;
+            proj.K2Kind = skill.DeliveryKind;
+            proj.IsBasicAttack = false;
+            proj.X = actor.PosX + (actor.AimX * (_config.DefaultCharacterRadius + 0.15f));
+            proj.Z = actor.PosZ + (actor.AimZ * (_config.DefaultCharacterRadius + 0.15f));
+            proj.DirX = actor.AimX;
+            proj.DirZ = actor.AimZ;
+            proj.Speed = skill.DeliveryKind == K2DeliveryKind.ProjectileKnockback ? 9f : 14f;
+            proj.Radius = skill.DeliveryKind == K2DeliveryKind.ProjectileExplosive ? 0.38f : Math.Max(0.25f, skill.Radius);
+            proj.SplashRadius = skill.DeliveryKind == K2DeliveryKind.ProjectileExplosive ? scaledRadius : 0f;
+            proj.Damage = dmg;
+            proj.RemainingDistance = skill.Range > 0f ? skill.Range : 9f;
+            proj.RemainingPierce = skill.DeliveryKind == K2DeliveryKind.ProjectilePierce ? (int)skill.SecondaryValue : 0;
+            proj.EffectDuration = skill.Duration;
+            proj.EffectValue = skill.SecondaryValue;
+            proj.HitTargets.Clear();
+            _projectiles.Add(proj);
+        }
+
+        private void SpawnGroundZone(CombatantState actor, CardDefinition skill, float totalDmg, float scaledRadius)
+        {
+            float dist = skill.DeliveryKind == K2DeliveryKind.GroundLineDot ? skill.Range * 0.5f : Math.Min(skill.Range, 5.5f);
+            float cx = Math.Clamp(actor.PosX + (actor.AimX * dist), -_map.HalfWidth + 0.5f, _map.HalfWidth - 0.5f);
+            float cz = Math.Clamp(actor.PosZ + (actor.AimZ * dist), -_map.HalfHeight + 0.5f, _map.HalfHeight - 0.5f);
+
+            var zone = new ActiveGroundZone
+            {
+                OwnerId = actor.PlayerId,
+                OwnerSlot = actor.SlotIndex,
+                Kind = skill.DeliveryKind,
+                X = cx,
+                Z = cz,
+                Radius = Math.Max(0.8f, scaledRadius),
+                DamagePerSecond = skill.Duration > 0f ? totalDmg / skill.Duration : totalDmg,
+                RemainingSeconds = skill.DeliveryKind == K2DeliveryKind.DelayedRootArea ? 0.1f : skill.Duration,
+                DelayRemaining = skill.DeliveryKind == K2DeliveryKind.DelayedRootArea ? skill.SecondaryValue : 0f,
+                SecondaryValue = skill.SecondaryValue,
+                EffectDuration = skill.Duration
+            };
+            _zones.Add(zone);
+            _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.Explosion, actor.SlotIndex, cx, cz, 0f, 0f, zone.Radius, 360f, (int)MathF.Round(totalDmg)));
+        }
+
+        private void ExecuteLineInstant(CombatantState actor, float dmg, float range)
+        {
+            float endX = actor.PosX + (actor.AimX * range);
+            float endZ = actor.PosZ + (actor.AimZ * range);
+            if (_map.SegmentHitsWall(actor.PosX, actor.PosZ, endX, endZ, out float wx, out float wz))
+            {
+                endX = wx;
+                endZ = wz;
+            }
+
+            CombatantState firstHit = null;
+            float bestDistSq = float.MaxValue;
+            float maxSegLenSq = ((endX - actor.PosX) * (endX - actor.PosX)) + ((endZ - actor.PosZ) * (endZ - actor.PosZ));
+            float segLen = MathF.Sqrt(Math.Max(0.0001f, maxSegLenSq));
+
+            for (int i = 0; i < _combatantKeys.Count; i++)
+            {
+                CombatantState target = _combatants[_combatantKeys[i]];
+                if (target.PlayerId == actor.PlayerId || !target.IsAlive) continue;
+
+                float tx = target.PosX - actor.PosX;
+                float tz = target.PosZ - actor.PosZ;
+                float proj = (tx * actor.AimX) + (tz * actor.AimZ);
+                if (proj < 0f || proj > segLen) continue;
+
+                float perpSq = (tx * tx) + (tz * tz) - (proj * proj);
+                if (perpSq <= (_config.DefaultCharacterRadius + 0.4f) * (_config.DefaultCharacterRadius + 0.4f) && proj * proj < bestDistSq)
+                {
+                    bestDistSq = proj * proj;
+                    firstHit = target;
+                }
+            }
+
+            if (firstHit != null)
+            {
+                DamageCalculator.ApplyDamage(actor, firstHit, dmg, _config, _clock, _combatRng, isBasicAttack: false);
+            }
+
+            _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.MeleeSlash, actor.SlotIndex, actor.PosX, actor.PosZ, actor.AimX, actor.AimZ, segLen, 25f, (int)MathF.Round(dmg)));
+        }
+
+        private void ExecuteChainLightning(CombatantState actor, float skillPower, float range, float jumpRadius)
+        {
+            float[] mults = { 1.0f, 0.75f, 0.55f, 0.40f };
+            var hitIds = new HashSet<PlayerId>();
+            CombatantState current = FindNearestLivingEnemy(actor, range);
+            float originX = actor.PosX;
+            float originZ = actor.PosZ;
+
+            for (int hop = 0; hop < mults.Length && current != null; hop++)
+            {
+                hitIds.Add(current.PlayerId);
+                DamageCalculator.ApplyDamage(actor, current, skillPower * mults[hop], _config, _clock, _combatRng, isBasicAttack: false);
+                originX = current.PosX;
+                originZ = current.PosZ;
+
+                CombatantState next = null;
+                float bestSq = jumpRadius * jumpRadius;
+                for (int i = 0; i < _combatantKeys.Count; i++)
+                {
+                    CombatantState c = _combatants[_combatantKeys[i]];
+                    if (c.PlayerId == actor.PlayerId || !c.IsAlive || hitIds.Contains(c.PlayerId)) continue;
+                    float dx = c.PosX - originX;
+                    float dz = c.PosZ - originZ;
+                    float dSq = (dx * dx) + (dz * dz);
+                    if (dSq <= bestSq)
+                    {
+                        bestSq = dSq;
+                        next = c;
+                    }
+                }
+
+                current = next;
+            }
+        }
+
+        private void ExecuteConeSlow(CombatantState actor, float dmg, float range, float slowDuration, float slowStrength)
+        {
+            float halfConeCos = MathF.Cos(35f * (MathF.PI / 180f));
+            for (int i = 0; i < _combatantKeys.Count; i++)
+            {
+                CombatantState target = _combatants[_combatantKeys[i]];
+                if (target.PlayerId == actor.PlayerId || !target.IsAlive) continue;
+
+                float dx = target.PosX - actor.PosX;
+                float dz = target.PosZ - actor.PosZ;
+                float dSq = (dx * dx) + (dz * dz);
+                if (dSq > range * range) continue;
+
+                float dist = MathF.Sqrt(Math.Max(0.0001f, dSq));
+                float dot = ((dx / dist) * actor.AimX) + ((dz / dist) * actor.AimZ);
+                if (dot >= halfConeCos)
+                {
+                    DamageCalculator.ApplyDamage(actor, target, dmg, _config, _clock, _combatRng, isBasicAttack: false);
+                    target.Status.ApplyCc(CcKind.Slow, slowDuration, slowStrength);
+                }
+            }
+
+            _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.MeleeSlash, actor.SlotIndex, actor.PosX, actor.PosZ, actor.AimX, actor.AimZ, range, 70f, (int)MathF.Round(dmg)));
+        }
+
+        private void StepGroundZones(float dt)
+        {
+            for (int i = _zones.Count - 1; i >= 0; i--)
+            {
+                ActiveGroundZone zone = _zones[i];
+                _combatants.TryGetValue(zone.OwnerId, out CombatantState owner);
+
+                if (zone.DelayRemaining > 0f)
+                {
+                    zone.DelayRemaining -= dt;
+                    continue;
+                }
+
+                if (zone.Kind == K2DeliveryKind.DelayedRootArea)
+                {
+                    if (!zone.Detonated)
+                    {
+                        zone.Detonated = true;
+                        DealRadialDamage(owner, zone.X, zone.Z, zone.Radius, zone.DamagePerSecond, isBasicAttack: false, CcKind.Root, zone.EffectDuration, 1f);
+                    }
+
+                    _zones.RemoveAt(i);
+                    continue;
+                }
+
+                zone.RemainingSeconds -= dt;
+                zone.TickAccumulator += dt;
+
+                if (zone.Kind == K2DeliveryKind.GroundVortex)
+                {
+                    float rSq = (zone.Radius + _config.DefaultCharacterRadius) * (zone.Radius + _config.DefaultCharacterRadius);
+                    for (int k = 0; k < _combatantKeys.Count; k++)
+                    {
+                        CombatantState t = _combatants[_combatantKeys[k]];
+                        if (t.PlayerId == zone.OwnerId || !t.IsAlive) continue;
+                        float dx = zone.X - t.PosX;
+                        float dz = zone.Z - t.PosZ;
+                        float dSq = (dx * dx) + (dz * dz);
+                        if (dSq > 0.01f && dSq <= rSq)
+                        {
+                            float d = MathF.Sqrt(dSq);
+                            (float nx, float nz) = _map.MoveWithSweptCollision(t.PosX, t.PosZ, (dx / d) * zone.SecondaryValue * dt, (dz / d) * zone.SecondaryValue * dt, _config.DefaultCharacterRadius, false);
+                            t.SetPosition(nx, nz);
+                        }
+                    }
+                }
+
+                if (zone.TickAccumulator >= _config.DotTickIntervalSeconds)
+                {
+                    zone.TickAccumulator -= _config.DotTickIntervalSeconds;
+                    float tickDmg = zone.DamagePerSecond * _config.DotTickIntervalSeconds;
+                    float rSq = (zone.Radius + _config.DefaultCharacterRadius) * (zone.Radius + _config.DefaultCharacterRadius);
+                    for (int k = 0; k < _combatantKeys.Count; k++)
+                    {
+                        CombatantState t = _combatants[_combatantKeys[k]];
+                        if (t.PlayerId == zone.OwnerId || !t.IsAlive) continue;
+                        float dx = t.PosX - zone.X;
+                        float dz = t.PosZ - zone.Z;
+                        if ((dx * dx) + (dz * dz) <= rSq)
+                        {
+                            DamageCalculator.ApplyDamage(owner, t, tickDmg, _config, _clock, _combatRng, isBasicAttack: false);
+                            if (zone.Kind == K2DeliveryKind.GroundDarkDebuff)
+                            {
+                                t.Status.ApplyOutgoingDamageDebuff(zone.SecondaryValue, 0.75f);
+                            }
+                        }
+                    }
+                }
+
+                if (zone.RemainingSeconds <= 0f)
+                {
+                    _zones.RemoveAt(i);
+                }
+            }
+        }
+
+        private void DealRadialDamage(
+            CombatantState attacker,
+            float cx,
+            float cz,
+            float radius,
+            float dmg,
+            bool isBasicAttack,
+            CcKind? cc = null,
+            float ccDuration = 0f,
+            float ccStrength = 1f)
+        {
+            float maxDist = radius + _config.DefaultCharacterRadius;
+            float maxDistSq = maxDist * maxDist;
+            for (int i = 0; i < _combatantKeys.Count; i++)
+            {
+                CombatantState target = _combatants[_combatantKeys[i]];
+                if ((attacker != null && target.PlayerId == attacker.PlayerId) || !target.IsAlive)
+                {
+                    continue;
+                }
+
+                float dx = target.PosX - cx;
+                float dz = target.PosZ - cz;
+                if ((dx * dx) + (dz * dz) > maxDistSq) continue;
+
+                DamageResult res = DamageCalculator.ApplyDamage(attacker, target, dmg, _config, _clock, _combatRng, isBasicAttack: isBasicAttack);
+                if (res.Applied)
+                {
+                    if (cc.HasValue && ccDuration > 0f)
+                    {
+                        target.Status.ApplyCc(cc.Value, ccDuration, ccStrength);
+                    }
+
+                    _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.DamageHit, target.SlotIndex, target.PosX, target.PosZ, 0f, 0f, 0.5f, 0f, res.FinalDamage));
+                }
+            }
         }
 
         private void TriggerBasicAttack(CombatantState actor)
         {
             actor.RevokeInvulnerability();
+            actor.Status.BreakStealth();
+
             float attackSpeed = Math.Max(0.1f, actor.Stats.Get(StatId.AttackSpeed));
+            int berserkStacks = actor.CountPassive("P_BERSERK");
+            if (berserkStacks > 0 && (actor.CurrentHp / Math.Max(1f, actor.MaxHp)) < 0.35f)
+            {
+                attackSpeed *= 1f + (0.20f * berserkStacks);
+            }
+
             actor.AttackCooldownRemaining = 1f / attackSpeed;
 
             if (actor.Definition.AttackKind == AttackKind.MeleeArc)
@@ -372,17 +884,7 @@ namespace Arena.Gameplay
                 float dirZ = MathF.Sin(slashAngle);
                 float dmg = slashIndex == 0 ? baseDamage : baseDamage * _config.SecondarySlashDamageRatio;
 
-                _pendingVisualEvents.Add(new CombatVisualEvent(
-                    CombatVisualEventKind.MeleeSlash,
-                    actor.SlotIndex,
-                    actor.PosX,
-                    actor.PosZ,
-                    dirX,
-                    dirZ,
-                    melee.SlashRadius,
-                    melee.SweepAngleDeg,
-                    (int)MathF.Round(dmg)
-                ));
+                _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.MeleeSlash, actor.SlotIndex, actor.PosX, actor.PosZ, dirX, dirZ, melee.SlashRadius, melee.SweepAngleDeg, (int)MathF.Round(dmg)));
 
                 float halfConeCos = MathF.Cos((melee.SweepAngleDeg * 0.5f) * (MathF.PI / 180f));
                 float maxDist = melee.SlashRadius + _config.DefaultCharacterRadius;
@@ -390,45 +892,22 @@ namespace Arena.Gameplay
                 for (int i = 0; i < _combatantKeys.Count; i++)
                 {
                     CombatantState target = _combatants[_combatantKeys[i]];
-                    if (target.PlayerId == actor.PlayerId || !target.IsAlive)
-                    {
-                        continue;
-                    }
+                    if (target.PlayerId == actor.PlayerId || !target.IsAlive) continue;
 
                     float toX = target.PosX - actor.PosX;
                     float toZ = target.PosZ - actor.PosZ;
                     float distSq = (toX * toX) + (toZ * toZ);
-                    if (distSq > maxDist * maxDist)
-                    {
-                        continue;
-                    }
+                    if (distSq > maxDist * maxDist) continue;
 
                     float dist = MathF.Sqrt(distSq);
                     float dot = dist > 0.001f ? ((toX / dist) * dirX) + ((toZ / dist) * dirZ) : 1f;
-                    if (dot < halfConeCos)
-                    {
-                        continue;
-                    }
-
-                    if (_map.SegmentHitsWall(actor.PosX, actor.PosZ, target.PosX, target.PosZ, out _, out _))
-                    {
-                        continue;
-                    }
+                    if (dot < halfConeCos) continue;
+                    if (_map.SegmentHitsWall(actor.PosX, actor.PosZ, target.PosX, target.PosZ, out _, out _)) continue;
 
                     DamageResult result = DamageCalculator.ApplyDamage(actor, target, dmg, _config, _clock, _combatRng);
                     if (result.Applied)
                     {
-                        _pendingVisualEvents.Add(new CombatVisualEvent(
-                            CombatVisualEventKind.DamageHit,
-                            target.SlotIndex,
-                            target.PosX,
-                            target.PosZ,
-                            0f,
-                            0f,
-                            0.5f,
-                            0f,
-                            result.FinalDamage
-                        ));
+                        _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.DamageHit, target.SlotIndex, target.PosX, target.PosZ, 0f, 0f, 0.5f, 0f, result.FinalDamage));
                     }
                 }
             }
@@ -457,6 +936,8 @@ namespace Arena.Gameplay
                 proj.OwnerId = actor.PlayerId;
                 proj.OwnerSlot = actor.SlotIndex;
                 proj.Kind = actor.Definition.AttackKind;
+                proj.K2Kind = K2DeliveryKind.None;
+                proj.IsBasicAttack = true;
                 proj.X = actor.PosX + (dx * (_config.DefaultCharacterRadius + 0.15f));
                 proj.Z = actor.PosZ + (dz * (_config.DefaultCharacterRadius + 0.15f));
                 proj.DirX = dx;
@@ -467,6 +948,8 @@ namespace Arena.Gameplay
                 proj.Damage = i == 0 ? baseDamage : baseDamage * _config.SecondarySlashDamageRatio;
                 proj.RemainingDistance = range;
                 proj.RemainingPierce = pierce;
+                proj.EffectDuration = 0f;
+                proj.EffectValue = 0f;
                 proj.HitTargets.Clear();
                 _projectiles.Add(proj);
             }
@@ -513,30 +996,16 @@ namespace Arena.Gameplay
                     {
                         proj.HitTargets.Add(hit.PlayerId);
                         _combatants.TryGetValue(proj.OwnerId, out CombatantState attacker);
-                        DamageResult res = DamageCalculator.ApplyDamage(attacker, hit, proj.Damage, _config, _clock, _combatRng);
+                        float extraLs = proj.K2Kind == K2DeliveryKind.ProjectileLifeSteal ? proj.EffectValue : 0f;
+                        DamageResult res = DamageCalculator.ApplyDamage(attacker, hit, proj.Damage, _config, _clock, _combatRng, isBasicAttack: proj.IsBasicAttack, extraLifeStealRatio: extraLs);
                         if (res.Applied)
                         {
-                            _pendingVisualEvents.Add(new CombatVisualEvent(
-                                CombatVisualEventKind.DamageHit,
-                                hit.SlotIndex,
-                                hit.PosX,
-                                hit.PosZ,
-                                0f,
-                                0f,
-                                0.5f,
-                                0f,
-                                res.FinalDamage
-                            ));
+                            ApplyK2ProjectileHitEffect(proj, hit, attacker);
+                            _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.DamageHit, hit.SlotIndex, hit.PosX, hit.PosZ, 0f, 0f, 0.5f, 0f, res.FinalDamage));
                         }
 
-                        if (proj.RemainingPierce > 0)
-                        {
-                            proj.RemainingPierce -= 1;
-                        }
-                        else
-                        {
-                            remove = true;
-                        }
+                        if (proj.RemainingPierce > 0) proj.RemainingPierce -= 1;
+                        else remove = true;
                     }
 
                     if (proj.RemainingDistance <= 0.001f || MathF.Abs(proj.X) >= _map.HalfWidth || MathF.Abs(proj.Z) >= _map.HalfHeight)
@@ -553,54 +1022,29 @@ namespace Arena.Gameplay
             }
         }
 
+        private void ApplyK2ProjectileHitEffect(ActiveProjectile proj, CombatantState hit, CombatantState attacker)
+        {
+            switch (proj.K2Kind)
+            {
+                case K2DeliveryKind.ProjectileSlow:
+                    hit.Status.ApplyCc(CcKind.Slow, proj.EffectDuration, proj.EffectValue);
+                    break;
+                case K2DeliveryKind.ProjectilePoison:
+                    float poisonTotal = (attacker != null ? attacker.Stats.Get(StatId.SkillDamage) : proj.Damage) * proj.EffectValue;
+                    hit.Status.AddDoT(new DoTInstance(proj.OwnerId, poisonTotal, proj.EffectDuration, _config.DotTickIntervalSeconds));
+                    break;
+                case K2DeliveryKind.ProjectileKnockback:
+                    (float kx, float kz) = _map.MoveWithSweptCollision(hit.PosX, hit.PosZ, proj.DirX * proj.EffectValue, proj.DirZ * proj.EffectValue, _config.DefaultCharacterRadius, false);
+                    hit.SetPosition(kx, kz);
+                    break;
+            }
+        }
+
         private void DetonateOrb(ActiveProjectile proj, float targetRadius)
         {
             _combatants.TryGetValue(proj.OwnerId, out CombatantState attacker);
-            _pendingVisualEvents.Add(new CombatVisualEvent(
-                CombatVisualEventKind.Explosion,
-                proj.OwnerSlot,
-                proj.X,
-                proj.Z,
-                0f,
-                0f,
-                proj.SplashRadius,
-                360f,
-                (int)MathF.Round(proj.Damage)
-            ));
-
-            float maxDist = proj.SplashRadius + targetRadius;
-            float maxDistSq = maxDist * maxDist;
-            for (int i = 0; i < _combatantKeys.Count; i++)
-            {
-                CombatantState target = _combatants[_combatantKeys[i]];
-                if (target.PlayerId == proj.OwnerId || !target.IsAlive)
-                {
-                    continue;
-                }
-
-                float dx = target.PosX - proj.X;
-                float dz = target.PosZ - proj.Z;
-                if ((dx * dx) + (dz * dz) > maxDistSq)
-                {
-                    continue;
-                }
-
-                DamageResult res = DamageCalculator.ApplyDamage(attacker, target, proj.Damage, _config, _clock, _combatRng);
-                if (res.Applied)
-                {
-                    _pendingVisualEvents.Add(new CombatVisualEvent(
-                        CombatVisualEventKind.DamageHit,
-                        target.SlotIndex,
-                        target.PosX,
-                        target.PosZ,
-                        0f,
-                        0f,
-                        0.5f,
-                        0f,
-                        res.FinalDamage
-                    ));
-                }
-            }
+            _pendingVisualEvents.Add(new CombatVisualEvent(CombatVisualEventKind.Explosion, proj.OwnerSlot, proj.X, proj.Z, 0f, 0f, proj.SplashRadius, 360f, (int)MathF.Round(proj.Damage)));
+            DealRadialDamage(attacker, proj.X, proj.Z, proj.SplashRadius, proj.Damage, proj.IsBasicAttack);
         }
 
         private CombatantState TryFindFirstHitEnemy(ActiveProjectile proj, float targetRadius)
@@ -610,17 +1054,11 @@ namespace Arena.Gameplay
             for (int i = 0; i < _combatantKeys.Count; i++)
             {
                 CombatantState target = _combatants[_combatantKeys[i]];
-                if (target.PlayerId == proj.OwnerId || !target.IsAlive || proj.HitTargets.Contains(target.PlayerId))
-                {
-                    continue;
-                }
+                if (target.PlayerId == proj.OwnerId || !target.IsAlive || proj.HitTargets.Contains(target.PlayerId)) continue;
 
                 float dx = target.PosX - proj.X;
                 float dz = target.PosZ - proj.Z;
-                if ((dx * dx) + (dz * dz) <= hitRadiusSq)
-                {
-                    return target;
-                }
+                if ((dx * dx) + (dz * dz) <= hitRadiusSq) return target;
             }
 
             return null;
@@ -628,17 +1066,12 @@ namespace Arena.Gameplay
 
         private CombatantState FindNearestLivingEnemy(CombatantState actor, float maxRange)
         {
-            float maxRangeSq = maxRange * maxRange;
-            float bestDistSq = maxRangeSq;
+            float bestDistSq = maxRange * maxRange;
             CombatantState best = null;
-
             for (int i = 0; i < _combatantKeys.Count; i++)
             {
                 CombatantState candidate = _combatants[_combatantKeys[i]];
-                if (candidate.PlayerId == actor.PlayerId || !candidate.IsAlive)
-                {
-                    continue;
-                }
+                if (candidate.PlayerId == actor.PlayerId || !candidate.IsAlive || candidate.Status.IsStealthed) continue;
 
                 float dx = candidate.PosX - actor.PosX;
                 float dz = candidate.PosZ - actor.PosZ;
@@ -659,10 +1092,7 @@ namespace Arena.Gameplay
             return ((aimX * aimX) + (aimY * aimY)) >= (deadzone * deadzone);
         }
 
-        private ActiveProjectile AcquireProjectile()
-        {
-            return _projectilePool.Count > 0 ? _projectilePool.Pop() : new ActiveProjectile();
-        }
+        private ActiveProjectile AcquireProjectile() => _projectilePool.Count > 0 ? _projectilePool.Pop() : new ActiveProjectile();
 
         private void ReleaseProjectile(ActiveProjectile proj)
         {
@@ -672,11 +1102,7 @@ namespace Arena.Gameplay
 
         private void ClearProjectiles()
         {
-            for (int i = 0; i < _projectiles.Count; i++)
-            {
-                ReleaseProjectile(_projectiles[i]);
-            }
-
+            for (int i = 0; i < _projectiles.Count; i++) ReleaseProjectile(_projectiles[i]);
             _projectiles.Clear();
         }
     }

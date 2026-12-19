@@ -83,9 +83,9 @@ namespace Arena.Networking
             return _combat.SetCharacterInLobby(playerId, characterId, roomState);
         }
 
-        public void ResetForMatch()
+        public void ResetForMatch(bool spawnExpOrbs = false, int participantCount = 0)
         {
-            _combat.ResetAllForNewMatch();
+            _combat.ResetAllForNewMatch(spawnExpOrbs, participantCount);
         }
 
         public void RemoveAvatar(PlayerId playerId)
@@ -121,9 +121,20 @@ namespace Arena.Networking
                 command.AimX,
                 command.AimY,
                 command.AimTap,
-                roomState
+                roomState,
+                command.PressK1
             );
             return GuardResult.Ok();
+        }
+
+        public K2CastResult TriggerK2(PlayerSlot slot, K2CastDto dto, RoomState roomState)
+        {
+            if (slot == null)
+            {
+                return K2CastResult.Reject(dto.K2CommandSeq, GameplayErrorCode.ActionForbiddenInState);
+            }
+
+            return _combat.TriggerK2(slot, slot.PlayerId, dto.K2CommandSeq, dto.AimX, dto.AimY, roomState);
         }
 
         public void Step(float deltaSeconds)
@@ -284,7 +295,18 @@ namespace Arena.Networking
                     (byte)c.LifeState,
                     c.IsInvulnerable(now),
                     c.Kills,
-                    c.TotalPlayerDamageDealt
+                    c.TotalPlayerDamageDealt,
+                    c.Level,
+                    c.CurrentExp,
+                    _config.CalculateExpRequiredForNextLevel(c.Level),
+                    c.PendingUpgradeCount,
+                    c.K1CooldownRemaining,
+                    c.K2Chain.CooldownRemaining,
+                    c.K2Chain.Entries.Count,
+                    (byte)c.K2Chain.DominantElement,
+                    c.Status.ShieldAmount,
+                    c.Status.IsStealthed,
+                    c.RerollCharges
                 ));
             }
 

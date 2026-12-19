@@ -1,7 +1,7 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 21:33:00
-Trạng thái tổng quan: [22/53 Tasks Completed - 42%]
+Cập nhật lần cuối: 2026-12-19 21:50:00
+Trạng thái tổng quan: [29/53 Tasks Completed - 55%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
 > `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
@@ -50,12 +50,12 @@ appandroi/
 │           │   ├── [x] Characters/ (CharacterDefinition SO: Kiếm sĩ, Xạ thủ, Pháp sư, Sát thủ)
 │           │   ├── [x] Stats/ (19StatsCalculator, MeleeProjectileConversion, ArmorCap75)
 │           │   ├── [x] Movement/ (Movement360, GhostWallPassThrough)
-│           │   ├── [/] Combat/ (Done: DamageCalculator, BasicAttack, PlayerDamageTracker | Pending: StatusEffects, K1Skills)
-│           │   ├── [/] Projectiles/ (Done: ProjectileSystem, WallBlock, Pierce, ExplosiveOrb | Pending: K2 AOE Skills)
-│           │   ├── [ ] Experience/ (ExpOrbTable, ExpCap 250+550N, ExpCurve 40+15(L-1) từ GameConfig)
-│           │   ├── [ ] Cards/ (CardDatabase SO, Rarity5Tier, K2CyclePity6to4, LegendaryCores)
-│           │   ├── [ ] Skills/ (K2ChainManager, EqualRandomConsume, DominantFallbackFirst, K2Idempotency)
-│           │   ├── [ ] Elements/ (ElementMatrix8Systems SO, 4OpposingPairs)
+│           │   ├── [x] Combat/ (DamageCalculator, BasicAttack, StatusEffects/DoT/CC, K1Skills, PlayerDamageTracker)
+│           │   ├── [x] Projectiles/ (ProjectileSystem, WallBlock, Pierce, ExplosiveOrb, GroundZones)
+│           │   ├── [x] Experience/ (ExpOrbTable, ExpCap 250+550N, ExpCurve 40+15(L-1) từ GameConfig)
+│           │   ├── [x] Cards/ (CardCatalog 24+16+4, Rarity5Tier, K2CyclePity6to4, LegendaryCores)
+│           │   ├── [x] Skills/ (K2ChainManager, EqualRandomConsume, DominantFallbackFirst, K2Idempotency)
+│           │   ├── [x] Elements/ (ElementMatrix 8Systems, 4OpposingPairs theo BA 4.3)
 │           │   ├── [ ] Revival/ (ThreeLivesSystem, GhostState, Hearts10, Altar5s, Invuln2s)
 │           │   ├── [ ] Boss/ (BossEventOnce, ExpRefill, KillRewardKeepPercent)
 │           │   ├── [ ] FinalDuel/ (EndOfTickEvaluator ALIVE>=3/=2/=1/=0, TieBreaker Kills->Level->Damage->Draw)
@@ -66,7 +66,7 @@ appandroi/
 │           ├── Presentation/
 │           │   ├── [ ] Presentation.asmdef
 │           │   ├── [x] Camera/ (Orthographic90Camera 24x13.5)
-│           │   ├── [/] Input/ (Done: DualJoystick HoldAutoFire + TapAutoAim | Pending: K1/K2 Buttons)
+│           │   ├── [x] Input/ (DualJoystick HoldAutoFire + TapAutoAim, K1/K2 Buttons, Upgrade/Card Keys)
 │           │   ├── [ ] UI/ (MainMenu, HostJoin, Lobby, HUD, CardOffer, DirectionalIndicator, Results)
 │           │   ├── [ ] Animation/ (Graybox & KayKit Animator Controllers)
 │           │   ├── [ ] VFX/ (ObjectPool, 8ElementVFX, HitVFX)
@@ -74,8 +74,8 @@ appandroi/
 │           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
 │           ├── [/] Scenes/ (Done: TestArena.unity URP Unlit + Walls 80x80 + 4 Chars + Dual Joysticks | Pending: Bootstrap, MainMenu, Lobby, Arena)
 │           └── Tests/
-│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfixRegression, Arena, Characters, Stats, Combat, HostSmoothness, PcLanLaunch 80/80 | Pending: EXP, Cards 100k, K2, Revival, Boss, EndOfTick)
-│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose + FullPcLoop 8/8 | Pending: Bot6v1, DevConsoleHostOnly)
+│               ├── [/] EditMode/ (Done: Core, Session, Networking, LanHotfix, Arena, Chars, Stats, Combat, HostSmoothness, PcLanLaunch, EXP, Cards 100k, K1/K2/Status 96/96 | Pending: Revival, Boss, EndOfTick)
+│               ├── [/] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose + FullPcLoop + Mod4 EXP/Card/K1/K2 9/9 | Pending: Bot6v1, DevConsoleHostOnly)
 │               ├── [/] Integration/ (Done: Localhost UDP + 30 Cycles + PC 2-Process Smoke 2/2 + Team 2.6 LAN cơ bản 2 Android thật 2/7 30FPS 97ms | Pending: Retest Host mượt Team 3.1 trên 2 Android thật, Reconnect thật, tải 7 máy thật, QR Join)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
 └── [/] Builds/ (Done: Android Minimal/2.5/2.6/3.0/3.1 + Windows PC LAN Test ArenaPcTest.exe | Pending: retest 3.1 trên 2 Android thật & tối ưu Release <100 MB)

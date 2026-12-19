@@ -26,6 +26,11 @@ namespace Arena.Networking.Unity
         public const string SelectCharacterMessageName = "Arena.SelectCharacter";
         public const string SetReadyMessageName = "Arena.SetReady";
         public const string CombatEventsMessageName = "Arena.CombatEvents";
+        public const string TriggerK2MessageName = "Arena.TriggerK2";
+        public const string RequestCardOfferMessageName = "Arena.RequestCardOffer";
+        public const string CardOfferMessageName = "Arena.CardOffer";
+        public const string CardSelectMessageName = "Arena.CardSelect";
+        public const string ExpSyncMessageName = "Arena.ExpSync";
         public const string ErrorConnectTimeout = "ERR_CONNECT_TIMEOUT";
         public const string ErrorConnectFailed = "ERR_CONNECT_FAILED";
         public const string ErrorStartClientFailed = "ERR_START_CLIENT_FAILED";
@@ -47,6 +52,8 @@ namespace Arena.Networking.Unity
         private NetworkTickAccumulator _networkTicks;
 
         private readonly List<CombatVisualEvent> _visualEventBuffer = new List<CombatVisualEvent>(16);
+        private readonly List<ExpOrbRecord> _localExpOrbs = new List<ExpOrbRecord>(64);
+        private int _lastSentExpCount = -1;
         private bool _messagesRegistered;
         private bool _clientCallbacksAttached;
         private bool _isManualDisconnect;
@@ -60,6 +67,8 @@ namespace Arena.Networking.Unity
         private float _pendingAimX;
         private float _pendingAimY;
         private bool _pendingAimTap;
+        private bool _pendingPressK1;
+        private uint _localK2Seq;
         private string _localSelectedCharacterId = CharacterCatalog.DefaultCharacterId;
         private bool _localReady;
         private RoomState _lastHostState = RoomState.Offline;
@@ -90,6 +99,9 @@ namespace Arena.Networking.Unity
         public LanRoomRegistry RoomRegistry => _roomRegistry;
         public RoomSnapshotMessage LatestSnapshot { get; private set; }
         public bool HasSnapshot { get; private set; }
+        public SyncedCardOfferMessage ActiveLocalCardOffer { get; private set; }
+        public bool HasActiveLocalCardOffer { get; private set; }
+        public IReadOnlyList<ExpOrbRecord> LocalExpOrbs => _localExpOrbs;
         public IReadOnlyList<ActiveProjectile> HostActiveProjectiles =>
             Role == LanRuntimeRole.Host && _simulation != null ? _simulation.Combat.ActiveProjectiles : Array.Empty<ActiveProjectile>();
 
@@ -321,6 +333,104 @@ namespace Arena.Networking.Unity
             }
         }
 
+        public void TriggerLocalK1()
+        {
+            _pendingPressK1 = true;
+        }
+
+        public uint TriggerLocalK2(uint? explicitSeq = null)
+        {
+            uint seq = explicitSeq.HasValue ? explicitSeq.Value : (++_localK2Seq);
+            if (explicitSeq.HasValue && explicitSeq.Value > _localK2Seq)
+            {
+                _localK2Seq = explicitSeq.Value;
+            }
+
+            if (Role == LanRuntimeRole.Host && _hostSession != null)
+            {
+                PlayerSlot slot = _hostSession.FindSlot(LocalPlayerId);
+                K2CastResult res = _simulation.TriggerK2(slot, new K2CastDto(seq, _pendingAimX, _pendingAimY), _hostSession.State);
+                if (!res.Accepted)
+                {
+                    LastErrorCode = res.ErrorCode;
+                }
+                else
+                {
+                    LastErrorCode = string.Empty;
+                    PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                }
+            }
+            else if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
+            {
+                byte[] payload = K2CastCodec.Encode(new K2CastDto(seq, _pendingAimX, _pendingAimY));
+                using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+                writer.WriteBytesSafe(payload);
+                _networkManager.CustomMessagingManager.SendNamedMessage(
+                    TriggerK2MessageName,
+                    NetworkManager.ServerClientId,
+                    writer,
+                    NetworkDelivery.ReliableSequenced
+                );
+            }
+
+            return seq;
+        }
+
+        public void RequestLocalCardOffer()
+        {
+            if (Role == LanRuntimeRole.Host && _hostSession != null)
+            {
+                if (_simulation.Combat.TryGetCombatant(LocalPlayerId, out CombatantState c))
+                {
+                    if (_simulation.Combat.Cards.TryCreateOffer(c, out CardOffer offer, out string err))
+                    {
+                        ApplyLocalCardOffer(ToSyncedOffer(offer));
+                        LastErrorCode = string.Empty;
+                    }
+                    else
+                    {
+                        LastErrorCode = err;
+                    }
+                }
+            }
+            else if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
+            {
+                using var writer = new FastBufferWriter(4, Allocator.Temp);
+                writer.WriteValueSafe((byte)1);
+                _networkManager.CustomMessagingManager.SendNamedMessage(
+                    RequestCardOfferMessageName,
+                    NetworkManager.ServerClientId,
+                    writer,
+                    NetworkDelivery.ReliableSequenced
+                );
+            }
+        }
+
+        public void SelectLocalCard(uint offerId, int selectedIndex, bool isReroll = false)
+        {
+            if (Role == LanRuntimeRole.Host && _hostSession != null)
+            {
+                HandleHostCardSelect(LocalPlayerId, NetworkManager.ServerClientId, new CardSelectDto(offerId, selectedIndex, isReroll), isLocalHost: true);
+            }
+            else if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
+            {
+                byte[] payload = CardSyncCodec.EncodeSelect(new CardSelectDto(offerId, selectedIndex, isReroll));
+                using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+                writer.WriteBytesSafe(payload);
+                _networkManager.CustomMessagingManager.SendNamedMessage(
+                    CardSelectMessageName,
+                    NetworkManager.ServerClientId,
+                    writer,
+                    NetworkDelivery.ReliableSequenced
+                );
+            }
+        }
+
+        public void DismissLocalCardOffer()
+        {
+            HasActiveLocalCardOffer = false;
+        }
+
         public void SelectLocalCharacter(string characterId)
         {
             CharacterDefinition def = CharacterCatalog.GetOrDefault(characterId, _logger, out _);
@@ -459,6 +569,11 @@ namespace Arena.Networking.Unity
             _pendingAimX = 0f;
             _pendingAimY = 0f;
             _pendingAimTap = false;
+            _pendingPressK1 = false;
+            _localExpOrbs.Clear();
+            _lastSentExpCount = -1;
+            HasActiveLocalCardOffer = false;
+            ActiveLocalCardOffer = default;
             _localReady = false;
             _lastHostState = RoomState.Offline;
             HostLanIpAddress = string.Empty;
@@ -530,8 +645,15 @@ namespace Arena.Networking.Unity
                     _lastHostState = _hostSession.State;
                     if (_lastHostState == RoomState.Playing)
                     {
-                        _simulation.ResetForMatch();
+                        _simulation.ResetForMatch(spawnExpOrbs: true, participantCount: _hostSession.Slots.Count);
+                        _lastSentExpCount = -1;
+                        PublishHostExpSync();
                         LastStatusMessage = "Match PLAYING — Fight!";
+                    }
+                    else if (_lastHostState == RoomState.Lobby)
+                    {
+                        HasActiveLocalCardOffer = false;
+                        _localExpOrbs.Clear();
                     }
                     else if (_lastHostState == RoomState.Countdown)
                     {
@@ -544,6 +666,15 @@ namespace Arena.Networking.Unity
                 ApplyLocalHostInput();
                 _simulation.Step(dt);
                 FlushCombatVisualEvents();
+                if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
+                {
+                    int uncollected = _simulation.Combat.ExpOrbs.RemainingGroundExp;
+                    if (uncollected != _lastSentExpCount)
+                    {
+                        _lastSentExpCount = uncollected;
+                        PublishHostExpSync();
+                    }
+                }
 
                 if (_discoveryService != null)
                 {
@@ -659,10 +790,12 @@ namespace Arena.Networking.Unity
 
             _localMoveSeq += 1u;
             bool tap = _pendingAimTap;
+            bool pressK1 = _pendingPressK1;
             _pendingAimTap = false;
+            _pendingPressK1 = false;
             _simulation.ApplyMovementCommand(
                 hostSlot,
-                new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, _pendingAimX, _pendingAimY, tap, false),
+                new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, _pendingAimX, _pendingAimY, tap, pressK1),
                 _hostSession.State
             );
         }
@@ -676,9 +809,11 @@ namespace Arena.Networking.Unity
 
             _localMoveSeq += 1u;
             bool tap = _pendingAimTap;
+            bool pressK1 = _pendingPressK1;
             _pendingAimTap = false;
+            _pendingPressK1 = false;
             byte[] payload = MovementInputCodec.Encode(
-                new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, _pendingAimX, _pendingAimY, tap, false)
+                new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, _pendingAimX, _pendingAimY, tap, pressK1)
             );
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
@@ -756,12 +891,17 @@ namespace Arena.Networking.Unity
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(MoveInputMessageName, HandleServerMoveInput);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SelectCharacterMessageName, HandleServerSelectCharacter);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SetReadyMessageName, HandleServerSetReady);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(TriggerK2MessageName, HandleServerTriggerK2);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RequestCardOfferMessageName, HandleServerRequestCardOffer);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CardSelectMessageName, HandleServerCardSelect);
             }
             else if (Role == LanRuntimeRole.Client)
             {
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SessionTokenMessageName, HandleClientSessionToken);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RoomSnapshotMessageName, HandleClientRoomSnapshot);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CombatEventsMessageName, HandleClientCombatEvents);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CardOfferMessageName, HandleClientCardOffer);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ExpSyncMessageName, HandleClientExpSync);
             }
 
             _messagesRegistered = true;
@@ -778,9 +918,14 @@ namespace Arena.Networking.Unity
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(MoveInputMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SelectCharacterMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SetReadyMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(TriggerK2MessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(RequestCardOfferMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CardSelectMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SessionTokenMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(RoomSnapshotMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CombatEventsMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CardOfferMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ExpSyncMessageName);
             _messagesRegistered = false;
         }
 
@@ -807,6 +952,10 @@ namespace Arena.Networking.Unity
             }
 
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
+            {
+                PublishHostExpSync(clientId);
+            }
         }
 
         private void HandleHostClientDisconnected(ulong clientId)
@@ -889,6 +1038,177 @@ namespace Arena.Networking.Unity
             {
                 CombatEventsReceived?.Invoke(events);
             }
+        }
+
+        private void HandleServerTriggerK2(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || !_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            byte[] bytes = ReadAllBytes(reader);
+            if (!K2CastCodec.TryDecode(bytes, out K2CastDto dto))
+            {
+                return;
+            }
+
+            PlayerSlot slot = _hostSession.FindSlot(pid);
+            if (slot != null && slot.ConnectionState == ConnectionState.Connected)
+            {
+                _simulation.TriggerK2(slot, dto, _hostSession.State);
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void HandleServerRequestCardOffer(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || !_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            if (_simulation.Combat.TryGetCombatant(pid, out CombatantState c) &&
+                _simulation.Combat.Cards.TryCreateOffer(c, out CardOffer offer, out _))
+            {
+                SendCardOfferToClient(senderClientId, offer);
+            }
+        }
+
+        private void HandleServerCardSelect(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || !_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            byte[] bytes = ReadAllBytes(reader);
+            if (!CardSyncCodec.TryDecodeSelect(bytes, out CardSelectDto dto))
+            {
+                return;
+            }
+
+            HandleHostCardSelect(pid, senderClientId, dto, isLocalHost: false);
+        }
+
+        private void HandleHostCardSelect(PlayerId pid, ulong targetClientId, CardSelectDto dto, bool isLocalHost)
+        {
+            if (!_simulation.Combat.TryGetCombatant(pid, out CombatantState c))
+            {
+                return;
+            }
+
+            if (dto.IsReroll)
+            {
+                if (_simulation.Combat.Cards.TryRerollOffer(c, dto.OfferId, out CardOffer rerolled, out string err))
+                {
+                    if (isLocalHost) ApplyLocalCardOffer(ToSyncedOffer(rerolled));
+                    else SendCardOfferToClient(targetClientId, rerolled);
+                    PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+                }
+                else if (isLocalHost)
+                {
+                    LastErrorCode = err;
+                }
+
+                return;
+            }
+
+            CardSelectionResult res = _simulation.Combat.Cards.TrySelectCard(c, dto.OfferId, dto.SelectedIndex, out bool offerClosed);
+            if (res.Accepted)
+            {
+                if (isLocalHost)
+                {
+                    if (offerClosed) HasActiveLocalCardOffer = false;
+                    else if (c.ActiveCardOffer != null) ApplyLocalCardOffer(ToSyncedOffer(c.ActiveCardOffer));
+                    LastErrorCode = string.Empty;
+                }
+                else
+                {
+                    SendCardOfferToClient(targetClientId, offerClosed ? null : c.ActiveCardOffer);
+                }
+
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            }
+            else if (isLocalHost)
+            {
+                LastErrorCode = res.ErrorCode;
+            }
+        }
+
+        private void SendCardOfferToClient(ulong clientId, CardOffer offer)
+        {
+            if (_networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            byte[] payload = CardSyncCodec.EncodeOffer(offer);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessage(CardOfferMessageName, clientId, writer, NetworkDelivery.ReliableSequenced);
+        }
+
+        private void HandleClientCardOffer(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (CardSyncCodec.TryDecodeOffer(bytes, out SyncedCardOfferMessage msg))
+            {
+                ApplyLocalCardOffer(msg);
+            }
+        }
+
+        private void ApplyLocalCardOffer(SyncedCardOfferMessage msg)
+        {
+            ActiveLocalCardOffer = msg;
+            HasActiveLocalCardOffer = !msg.IsClosed && msg.OfferId != 0 && msg.Items.Count > 0;
+        }
+
+        private void PublishHostExpSync(ulong? specificClientId = null)
+        {
+            _simulation.Combat.ExpOrbs.CopyUncollectedOrbs(_localExpOrbs);
+            if (_networkManager == null || _networkManager.CustomMessagingManager == null || !_networkManager.IsListening)
+            {
+                return;
+            }
+
+            if (!specificClientId.HasValue && _networkManager.ConnectedClientsIds.Count <= 1)
+            {
+                return;
+            }
+
+            byte[] payload = ExpOrbSyncCodec.Encode(_localExpOrbs);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            if (specificClientId.HasValue)
+            {
+                _networkManager.CustomMessagingManager.SendNamedMessage(ExpSyncMessageName, specificClientId.Value, writer, NetworkDelivery.ReliableSequenced);
+            }
+            else
+            {
+                _networkManager.CustomMessagingManager.SendNamedMessageToAll(ExpSyncMessageName, writer, NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void HandleClientExpSync(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (ExpOrbSyncCodec.TryDecode(bytes, out List<ExpOrbRecord> orbs))
+            {
+                _localExpOrbs.Clear();
+                _localExpOrbs.AddRange(orbs);
+            }
+        }
+
+        private static SyncedCardOfferMessage ToSyncedOffer(CardOffer offer)
+        {
+            var items = new List<SyncedCardOfferItem>(offer.Items.Count);
+            for (int i = 0; i < offer.Items.Count; i++)
+            {
+                items.Add(new SyncedCardOfferItem(offer.Items[i].Card.Id, (byte)offer.Items[i].K2Preview, offer.Items[i].AlreadyPicked));
+            }
+
+            return new SyncedCardOfferMessage(offer.OfferId, offer.PicksRequired, offer.PicksMade, offer.IsClosed, items);
         }
 
         private void HandleClientSessionToken(ulong senderClientId, FastBufferReader reader)

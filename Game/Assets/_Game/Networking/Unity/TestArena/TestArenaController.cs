@@ -27,6 +27,7 @@ namespace Arena.Networking.Unity
 
         private static readonly Color SelfHpColor = new Color(0.24f, 0.86f, 0.42f, 1f);
         private static readonly Color EnemyHpColor = new Color(0.95f, 0.28f, 0.26f, 1f);
+        private static readonly Color ExpCrystalColor = new Color(0.196f, 0.898f, 1.0f, 1f);
         private static readonly Color GhostTint = new Color(0.75f, 0.90f, 1.0f, 0.55f);
 
         private sealed class AvatarView
@@ -61,6 +62,7 @@ namespace Arena.Networking.Unity
         private readonly List<PlayerId> _avatarsToRemove = new List<PlayerId>();
         private readonly List<GameObject> _wallObjects = new List<GameObject>();
         private readonly List<GameObject> _projectilePool = new List<GameObject>();
+        private readonly List<GameObject> _expOrbPool = new List<GameObject>();
         private readonly List<ActiveVfxInstance> _activeVfx = new List<ActiveVfxInstance>();
         private readonly Stack<ActiveVfxInstance> _vfxPool = new Stack<ActiveVfxInstance>();
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
@@ -83,6 +85,7 @@ namespace Arena.Networking.Unity
         private GameObject _floorObject;
         private GameObject _wallsRoot;
         private GameObject _projectilesRoot;
+        private GameObject _expOrbsRoot;
         private GameObject _vfxRoot;
         private Material _runtimeFloorFallbackMaterial;
         private Material _runtimeAvatarFallbackMaterial;
@@ -156,6 +159,7 @@ namespace Arena.Networking.Unity
             ConfigureCamera();
             BuildArenaGeometry();
             _projectilesRoot = new GameObject("ProjectilesRoot");
+            _expOrbsRoot = new GameObject("ExpOrbsRoot");
             _vfxRoot = new GameObject("VfxRoot");
 
             _permissionStatus = AndroidLanPermissionHelper.CheckStatus();
@@ -235,6 +239,11 @@ namespace Arena.Networking.Unity
                 SyncHostVisualsFromSimulation();
             }
 
+            if (_runtime != null && _runtime.Role != LanRuntimeRole.None)
+            {
+                SyncExpOrbVisuals(_runtime.LocalExpOrbs);
+            }
+
             UpdateCameraTracking();
         }
 
@@ -248,6 +257,7 @@ namespace Arena.Networking.Unity
 
             ClearAvatars();
             ClearProjectiles();
+            ClearExpOrbs();
             ClearVfx();
 
             if (_runtimeFloorFallbackMaterial != null) Destroy(_runtimeFloorFallbackMaterial);
@@ -449,8 +459,11 @@ namespace Arena.Networking.Unity
             if (TryFindLocalSlot(out SyncedSlotState localSlot))
             {
                 CharacterDefinition def = CharacterCatalog.GetOrDefault(localSlot.CharacterId, null, out _);
-                GUILayout.Label($"{def.DisplayName} ({def.Id}) | HP: {Mathf.CeilToInt(localSlot.CurrentHp)}/{Mathf.CeilToInt(localSlot.MaxHp)} | K:{localSlot.Kills} Dmg:{Mathf.RoundToInt(localSlot.TotalPlayerDamageDealt)}", _labelStyle);
-                DrawBar(GUILayoutUtility.GetRect(10f, 16f, GUILayout.ExpandWidth(true)), localSlot.CurrentHp / Mathf.Max(1f, localSlot.MaxHp), SelfHpColor);
+                string shieldTag = localSlot.ShieldAmount > 0.5f ? $" +{Mathf.RoundToInt(localSlot.ShieldAmount)}S" : string.Empty;
+                string stealthTag = localSlot.IsStealthed ? " [STEALTH]" : string.Empty;
+                GUILayout.Label($"{def.DisplayName} Lv.{localSlot.Level} | HP:{Mathf.CeilToInt(localSlot.CurrentHp)}/{Mathf.CeilToInt(localSlot.MaxHp)}{shieldTag}{stealthTag} | K:{localSlot.Kills}", _labelStyle);
+                DrawBar(GUILayoutUtility.GetRect(10f, 14f, GUILayout.ExpandWidth(true)), localSlot.CurrentHp / Mathf.Max(1f, localSlot.MaxHp), SelfHpColor);
+                DrawBar(GUILayoutUtility.GetRect(10f, 8f, GUILayout.ExpandWidth(true)), localSlot.CurrentExp / Mathf.Max(1f, localSlot.ExpToNextLevel), ExpCrystalColor);
             }
 
             if (!string.IsNullOrEmpty(_runtime.LastErrorCode))
@@ -527,6 +540,95 @@ namespace Arena.Networking.Unity
 
             DrawLeftMoveJoystick(virtualWidth, virtualHeight, scale);
             DrawRightAimJoystick(virtualWidth, virtualHeight, scale);
+
+            if (!inLobby && TryFindLocalSlot(out SyncedSlotState activeSlot))
+            {
+                DrawSkillAndUpgradeControls(virtualWidth, virtualHeight, activeSlot);
+                if (_runtime.HasActiveLocalCardOffer)
+                {
+                    DrawCardOfferOverlay(virtualWidth, virtualHeight, activeSlot);
+                }
+            }
+        }
+
+        private void DrawSkillAndUpgradeControls(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
+        {
+            float baseX = virtualWidth - 365f;
+            float baseY = virtualHeight - 100f;
+
+            string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1\n{localSlot.K1Cooldown:F1}s" : "K1 (Q)";
+            if (GUI.Button(new Rect(baseX, baseY, 82f, 74f), k1Text, _buttonStyle))
+            {
+                _runtime.TriggerLocalK1();
+            }
+
+            string domName = localSlot.K2SkillCount > 0 ? ((ElementType)localSlot.K2DominantElement).ToDisplayName() : "Empty";
+            string k2Text = localSlot.K2Cooldown > 0.05f
+                ? $"K2 ({localSlot.K2SkillCount})\n{localSlot.K2Cooldown:F1}s"
+                : $"K2 (E)\n{domName} x{localSlot.K2SkillCount}";
+            if (GUI.Button(new Rect(baseX + 90f, baseY, 96f, 74f), k2Text, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
+            {
+                _runtime.TriggerLocalK2();
+            }
+
+            if (localSlot.PendingUpgradeCount > 0 && !_runtime.HasActiveLocalCardOffer)
+            {
+                float upW = 190f;
+                if (GUI.Button(new Rect((virtualWidth - upW) * 0.5f, 16f, upW, 48f), $"UPGRADE +{localSlot.PendingUpgradeCount} (Tab)", _selectedButtonStyle))
+                {
+                    _runtime.RequestLocalCardOffer();
+                }
+            }
+        }
+
+        private void DrawCardOfferOverlay(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
+        {
+            SyncedCardOfferMessage offer = _runtime.ActiveLocalCardOffer;
+            float panelW = Mathf.Clamp(virtualWidth * 0.72f, 520f, 760f);
+            float panelH = 260f;
+            float px = (virtualWidth - panelW) * 0.5f;
+            float py = Mathf.Max(70f, (virtualHeight - panelH) * 0.42f);
+
+            GUILayout.BeginArea(new Rect(px, py, panelW, panelH), _panelStyle);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"LÊN CẤP — Chọn {offer.PicksRequired - offer.PicksMade} lá (phím 1/2/3)", _titleStyle);
+            if (localSlot.RerollCharges > 0 && GUILayout.Button($"Đổi bài ({localSlot.RerollCharges})", _buttonStyle, GUILayout.Width(130f), GUILayout.Height(34f)))
+            {
+                _runtime.SelectLocalCard(offer.OfferId, -1, isReroll: true);
+            }
+
+            if (GUILayout.Button("Để sau", _buttonStyle, GUILayout.Width(96f), GUILayout.Height(34f)))
+            {
+                _runtime.DismissLocalCardOffer();
+            }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(8f);
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < offer.Items.Count; i++)
+            {
+                SyncedCardOfferItem item = offer.Items[i];
+                CardDefinition card = CardCatalog.GetById(item.CardId);
+                if (card == null) continue;
+
+                string k2Tag = (K2PreviewKind)item.K2Preview switch
+                {
+                    K2PreviewKind.StartChain => "\n[Mở chuỗi K2]",
+                    K2PreviewKind.FuseCompatible => "\n[Dung hợp K2]",
+                    K2PreviewKind.ReplaceOpposing => "\n[THAY CHUỖI K2!]",
+                    _ => string.Empty
+                };
+
+                string text = $"[{i + 1}] {card.DisplayName}\n({card.Rarity})\n{card.Description}{k2Tag}";
+                GUI.enabled = !item.AlreadyPicked;
+                if (GUILayout.Button(text, _roomButtonStyle, GUILayout.Height(180f)))
+                {
+                    _runtime.SelectLocalCard(offer.OfferId, i);
+                }
+                GUI.enabled = true;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.EndArea();
         }
 
         private void DrawCharacterSelectorRow()
@@ -677,6 +779,15 @@ namespace Arena.Networking.Unity
                 if (keyboard.dKey.isPressed || keyboard.rightArrowKey.isPressed) move.x += 1f;
                 if (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) move.x -= 1f;
                 if (keyboard.spaceKey.wasPressedThisFrame) aimTap = true;
+                if (keyboard.qKey.wasPressedThisFrame) _runtime.TriggerLocalK1();
+                if (keyboard.eKey.wasPressedThisFrame) _runtime.TriggerLocalK2();
+                if (keyboard.tabKey.wasPressedThisFrame) _runtime.RequestLocalCardOffer();
+                if (_runtime.HasActiveLocalCardOffer)
+                {
+                    if (keyboard.digit1Key.wasPressedThisFrame) _runtime.SelectLocalCard(_runtime.ActiveLocalCardOffer.OfferId, 0);
+                    else if (keyboard.digit2Key.wasPressedThisFrame) _runtime.SelectLocalCard(_runtime.ActiveLocalCardOffer.OfferId, 1);
+                    else if (keyboard.digit3Key.wasPressedThisFrame) _runtime.SelectLocalCard(_runtime.ActiveLocalCardOffer.OfferId, 2);
+                }
                 if (keyboard.rKey.wasPressedThisFrame && _runtime.HasSnapshot && _runtime.LatestSnapshot.State == RoomState.Lobby)
                 {
                     if (_runtime.Role == LanRuntimeRole.Client) _runtime.ToggleLocalReady();
@@ -1326,6 +1437,54 @@ namespace Arena.Networking.Unity
             }
 
             _projectilePool.Clear();
+        }
+
+        private void SyncExpOrbVisuals(IReadOnlyList<ExpOrbRecord> orbs)
+        {
+            if (_expOrbsRoot == null) return;
+            int count = orbs != null ? orbs.Count : 0;
+            while (_expOrbPool.Count < count)
+            {
+                GameObject crystal = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                crystal.name = $"ExpOrb_{_expOrbPool.Count}";
+                crystal.transform.SetParent(_expOrbsRoot.transform, false);
+                crystal.transform.localScale = new Vector3(0.32f, 0.32f, 0.32f);
+                crystal.transform.rotation = Quaternion.Euler(45f, 45f, 0f);
+                Collider col = crystal.GetComponent<Collider>();
+                if (col != null) Destroy(col);
+                Renderer r = crystal.GetComponent<Renderer>();
+                if (r != null)
+                {
+                    r.sharedMaterial = ResolveAvatarMaterial();
+                    SetRendererColor(r, ExpCrystalColor);
+                }
+
+                _expOrbPool.Add(crystal);
+            }
+
+            for (int i = 0; i < _expOrbPool.Count; i++)
+            {
+                GameObject go = _expOrbPool[i];
+                if (i < count && !orbs[i].IsCollected)
+                {
+                    go.SetActive(true);
+                    go.transform.position = new Vector3(orbs[i].PosX, 0.25f, orbs[i].PosZ);
+                }
+                else
+                {
+                    go.SetActive(false);
+                }
+            }
+        }
+
+        private void ClearExpOrbs()
+        {
+            for (int i = 0; i < _expOrbPool.Count; i++)
+            {
+                if (_expOrbPool[i] != null) Destroy(_expOrbPool[i]);
+            }
+
+            _expOrbPool.Clear();
         }
 
         private void ClearVfx()

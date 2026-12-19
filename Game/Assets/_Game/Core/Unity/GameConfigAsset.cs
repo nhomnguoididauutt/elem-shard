@@ -47,6 +47,12 @@ namespace Arena.Core.Unity
         [SerializeField] private float _meleePierceAngleBonusDeg = GameConfigDefaults.MeleePierceAngleBonusDeg;
         [SerializeField] [Range(0f, 2f)] private float _secondarySlashDamageRatio = GameConfigDefaults.SecondarySlashDamageRatio;
 
+        [Header("Status, CC & EXP (Module 4)")]
+        [SerializeField] private float _dotTickIntervalSeconds = GameConfigDefaults.DotTickIntervalSeconds;
+        [SerializeField] private float _hardCcMaxContinuousSeconds = GameConfigDefaults.HardCcMaxContinuousSeconds;
+        [SerializeField] private float _hardCcImmunitySeconds = GameConfigDefaults.HardCcImmunitySeconds;
+        [SerializeField] private int _defaultExpOrbValue = GameConfigDefaults.DefaultExpOrbValue;
+
         public GameConfig ToConfig()
         {
             var config = new GameConfig(
@@ -79,7 +85,11 @@ namespace Arena.Core.Unity
                 meleeBaseSweepAngleDeg: _meleeBaseSweepAngleDeg,
                 meleeExtraProjectileAngleDeg: _meleeExtraProjectileAngleDeg,
                 meleePierceAngleBonusDeg: _meleePierceAngleBonusDeg,
-                secondarySlashDamageRatio: _secondarySlashDamageRatio
+                secondarySlashDamageRatio: _secondarySlashDamageRatio,
+                dotTickIntervalSeconds: _dotTickIntervalSeconds,
+                hardCcMaxContinuousSeconds: _hardCcMaxContinuousSeconds,
+                hardCcImmunitySeconds: _hardCcImmunitySeconds,
+                defaultExpOrbValue: _defaultExpOrbValue
             );
 
             GameConfigValidator.Validate(config);

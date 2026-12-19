@@ -47,3 +47,7 @@ MonoBehaviour:
   _meleeExtraProjectileAngleDeg: 18
   _meleePierceAngleBonusDeg: 20
   _secondarySlashDamageRatio: 0.4
+  _dotTickIntervalSeconds: 0.5
+  _hardCcMaxContinuousSeconds: 1.5
+  _hardCcImmunitySeconds: 0.5
+  _defaultExpOrbValue: 25

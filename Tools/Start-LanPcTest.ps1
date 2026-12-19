@@ -98,17 +98,42 @@ function Start-Pair {
     if ($ClientStateFile) { $clientArgs += @('-lanStateFile', $ClientStateFile) }
 
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $hostProc = Start-Process -FilePath $exePath -ArgumentList (Format-ArgString $hostArgs) -PassThru -WorkingDirectory $outDir
-    Start-Sleep -Milliseconds 1500
-    $clientProc = Start-Process -FilePath $exePath -ArgumentList (Format-ArgString $clientArgs) -PassThru -WorkingDirectory $outDir
+    $hostProc = $null
+    $clientProc = $null
+    try {
+        $hostProc = Start-Process -FilePath $exePath -ArgumentList (Format-ArgString $hostArgs) -PassThru -WorkingDirectory $outDir
+        $hostStartTicks = $hostProc.StartTime.ToUniversalTime().Ticks
 
-    $pidInfo = [pscustomobject]@{
-        hostPid = $hostProc.Id
-        clientPid = $clientProc.Id
-        port = $Port
-        startedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        # Save Host PID immediately so Stop-LanPcTest can clean up even if Client launch fails.
+        ([pscustomobject]@{
+            exePath = $exePath
+            hostPid = $hostProc.Id
+            hostStartTicks = $hostStartTicks
+            clientPid = 0
+            clientStartTicks = 0L
+            port = $Port
+            startedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        }) | ConvertTo-Json | Set-Content -LiteralPath $pidFile -Encoding UTF8
+
+        Start-Sleep -Milliseconds 1500
+        $clientProc = Start-Process -FilePath $exePath -ArgumentList (Format-ArgString $clientArgs) -PassThru -WorkingDirectory $outDir
+        $clientStartTicks = $clientProc.StartTime.ToUniversalTime().Ticks
+
+        ([pscustomobject]@{
+            exePath = $exePath
+            hostPid = $hostProc.Id
+            hostStartTicks = $hostStartTicks
+            clientPid = $clientProc.Id
+            clientStartTicks = $clientStartTicks
+            port = $Port
+            startedUtc = (Get-Date).ToUniversalTime().ToString('o')
+        }) | ConvertTo-Json | Set-Content -LiteralPath $pidFile -Encoding UTF8
     }
-    $pidInfo | ConvertTo-Json | Set-Content -LiteralPath $pidFile -Encoding UTF8
+    catch {
+        & $stopScript | Out-Null
+        throw
+    }
+
     Set-SideBySideWindows -HostPid $hostProc.Id -ClientPid $clientProc.Id
 
     return [pscustomobject]@{

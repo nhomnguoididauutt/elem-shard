@@ -38,7 +38,9 @@ namespace Arena.Gameplay
             GameConfig config,
             GameClock clock,
             DeterministicRng rng,
-            bool? forceCrit = null)
+            bool? forceCrit = null,
+            bool isBasicAttack = true,
+            float extraLifeStealRatio = 0f)
         {
             if (config == null)
             {
@@ -61,12 +63,23 @@ namespace Arena.Gameplay
                 return DamageResult.Ignored();
             }
 
+            float adjustedRaw = rawDamage;
+            if (attacker != null)
+            {
+                adjustedRaw *= attacker.Status.OutgoingDamageMultiplier;
+                int hunterStacks = attacker.CountPassive("P_HUNTER");
+                if (hunterStacks > 0 && !target.IsBoss && (target.CurrentHp / Math.Max(1f, target.MaxHp)) < 0.30f)
+                {
+                    adjustedRaw *= 1f + (0.20f * hunterStacks);
+                }
+            }
+
             bool isCrit = false;
             if (forceCrit.HasValue)
             {
                 isCrit = forceCrit.Value;
             }
-            else if (attacker != null && rng != null)
+            else if (attacker != null && rng != null && isBasicAttack)
             {
                 float critChance = attacker.Stats.Get(StatId.CritChance);
                 if (critChance > 0f)
@@ -76,13 +89,31 @@ namespace Arena.Gameplay
             }
 
             float critMultiplier = isCrit && attacker != null ? attacker.Stats.Get(StatId.CritDamage) : 1f;
-            float preArmorDamage = rawDamage * critMultiplier;
+            float preArmorDamage = adjustedRaw * critMultiplier;
             float armorReduction = Math.Clamp(target.Stats.Get(StatId.Armor) / 100f, 0f, config.MaxArmorCap);
             int finalDamage = Math.Max(1, (int)MathF.Round(preArmorDamage * (1f - armorReduction)));
 
+            float hpDamage = target.Status.AbsorbDamageWithShield(finalDamage);
             float previousHp = target.CurrentHp;
-            target.CurrentHp = Math.Max(0f, target.CurrentHp - finalDamage);
+            target.CurrentHp = Math.Max(0f, target.CurrentHp - hpDamage);
             target.HitFlashRemaining = 0.14f;
+
+            // Emergency shield passive triggers once per 25s when HP crosses below 30% while alive.
+            int emergencyStacks = target.CountPassive("P_EMERGENCY_SHIELD");
+            if (emergencyStacks > 0 && target.CurrentHp > 0f && target.Status.EmergencyShieldCooldownRemaining <= 0f)
+            {
+                float hpRatio = target.CurrentHp / Math.Max(1f, target.MaxHp);
+                if (hpRatio < 0.30f && !target.Status.EmergencyShieldTriggeredBelowThreshold)
+                {
+                    target.Status.EmergencyShieldTriggeredBelowThreshold = true;
+                    target.Status.EmergencyShieldCooldownRemaining = 25f;
+                    target.Status.GrantShield(target.MaxHp * (0.15f * emergencyStacks), 3f, stackAmount: true);
+                }
+                else if (hpRatio >= 0.30f)
+                {
+                    target.Status.EmergencyShieldTriggeredBelowThreshold = false;
+                }
+            }
 
             bool targetKilled = previousHp > 0f && target.CurrentHp <= 0f;
             if (targetKilled)
@@ -102,8 +133,10 @@ namespace Arena.Gameplay
                     attacker.TotalPlayerDamageDealt += finalDamage;
                 }
 
-                float actualDealt = Math.Min(previousHp, finalDamage);
-                float lifeStealRatio = attacker.Stats.Get(StatId.LifeSteal);
+                float actualDealt = Math.Min(previousHp, hpDamage);
+                float lifeStealRatio = extraLifeStealRatio > 0f
+                    ? extraLifeStealRatio
+                    : (isBasicAttack ? attacker.Stats.Get(StatId.LifeSteal) : 0f);
                 if (lifeStealRatio > 0f && actualDealt > 0f && attacker.IsAlive)
                 {
                     healed = actualDealt * lifeStealRatio;

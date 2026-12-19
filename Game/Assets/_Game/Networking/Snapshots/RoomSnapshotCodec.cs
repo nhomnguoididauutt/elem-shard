@@ -52,6 +52,17 @@ namespace Arena.Networking
         public bool IsInvulnerable { get; }
         public int Kills { get; }
         public float TotalPlayerDamageDealt { get; }
+        public int Level { get; }
+        public int CurrentExp { get; }
+        public int ExpToNextLevel { get; }
+        public int PendingUpgradeCount { get; }
+        public float K1Cooldown { get; }
+        public float K2Cooldown { get; }
+        public int K2SkillCount { get; }
+        public byte K2DominantElement { get; }
+        public float ShieldAmount { get; }
+        public bool IsStealthed { get; }
+        public int RerollCharges { get; }
 
         public SyncedSlotState(
             int slotIndex,
@@ -71,7 +82,18 @@ namespace Arena.Networking
             byte lifeState = 0,
             bool isInvulnerable = false,
             int kills = 0,
-            float totalPlayerDamageDealt = 0f)
+            float totalPlayerDamageDealt = 0f,
+            int level = 1,
+            int currentExp = 0,
+            int expToNextLevel = 40,
+            int pendingUpgradeCount = 0,
+            float k1Cooldown = 0f,
+            float k2Cooldown = 0f,
+            int k2SkillCount = 0,
+            byte k2DominantElement = 0,
+            float shieldAmount = 0f,
+            bool isStealthed = false,
+            int rerollCharges = 0)
         {
             SlotIndex = slotIndex;
             PlayerId = playerId;
@@ -91,6 +113,17 @@ namespace Arena.Networking
             IsInvulnerable = isInvulnerable;
             Kills = kills;
             TotalPlayerDamageDealt = totalPlayerDamageDealt;
+            Level = Math.Max(1, level);
+            CurrentExp = Math.Max(0, currentExp);
+            ExpToNextLevel = Math.Max(1, expToNextLevel);
+            PendingUpgradeCount = Math.Max(0, pendingUpgradeCount);
+            K1Cooldown = Math.Max(0f, k1Cooldown);
+            K2Cooldown = Math.Max(0f, k2Cooldown);
+            K2SkillCount = Math.Max(0, k2SkillCount);
+            K2DominantElement = k2DominantElement;
+            ShieldAmount = Math.Max(0f, shieldAmount);
+            IsStealthed = isStealthed;
+            RerollCharges = Math.Max(0, rerollCharges);
         }
     }
 
@@ -137,13 +170,45 @@ namespace Arena.Networking
         }
     }
 
+    public readonly struct SyncedCardOfferItem
+    {
+        public string CardId { get; }
+        public byte K2Preview { get; }
+        public bool AlreadyPicked { get; }
+
+        public SyncedCardOfferItem(string cardId, byte k2Preview, bool alreadyPicked)
+        {
+            CardId = cardId ?? string.Empty;
+            K2Preview = k2Preview;
+            AlreadyPicked = alreadyPicked;
+        }
+    }
+
+    public readonly struct SyncedCardOfferMessage
+    {
+        public uint OfferId { get; }
+        public int PicksRequired { get; }
+        public int PicksMade { get; }
+        public bool IsClosed { get; }
+        public IReadOnlyList<SyncedCardOfferItem> Items { get; }
+
+        public SyncedCardOfferMessage(uint offerId, int picksRequired, int picksMade, bool isClosed, IReadOnlyList<SyncedCardOfferItem> items)
+        {
+            OfferId = offerId;
+            PicksRequired = picksRequired;
+            PicksMade = picksMade;
+            IsClosed = isClosed;
+            Items = items ?? Array.Empty<SyncedCardOfferItem>();
+        }
+    }
+
     public static class RoomSnapshotCodec
     {
         private const int MaxProjectilesInSnapshot = 128;
 
         public static byte[] Encode(RoomSnapshotMessage message)
         {
-            using var stream = new MemoryStream(512);
+            using var stream = new MemoryStream(640);
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
             writer.Write(message.RoomId ?? string.Empty);
             writer.Write(message.RoomName ?? string.Empty);
@@ -173,6 +238,17 @@ namespace Arena.Networking
                 writer.Write(slot.IsInvulnerable);
                 writer.Write(slot.Kills);
                 writer.Write(slot.TotalPlayerDamageDealt);
+                writer.Write(slot.Level);
+                writer.Write(slot.CurrentExp);
+                writer.Write(slot.ExpToNextLevel);
+                writer.Write(slot.PendingUpgradeCount);
+                writer.Write(slot.K1Cooldown);
+                writer.Write(slot.K2Cooldown);
+                writer.Write((byte)Math.Clamp(slot.K2SkillCount, 0, 255));
+                writer.Write(slot.K2DominantElement);
+                writer.Write(slot.ShieldAmount);
+                writer.Write(slot.IsStealthed);
+                writer.Write((byte)Math.Clamp(slot.RerollCharges, 0, 255));
             }
 
             int projCount = Math.Min(message.Projectiles.Count, MaxProjectilesInSnapshot);
@@ -209,34 +285,22 @@ namespace Arena.Networking
                 string roomId = reader.ReadString();
                 string roomName = reader.ReadString();
                 byte rawState = reader.ReadByte();
-                if (!Enum.IsDefined(typeof(RoomState), (int)rawState))
-                {
-                    return false;
-                }
+                if (!Enum.IsDefined(typeof(RoomState), (int)rawState)) return false;
 
                 int maxPlayers = reader.ReadInt32();
                 string version = reader.ReadString();
                 int count = reader.ReadInt32();
-                if (count < 0 || count > 32)
-                {
-                    return false;
-                }
+                if (count < 0 || count > 32) return false;
 
                 var slots = new List<SyncedSlotState>(count);
                 for (int i = 0; i < count; i++)
                 {
                     int slotIndex = reader.ReadInt32();
-                    if (!PlayerId.TryParse(reader.ReadString(), out PlayerId pid))
-                    {
-                        return false;
-                    }
+                    if (!PlayerId.TryParse(reader.ReadString(), out PlayerId pid)) return false;
 
                     string displayName = reader.ReadString();
                     byte rawConn = reader.ReadByte();
-                    if (!Enum.IsDefined(typeof(ConnectionState), (int)rawConn))
-                    {
-                        return false;
-                    }
+                    if (!Enum.IsDefined(typeof(ConnectionState), (int)rawConn)) return false;
 
                     bool isHost = reader.ReadBoolean();
                     bool isBot = reader.ReadBoolean();
@@ -252,46 +316,49 @@ namespace Arena.Networking
                     bool isInvuln = reader.ReadBoolean();
                     int kills = reader.ReadInt32();
                     float dmgDealt = reader.ReadSingle();
+                    int level = reader.ReadInt32();
+                    int currentExp = reader.ReadInt32();
+                    int expToNext = reader.ReadInt32();
+                    int pendingUpgrades = reader.ReadInt32();
+                    float k1Cd = reader.ReadSingle();
+                    float k2Cd = reader.ReadSingle();
+                    int k2Count = reader.ReadByte();
+                    byte k2Dom = reader.ReadByte();
+                    float shield = reader.ReadSingle();
+                    bool stealthed = reader.ReadBoolean();
+                    int rerolls = reader.ReadByte();
 
                     slots.Add(new SyncedSlotState(
                         slotIndex, pid, displayName, (ConnectionState)rawConn, isHost, isBot, posX, posZ,
-                        characterId, isReady, aimX, aimZ, currentHp, maxHp, lifeState, isInvuln, kills, dmgDealt));
+                        characterId, isReady, aimX, aimZ, currentHp, maxHp, lifeState, isInvuln, kills, dmgDealt,
+                        level, currentExp, expToNext, pendingUpgrades, k1Cd, k2Cd, k2Count, k2Dom, shield, stealthed, rerolls));
                 }
 
                 var projectiles = new List<SyncedProjectileState>();
                 if (stream.Position < stream.Length)
                 {
                     int projCount = reader.ReadInt32();
-                    if (projCount < 0 || projCount > MaxProjectilesInSnapshot)
-                    {
-                        return false;
-                    }
+                    if (projCount < 0 || projCount > MaxProjectilesInSnapshot) return false;
 
                     for (int i = 0; i < projCount; i++)
                     {
-                        uint id = reader.ReadUInt32();
-                        int ownerSlot = reader.ReadByte();
-                        byte kind = reader.ReadByte();
-                        float px = reader.ReadSingle();
-                        float pz = reader.ReadSingle();
-                        float dx = reader.ReadSingle();
-                        float dz = reader.ReadSingle();
-                        float rad = reader.ReadSingle();
-                        projectiles.Add(new SyncedProjectileState(id, ownerSlot, kind, px, pz, dx, dz, rad));
+                        projectiles.Add(new SyncedProjectileState(
+                            reader.ReadUInt32(),
+                            reader.ReadByte(),
+                            reader.ReadByte(),
+                            reader.ReadSingle(),
+                            reader.ReadSingle(),
+                            reader.ReadSingle(),
+                            reader.ReadSingle(),
+                            reader.ReadSingle()));
                     }
                 }
 
                 message = new RoomSnapshotMessage(roomId, roomName, (RoomState)rawState, maxPlayers, version, slots, projectiles);
                 return true;
             }
-            catch (EndOfStreamException)
-            {
-                return false;
-            }
-            catch (IOException)
-            {
-                return false;
-            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
         }
     }
 
@@ -311,33 +378,19 @@ namespace Arena.Networking
         public static bool TryDecode(byte[] payload, out SessionTokenMessage message)
         {
             message = default;
-            if (payload == null || payload.Length == 0)
-            {
-                return false;
-            }
+            if (payload == null || payload.Length == 0) return false;
 
             try
             {
                 using var stream = new MemoryStream(payload, writable: false);
                 using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-                if (!PlayerId.TryParse(reader.ReadString(), out PlayerId pid))
-                {
-                    return false;
-                }
+                if (!PlayerId.TryParse(reader.ReadString(), out PlayerId pid)) return false;
 
-                int slotIndex = reader.ReadInt32();
-                string token = reader.ReadString();
-                message = new SessionTokenMessage(pid, slotIndex, token);
+                message = new SessionTokenMessage(pid, reader.ReadInt32(), reader.ReadString());
                 return true;
             }
-            catch (EndOfStreamException)
-            {
-                return false;
-            }
-            catch (IOException)
-            {
-                return false;
-            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
         }
     }
 
@@ -361,33 +414,189 @@ namespace Arena.Networking
         public static bool TryDecode(byte[] payload, out CharacterCommandDto dto)
         {
             dto = default;
-            if (payload == null || payload.Length < 22)
-            {
-                return false;
-            }
+            if (payload == null || payload.Length < 22) return false;
 
             try
             {
                 using var stream = new MemoryStream(payload, writable: false);
                 using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-                uint seq = reader.ReadUInt32();
-                float moveX = reader.ReadSingle();
-                float moveY = reader.ReadSingle();
-                float aimX = reader.ReadSingle();
-                float aimY = reader.ReadSingle();
-                bool aimTap = reader.ReadBoolean();
-                bool pressK1 = reader.ReadBoolean();
-                dto = new CharacterCommandDto(seq, moveX, moveY, aimX, aimY, aimTap, pressK1);
+                dto = new CharacterCommandDto(
+                    reader.ReadUInt32(),
+                    reader.ReadSingle(),
+                    reader.ReadSingle(),
+                    reader.ReadSingle(),
+                    reader.ReadSingle(),
+                    reader.ReadBoolean(),
+                    reader.ReadBoolean());
                 return true;
             }
-            catch (EndOfStreamException)
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public static class K2CastCodec
+    {
+        public static byte[] Encode(K2CastDto dto)
+        {
+            using var stream = new MemoryStream(16);
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(dto.K2CommandSeq);
+            writer.Write(dto.AimX);
+            writer.Write(dto.AimY);
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecode(byte[] payload, out K2CastDto dto)
+        {
+            dto = default;
+            if (payload == null || payload.Length < 12) return false;
+
+            try
             {
-                return false;
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                dto = new K2CastDto(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle());
+                return true;
             }
-            catch (IOException)
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public static class CardSyncCodec
+    {
+        public static byte[] EncodeOffer(CardOffer offer)
+        {
+            using var stream = new MemoryStream(128);
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            if (offer == null)
             {
-                return false;
+                writer.Write(0u);
+                writer.Write((byte)0);
+                writer.Write((byte)0);
+                writer.Write(true);
+                writer.Write((byte)0);
+                writer.Flush();
+                return stream.ToArray();
             }
+
+            writer.Write(offer.OfferId);
+            writer.Write((byte)offer.PicksRequired);
+            writer.Write((byte)offer.PicksMade);
+            writer.Write(offer.IsClosed);
+            writer.Write((byte)offer.Items.Count);
+            for (int i = 0; i < offer.Items.Count; i++)
+            {
+                writer.Write(offer.Items[i].Card.Id);
+                writer.Write((byte)offer.Items[i].K2Preview);
+                writer.Write(offer.Items[i].AlreadyPicked);
+            }
+
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecodeOffer(byte[] payload, out SyncedCardOfferMessage message)
+        {
+            message = default;
+            if (payload == null || payload.Length < 8) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                uint offerId = reader.ReadUInt32();
+                int req = reader.ReadByte();
+                int made = reader.ReadByte();
+                bool closed = reader.ReadBoolean();
+                int count = reader.ReadByte();
+                if (count > 8) return false;
+
+                var items = new List<SyncedCardOfferItem>(count);
+                for (int i = 0; i < count; i++)
+                {
+                    items.Add(new SyncedCardOfferItem(reader.ReadString(), reader.ReadByte(), reader.ReadBoolean()));
+                }
+
+                message = new SyncedCardOfferMessage(offerId, req, made, closed, items);
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+
+        public static byte[] EncodeSelect(CardSelectDto dto)
+        {
+            using var stream = new MemoryStream(12);
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(dto.OfferId);
+            writer.Write((sbyte)Math.Clamp(dto.SelectedIndex, -1, 10));
+            writer.Write(dto.IsReroll);
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecodeSelect(byte[] payload, out CardSelectDto dto)
+        {
+            dto = default;
+            if (payload == null || payload.Length < 6) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                dto = new CardSelectDto(reader.ReadUInt32(), reader.ReadSByte(), reader.ReadBoolean());
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    public static class ExpOrbSyncCodec
+    {
+        public static byte[] Encode(IReadOnlyList<ExpOrbRecord> orbs)
+        {
+            int count = orbs != null ? Math.Min(orbs.Count, 512) : 0;
+            using var stream = new MemoryStream(4 + (count * 14));
+            using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+            writer.Write(count);
+            for (int i = 0; i < count; i++)
+            {
+                ExpOrbRecord o = orbs[i];
+                writer.Write(o.OrbId);
+                writer.Write(o.PosX);
+                writer.Write(o.PosZ);
+                writer.Write((ushort)Math.Clamp(o.Value, 1, ushort.MaxValue));
+            }
+
+            writer.Flush();
+            return stream.ToArray();
+        }
+
+        public static bool TryDecode(byte[] payload, out List<ExpOrbRecord> orbs)
+        {
+            orbs = new List<ExpOrbRecord>();
+            if (payload == null || payload.Length < 4) return false;
+
+            try
+            {
+                using var stream = new MemoryStream(payload, writable: false);
+                using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+                int count = reader.ReadInt32();
+                if (count < 0 || count > 512) return false;
+
+                for (int i = 0; i < count; i++)
+                {
+                    orbs.Add(new ExpOrbRecord(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadUInt16()));
+                }
+
+                return true;
+            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
         }
     }
 
@@ -420,45 +629,33 @@ namespace Arena.Networking
         public static bool TryDecodeBatch(byte[] payload, out List<CombatVisualEvent> events)
         {
             events = new List<CombatVisualEvent>();
-            if (payload == null || payload.Length < 4)
-            {
-                return false;
-            }
+            if (payload == null || payload.Length < 4) return false;
 
             try
             {
                 using var stream = new MemoryStream(payload, writable: false);
                 using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
                 int count = reader.ReadInt32();
-                if (count < 0 || count > 64)
-                {
-                    return false;
-                }
+                if (count < 0 || count > 64) return false;
 
                 for (int i = 0; i < count; i++)
                 {
-                    byte kind = reader.ReadByte();
-                    int slot = reader.ReadByte();
-                    float x = reader.ReadSingle();
-                    float z = reader.ReadSingle();
-                    float dx = reader.ReadSingle();
-                    float dz = reader.ReadSingle();
-                    float radius = reader.ReadSingle();
-                    float angleDeg = reader.ReadSingle();
-                    int value = reader.ReadInt32();
-                    events.Add(new CombatVisualEvent((CombatVisualEventKind)kind, slot, x, z, dx, dz, radius, angleDeg, value));
+                    events.Add(new CombatVisualEvent(
+                        (CombatVisualEventKind)reader.ReadByte(),
+                        reader.ReadByte(),
+                        reader.ReadSingle(),
+                        reader.ReadSingle(),
+                        reader.ReadSingle(),
+                        reader.ReadSingle(),
+                        reader.ReadSingle(),
+                        reader.ReadSingle(),
+                        reader.ReadInt32()));
                 }
 
                 return true;
             }
-            catch (EndOfStreamException)
-            {
-                return false;
-            }
-            catch (IOException)
-            {
-                return false;
-            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
         }
     }
 
@@ -476,10 +673,7 @@ namespace Arena.Networking
         public static bool TryDecodeCharacterId(byte[] payload, out string characterId)
         {
             characterId = CharacterCatalog.DefaultCharacterId;
-            if (payload == null || payload.Length == 0)
-            {
-                return false;
-            }
+            if (payload == null || payload.Length == 0) return false;
 
             try
             {
@@ -488,14 +682,8 @@ namespace Arena.Networking
                 characterId = reader.ReadString();
                 return !string.IsNullOrWhiteSpace(characterId);
             }
-            catch (EndOfStreamException)
-            {
-                return false;
-            }
-            catch (IOException)
-            {
-                return false;
-            }
+            catch (EndOfStreamException) { return false; }
+            catch (IOException) { return false; }
         }
 
         public static byte[] EncodeReady(bool isReady) => new[] { isReady ? (byte)1 : (byte)0 };
@@ -503,11 +691,7 @@ namespace Arena.Networking
         public static bool TryDecodeReady(byte[] payload, out bool isReady)
         {
             isReady = false;
-            if (payload == null || payload.Length < 1)
-            {
-                return false;
-            }
-
+            if (payload == null || payload.Length < 1) return false;
             isReady = payload[0] != 0;
             return true;
         }

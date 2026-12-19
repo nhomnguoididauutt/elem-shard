@@ -40,6 +40,11 @@ namespace Arena.Core
         public const float MeleePierceAngleBonusDeg = 20.0f;
         public const float SecondarySlashDamageRatio = 0.40f;
 
+        public const float DotTickIntervalSeconds = 0.50f;
+        public const float HardCcMaxContinuousSeconds = 1.50f;
+        public const float HardCcImmunitySeconds = 0.50f;
+        public const int DefaultExpOrbValue = 25;
+
         public static float[] CreateDefaultRarityWeights()
         {
             return new[] { 45f, 30f, 15f, 8f, 2f };
