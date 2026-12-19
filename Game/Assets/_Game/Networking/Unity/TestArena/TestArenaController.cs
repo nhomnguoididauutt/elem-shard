@@ -982,6 +982,7 @@ namespace Arena.Networking.Unity
                     CardRarity.Legendary => "★ [HUYỀN THOẠI] ★",
                     CardRarity.Epic => "[SỬ THI]",
                     CardRarity.Rare => "[HIẾM]",
+                    CardRarity.Uncommon => "[KHÁ]",
                     _ => "[THƯỜNG]"
                 };
                 string text = $"[{i + 1}] {card.DisplayName}\n{rarityBadge}\n{card.Description}{k2Tag}";
