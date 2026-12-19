@@ -822,11 +822,14 @@ namespace Arena.Networking.Unity
                 }
 
                 GUILayout.Label($"{snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers}) [{snap.State}]", _smallLabelStyle);
-                for (int i = 0; i < snap.Slots.Count; i++)
+                if (inLobby)
                 {
-                    SyncedSlotState s = snap.Slots[i];
-                    string readyMark = inLobby ? (s.IsReady ? " [OK]" : " [...]") : $" HP:{Mathf.CeilToInt(s.CurrentHp)}";
-                    GUILayout.Label($"[{s.SlotIndex}] {s.DisplayName} ({s.CharacterId}){readyMark}", _smallLabelStyle);
+                    for (int i = 0; i < snap.Slots.Count; i++)
+                    {
+                        SyncedSlotState s = snap.Slots[i];
+                        string readyMark = s.IsReady ? " [OK]" : " [...]";
+                        GUILayout.Label($"[{s.SlotIndex}] {s.DisplayName} ({s.CharacterId}){readyMark}", _smallLabelStyle);
+                    }
                 }
             }
             GUILayout.EndArea();
@@ -846,7 +849,8 @@ namespace Arena.Networking.Unity
             {
                 if (snap.State == RoomState.FinalDuel)
                 {
-                    GUI.Label(new Rect((virtualWidth - 280f) * 0.5f, 68f, 280f, 30f), "⚔ FINAL DUEL — NO REVIVE ⚔", _titleStyle);
+                    GUIContent duelContent = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconBoss, "FINAL DUEL — NO REVIVE");
+                    GUI.Box(new Rect((virtualWidth - 290f) * 0.5f, 14f, 290f, 34f), duelContent, _panelStyle);
                 }
 
                 if (_runtime.HasWorldProps && _runtime.LatestWorldProps.Boss.Spawned && _runtime.LatestWorldProps.Boss.Alive)
@@ -854,7 +858,7 @@ namespace Arena.Networking.Unity
                     SyncedBossState b = _runtime.LatestWorldProps.Boss;
                     float barW = 300f;
                     float barX = (virtualWidth - barW) * 0.5f;
-                    float barY = snap.State == RoomState.FinalDuel ? 98f : 68f;
+                    float barY = snap.State == RoomState.FinalDuel ? 54f : 14f;
                     float hpRatio = b.MaxHp > 0.01f ? Mathf.Clamp01(b.CurrentHp / b.MaxHp) : 0f;
                     GUIContent bossContent = ArenaIconRegistry.BuildContent(
                         ArenaIconRegistry.IconBoss,
@@ -862,12 +866,12 @@ namespace Arena.Networking.Unity
                     GUI.Box(new Rect(barX, barY, barW, 30f), bossContent, _panelStyle);
                 }
 
-                // Compact EXP progress bar at top-left below status bar.
+                // Bottom-center EXP bar separated from top-left diagnostic & character info.
                 float expRatio = activeSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)activeSlot.CurrentExp / activeSlot.ExpToNextLevel) : 0f;
                 GUIContent expBarContent = ArenaIconRegistry.BuildContent(
                     ArenaIconRegistry.IconExp,
                     $"Lv.{activeSlot.Level}  EXP {activeSlot.CurrentExp}/{activeSlot.ExpToNextLevel} ({Mathf.RoundToInt(expRatio * 100f)}%)");
-                GUI.Box(new Rect(14f, 68f, 250f, 30f), expBarContent, _panelStyle);
+                GUI.Box(new Rect((virtualWidth - 270f) * 0.5f, virtualHeight - 40f, 270f, 28f), expBarContent, _panelStyle);
 
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
@@ -891,7 +895,7 @@ namespace Arena.Networking.Unity
             }
 
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
-            if (GUI.Button(new Rect(virtualWidth - 96f, virtualHeight - 44f, 84f, 32f), _devPanelOpen ? "DEV [X]" : "DEV (F1)", _buttonStyle))
+            if (GUI.Button(new Rect(Mathf.Max(8f, virtualWidth - 102f), Mathf.Max(8f, virtualHeight - 44f), 90f, 32f), _devPanelOpen ? "DEV [X]" : "DEV (F1)", _buttonStyle))
             {
                 _devPanelOpen = !_devPanelOpen;
             }
@@ -906,28 +910,30 @@ namespace Arena.Networking.Unity
         private void DrawSkillAndUpgradeControls(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
         {
             float btnScale = Mathf.Clamp(GetSettings().ButtonScale, 0.8f, 1.5f);
-            float k1W = 82f * btnScale;
-            float k2W = 96f * btnScale;
-            float btnH = 74f * btnScale;
-            float baseX = virtualWidth - (190f * btnScale) - 180f;
-            float baseY = virtualHeight - btnH - 26f;
+            float k1W = 86f * btnScale;
+            float k2W = 104f * btnScale;
+            float btnH = 78f * btnScale;
+            float baseX = Mathf.Max(12f, virtualWidth - (k1W + k2W + 126f));
+            float baseY = virtualHeight - btnH - 22f;
 
-            string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1\n{localSlot.K1Cooldown:F1}s" : "K1 (Q)";
-            GUIContent k1Content = ArenaIconRegistry.BuildContent(ArenaIconRegistry.GetK1IconId(localSlot.CharacterId), k1Text);
-            if (GUI.Button(new Rect(baseX, baseY, k1W, btnH), k1Content, _buttonStyle))
+            string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1 {localSlot.K1Cooldown:F1}s" : "K1 (Q)";
+            var k1Rect = new Rect(baseX, baseY, k1W, btnH);
+            if (GUI.Button(k1Rect, string.Empty, _buttonStyle))
             {
                 _runtime.TriggerLocalK1();
             }
+            DrawSkillButtonIconAndLabel(k1Rect, ArenaIconRegistry.Get(ArenaIconRegistry.GetK1IconId(localSlot.CharacterId)), k1Text);
 
-            string domName = localSlot.K2SkillCount > 0 ? ((ElementType)localSlot.K2DominantElement).ToDisplayName() : "Empty";
+            string domName = localSlot.K2SkillCount > 0 ? ((ElementType)localSlot.K2DominantElement).ToDisplayName() : "Rỗng";
             string k2Text = localSlot.K2Cooldown > 0.05f
                 ? $"K2 ({localSlot.K2SkillCount})\n{localSlot.K2Cooldown:F1}s"
                 : $"K2 (E)\n{domName} x{localSlot.K2SkillCount}";
-            GUIContent k2Content = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconK2, k2Text);
-            if (GUI.Button(new Rect(baseX + k1W + 8f, baseY, k2W, btnH), k2Content, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
+            var k2Rect = new Rect(baseX + k1W + 8f, baseY, k2W, btnH);
+            if (GUI.Button(k2Rect, string.Empty, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
             {
                 _runtime.TriggerLocalK2();
             }
+            DrawSkillButtonIconAndLabel(k2Rect, ArenaIconRegistry.Get(ArenaIconRegistry.IconK2), k2Text);
 
             if (localSlot.PendingUpgradeCount > 0 && !_runtime.HasActiveLocalCardOffer)
             {
@@ -1041,12 +1047,28 @@ namespace Arena.Networking.Unity
             float sx = Mathf.Clamp((vw * 0.5f) + (nx * padX), 60f, vw - 140f);
             float sy = Mathf.Clamp((vh * 0.5f) - (nz * padY) + yOffset, 96f, vh - 120f);
             string arrow = Mathf.Abs(nx) > Mathf.Abs(nz)
-                ? (nx > 0 ? "→" : "←")
-                : (nz > 0 ? "↑" : "↓");
+                ? (nx > 0 ? ">" : "<")
+                : (nz > 0 ? "^" : "v");
+            var pillRect = new Rect(sx - 56f, sy - 16f, 124f, 32f);
+            GUI.Box(pillRect, string.Empty, _panelStyle);
             Color prev = GUI.color;
-            GUI.color = color;
-            GUI.Box(new Rect(sx - 48f, sy - 14f, 108f, 28f), $"{label} {arrow} {dist:F0}m", _smallLabelStyle);
+            GUI.color = new Color(1f, 0.90f, 0.28f, 1f);
+            GUI.Label(new Rect(pillRect.x + 6f, pillRect.y + 4f, pillRect.width - 12f, pillRect.height - 8f), $"{label} {arrow} {dist:F0}m", _smallLabelStyle);
             GUI.color = prev;
+        }
+
+        private void DrawSkillButtonIconAndLabel(Rect rect, Texture2D icon, string text)
+        {
+            if (icon != null)
+            {
+                float iconSize = Mathf.Clamp(rect.height * 0.36f, 20f, 32f);
+                GUI.DrawTexture(new Rect(rect.x + (rect.width - iconSize) * 0.5f, rect.y + 5f, iconSize, iconSize), icon, ScaleMode.ScaleToFit);
+                GUI.Label(new Rect(rect.x + 4f, rect.y + iconSize + 7f, rect.width - 8f, rect.height - iconSize - 10f), text, _smallLabelStyle);
+            }
+            else
+            {
+                GUI.Label(rect, text, _smallLabelStyle);
+            }
         }
 
         private void DrawResultsRankingOverlay(float virtualWidth, float virtualHeight)
