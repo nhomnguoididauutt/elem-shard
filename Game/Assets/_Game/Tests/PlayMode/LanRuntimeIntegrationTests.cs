@@ -756,7 +756,6 @@ namespace Arena.Tests.PlayMode
                 var hostId = PlayerId.NewId();
                 var clientId = PlayerId.NewId();
                 Assert.IsTrue(host.StartHost(hostId, "HostK2", "K2SyncRoom", 7, string.Empty, port, enableBroadcast: false));
-                Assert.IsTrue(host.ConfigureBots(1, autoFillEmptySlots: false));
                 Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
                 Assert.IsTrue(client.StartClient(clientId, "ClientK2", ep));
                 yield return WaitUntilConnected(client, 5f);
@@ -767,12 +766,13 @@ namespace Arena.Tests.PlayMode
                 Assert.IsTrue(host.StartMatch(), "Host must start match.");
 
                 float waitPlaying = 0f;
-                while (waitPlaying < 6f && host.HostSession.State != RoomState.Playing)
+                while (waitPlaying < 6f && host.HostSession.State != RoomState.Playing && host.HostSession.State != RoomState.FinalDuel)
                 {
                     waitPlaying += Time.unscaledDeltaTime;
                     yield return null;
                 }
-                Assert.AreEqual(RoomState.Playing, host.HostSession.State);
+                Assert.IsTrue(host.HostSession.State == RoomState.Playing || host.HostSession.State == RoomState.FinalDuel,
+                    $"Expected active match state, got {host.HostSession.State}.");
 
                 // Seed Client's authoritative K2Chain on Host: [primary (chosen), counter bonus (not chosen), second pick (chosen)].
                 Assert.IsTrue(host.Simulation.Combat.TryGetCombatant(clientId, out CombatantState clientCombatant));

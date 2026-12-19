@@ -1541,11 +1541,6 @@ namespace Arena.Networking.Unity
 
             SyncedPrivateHeartsMessage hostMsg = _simulation.BuildPrivateHeartsForPlayer(LocalPlayerId);
             _localPrivateHearts.Clear();
-            _localSyncedK2Chain.Clear();
-            _lastSentK2ChainHash.Clear();
-            K2ChainSyncMessagesSent = 0;
-            _hostK2ChainSyncVersion = 0u;
-            _clientLastAcceptedK2ChainVersion = 0u;
             for (int i = 0; i < hostMsg.Hearts.Count; i++)
             {
                 _localPrivateHearts.Add(hostMsg.Hearts[i]);
