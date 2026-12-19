@@ -3,12 +3,13 @@ using UnityEngine;
 
 namespace Arena.Presentation
 {
-    // Procedural Low-Poly 3D rigs (< 300 tris/character, URP Unlit, zero dynamic shadows) for Galaxy A12 compatibility.
+    // Procedural Low-Poly 3D rigs (top-down 90-deg readable, URP Unlit, zero dynamic shadows) for Galaxy A12.
     public static class LowPolyVisualFactory
     {
         private static readonly Color BlobShadowColor = new Color(0.10f, 0.14f, 0.12f, 0.45f);
         private static readonly Color AccentSteel = new Color(0.84f, 0.88f, 0.94f, 1f);
-        private static readonly Color BossCrownColor = new Color(0.98f, 0.80f, 0.22f, 1f);
+        private static readonly Color AccentGold = new Color(0.98f, 0.80f, 0.22f, 1f);
+        private static readonly Color SkinTone = new Color(0.96f, 0.86f, 0.76f, 1f);
 
         public static GameObject CreateCharacterSilhouette(
             string characterId,
@@ -20,52 +21,105 @@ namespace Arena.Presentation
             var rig = new GameObject($"LowPoly_{characterId}");
             rig.transform.SetParent(parent, false);
 
-            // Grounded flat blob shadow disc instead of expensive dynamic shadows.
             GameObject shadow = CreateNoCollider(PrimitiveType.Cylinder, "BlobShadow", rig.transform, sharedMat);
             shadow.transform.localPosition = new Vector3(0f, -0.47f, 0f);
-            shadow.transform.localScale = new Vector3(1.18f, 0.015f, 1.18f);
+            shadow.transform.localScale = new Vector3(1.24f, 0.015f, 1.24f);
             applyColor?.Invoke(shadow.GetComponent<Renderer>(), BlobShadowColor);
 
-            // Main torso block.
             GameObject torso = CreateNoCollider(PrimitiveType.Cube, "Torso", rig.transform, sharedMat);
             torso.transform.localPosition = new Vector3(0f, -0.05f, 0f);
-            torso.transform.localScale = new Vector3(0.76f, 0.72f, 0.62f);
+            torso.transform.localScale = new Vector3(0.78f, 0.72f, 0.64f);
             bodyRenderer = torso.GetComponent<Renderer>();
 
-            // Head sphere.
             GameObject head = CreateNoCollider(PrimitiveType.Sphere, "Head", rig.transform, sharedMat);
-            head.transform.localPosition = new Vector3(0f, 0.50f, 0f);
-            head.transform.localScale = new Vector3(0.56f, 0.56f, 0.56f);
-            applyColor?.Invoke(head.GetComponent<Renderer>(), new Color(0.96f, 0.86f, 0.76f, 1f));
+            head.transform.localPosition = new Vector3(0f, 0.52f, 0f);
+            head.transform.localScale = new Vector3(0.60f, 0.58f, 0.60f);
+            applyColor?.Invoke(head.GetComponent<Renderer>(), SkinTone);
 
-            // Archetype-distinct low-poly headgear / cape silhouette.
             if (characterId == "NV01")
             {
+                // Vanguard Knight: steel helm + crimson crest + broad pauldrons + left heater shield.
                 GameObject helm = CreateNoCollider(PrimitiveType.Cube, "KnightVisor", rig.transform, sharedMat);
-                helm.transform.localPosition = new Vector3(0f, 0.68f, 0.08f);
-                helm.transform.localScale = new Vector3(0.58f, 0.22f, 0.58f);
+                helm.transform.localPosition = new Vector3(0f, 0.68f, 0.06f);
+                helm.transform.localScale = new Vector3(0.64f, 0.24f, 0.64f);
                 applyColor?.Invoke(helm.GetComponent<Renderer>(), AccentSteel);
+
+                GameObject crest = CreateNoCollider(PrimitiveType.Cube, "KnightCrest", rig.transform, sharedMat);
+                crest.transform.localPosition = new Vector3(0f, 0.86f, -0.04f);
+                crest.transform.localScale = new Vector3(0.14f, 0.22f, 0.56f);
+                applyColor?.Invoke(crest.GetComponent<Renderer>(), new Color(0.92f, 0.22f, 0.20f, 1f));
+
+                GameObject pL = CreateNoCollider(PrimitiveType.Cube, "PauldronL", rig.transform, sharedMat);
+                pL.transform.localPosition = new Vector3(-0.50f, 0.18f, 0f);
+                pL.transform.localScale = new Vector3(0.32f, 0.30f, 0.48f);
+                applyColor?.Invoke(pL.GetComponent<Renderer>(), AccentSteel);
+
+                GameObject pR = CreateNoCollider(PrimitiveType.Cube, "PauldronR", rig.transform, sharedMat);
+                pR.transform.localPosition = new Vector3(0.50f, 0.18f, 0f);
+                pR.transform.localScale = new Vector3(0.32f, 0.30f, 0.48f);
+                applyColor?.Invoke(pR.GetComponent<Renderer>(), AccentSteel);
+
+                GameObject shield = CreateNoCollider(PrimitiveType.Cube, "ShieldArm", rig.transform, sharedMat);
+                shield.transform.localPosition = new Vector3(-0.54f, 0.06f, 0.30f);
+                shield.transform.localScale = new Vector3(0.14f, 0.52f, 0.48f);
+                applyColor?.Invoke(shield.GetComponent<Renderer>(), AccentGold);
             }
             else if (characterId == "NV02")
             {
+                // Ranger Archer: emerald hood brim + pointed hood tip + back quiver.
                 GameObject hood = CreateNoCollider(PrimitiveType.Cube, "RangerBrim", rig.transform, sharedMat);
                 hood.transform.localPosition = new Vector3(0f, 0.72f, 0f);
-                hood.transform.localScale = new Vector3(0.72f, 0.14f, 0.72f);
-                applyColor?.Invoke(hood.GetComponent<Renderer>(), new Color(0.18f, 0.56f, 0.34f, 1f));
+                hood.transform.localScale = new Vector3(0.76f, 0.16f, 0.76f);
+                applyColor?.Invoke(hood.GetComponent<Renderer>(), new Color(0.16f, 0.58f, 0.34f, 1f));
+
+                GameObject tip = CreateNoCollider(PrimitiveType.Cube, "HoodTip", rig.transform, sharedMat);
+                tip.transform.localPosition = new Vector3(0f, 0.80f, -0.26f);
+                tip.transform.localScale = new Vector3(0.38f, 0.20f, 0.44f);
+                applyColor?.Invoke(tip.GetComponent<Renderer>(), new Color(0.12f, 0.44f, 0.26f, 1f));
+
+                GameObject quiver = CreateNoCollider(PrimitiveType.Cylinder, "Quiver", rig.transform, sharedMat);
+                quiver.transform.localPosition = new Vector3(0.26f, 0.18f, -0.42f);
+                quiver.transform.localRotation = Quaternion.Euler(20f, 0f, -15f);
+                quiver.transform.localScale = new Vector3(0.22f, 0.38f, 0.22f);
+                applyColor?.Invoke(quiver.GetComponent<Renderer>(), new Color(0.58f, 0.38f, 0.18f, 1f));
             }
             else if (characterId == "NV03")
             {
-                GameObject hat = CreateNoCollider(PrimitiveType.Cylinder, "MageHat", rig.transform, sharedMat);
-                hat.transform.localPosition = new Vector3(0f, 0.82f, 0f);
-                hat.transform.localScale = new Vector3(0.68f, 0.26f, 0.68f);
-                applyColor?.Invoke(hat.GetComponent<Renderer>(), new Color(0.30f, 0.26f, 0.76f, 1f));
+                // Arcane Mage: wide-brimmed indigo wizard hat + gold band + shoulder mantle.
+                GameObject brim = CreateNoCollider(PrimitiveType.Cylinder, "MageBrim", rig.transform, sharedMat);
+                brim.transform.localPosition = new Vector3(0f, 0.76f, 0f);
+                brim.transform.localScale = new Vector3(0.96f, 0.06f, 0.96f);
+                applyColor?.Invoke(brim.GetComponent<Renderer>(), new Color(0.24f, 0.22f, 0.72f, 1f));
+
+                GameObject cone = CreateNoCollider(PrimitiveType.Cylinder, "MageHat", rig.transform, sharedMat);
+                cone.transform.localPosition = new Vector3(0f, 0.96f, -0.04f);
+                cone.transform.localScale = new Vector3(0.46f, 0.28f, 0.46f);
+                applyColor?.Invoke(cone.GetComponent<Renderer>(), new Color(0.32f, 0.28f, 0.86f, 1f));
+
+                GameObject mantle = CreateNoCollider(PrimitiveType.Cube, "MageMantle", rig.transform, sharedMat);
+                mantle.transform.localPosition = new Vector3(0f, 0.20f, -0.10f);
+                mantle.transform.localScale = new Vector3(0.98f, 0.16f, 0.62f);
+                applyColor?.Invoke(mantle.GetComponent<Renderer>(), AccentGold);
             }
             else
             {
-                GameObject scarf = CreateNoCollider(PrimitiveType.Cube, "AssassinScarf", rig.transform, sharedMat);
-                scarf.transform.localPosition = new Vector3(0f, 0.32f, -0.26f);
-                scarf.transform.localScale = new Vector3(0.46f, 0.18f, 0.54f);
-                applyColor?.Invoke(scarf.GetComponent<Renderer>(), new Color(0.20f, 0.12f, 0.26f, 1f));
+                // Shadow Assassin: dark cowl + twin trailing violet scarf tails.
+                GameObject cowl = CreateNoCollider(PrimitiveType.Cube, "AssassinCowl", rig.transform, sharedMat);
+                cowl.transform.localPosition = new Vector3(0f, 0.68f, -0.02f);
+                cowl.transform.localScale = new Vector3(0.64f, 0.24f, 0.66f);
+                applyColor?.Invoke(cowl.GetComponent<Renderer>(), new Color(0.18f, 0.10f, 0.28f, 1f));
+
+                GameObject scarfL = CreateNoCollider(PrimitiveType.Cube, "ScarfTailL", rig.transform, sharedMat);
+                scarfL.transform.localPosition = new Vector3(-0.20f, 0.26f, -0.44f);
+                scarfL.transform.localRotation = Quaternion.Euler(0f, -14f, 0f);
+                scarfL.transform.localScale = new Vector3(0.18f, 0.12f, 0.68f);
+                applyColor?.Invoke(scarfL.GetComponent<Renderer>(), new Color(0.62f, 0.22f, 0.88f, 1f));
+
+                GameObject scarfR = CreateNoCollider(PrimitiveType.Cube, "ScarfTailR", rig.transform, sharedMat);
+                scarfR.transform.localPosition = new Vector3(0.20f, 0.26f, -0.44f);
+                scarfR.transform.localRotation = Quaternion.Euler(0f, 14f, 0f);
+                scarfR.transform.localScale = new Vector3(0.18f, 0.12f, 0.68f);
+                applyColor?.Invoke(scarfR.GetComponent<Renderer>(), new Color(0.62f, 0.22f, 0.88f, 1f));
             }
 
             return rig;
@@ -77,27 +131,54 @@ namespace Arena.Presentation
             Material sharedMat,
             System.Action<Renderer, Color> applyColor)
         {
-            GameObject weapon = CreateNoCollider(PrimitiveType.Cube, "WeaponProp", facingPivot, sharedMat);
+            var root = new GameObject($"Weapon_{attackKind}");
+            root.transform.SetParent(facingPivot, false);
+
             if (attackKind == AttackKind.MeleeArc)
             {
-                weapon.transform.localPosition = new Vector3(0.32f, 0.05f, 0.68f);
-                weapon.transform.localScale = new Vector3(0.14f, 0.16f, 1.05f);
-                applyColor?.Invoke(weapon.GetComponent<Renderer>(), AccentSteel);
+                GameObject blade = CreateNoCollider(PrimitiveType.Cube, "Greatsword", root.transform, sharedMat);
+                blade.transform.localPosition = new Vector3(0.36f, 0.08f, 0.78f);
+                blade.transform.localScale = new Vector3(0.18f, 0.14f, 1.24f);
+                applyColor?.Invoke(blade.GetComponent<Renderer>(), AccentSteel);
+
+                GameObject guard = CreateNoCollider(PrimitiveType.Cube, "Crossguard", root.transform, sharedMat);
+                guard.transform.localPosition = new Vector3(0.36f, 0.08f, 0.26f);
+                guard.transform.localScale = new Vector3(0.46f, 0.16f, 0.14f);
+                applyColor?.Invoke(guard.GetComponent<Renderer>(), AccentGold);
             }
             else if (attackKind == AttackKind.RangedProjectile)
             {
-                weapon.transform.localPosition = new Vector3(0f, 0.1f, 0.66f);
-                weapon.transform.localScale = new Vector3(0.72f, 0.14f, 0.18f);
-                applyColor?.Invoke(weapon.GetComponent<Renderer>(), new Color(0.62f, 0.42f, 0.22f, 1f));
+                GameObject bowCenter = CreateNoCollider(PrimitiveType.Cube, "BowCenter", root.transform, sharedMat);
+                bowCenter.transform.localPosition = new Vector3(0f, 0.12f, 0.72f);
+                bowCenter.transform.localScale = new Vector3(0.86f, 0.12f, 0.16f);
+                applyColor?.Invoke(bowCenter.GetComponent<Renderer>(), new Color(0.62f, 0.40f, 0.18f, 1f));
+
+                GameObject tipL = CreateNoCollider(PrimitiveType.Cube, "BowTipL", root.transform, sharedMat);
+                tipL.transform.localPosition = new Vector3(-0.46f, 0.12f, 0.56f);
+                tipL.transform.localRotation = Quaternion.Euler(0f, 35f, 0f);
+                tipL.transform.localScale = new Vector3(0.14f, 0.12f, 0.34f);
+                applyColor?.Invoke(tipL.GetComponent<Renderer>(), AccentGold);
+
+                GameObject tipR = CreateNoCollider(PrimitiveType.Cube, "BowTipR", root.transform, sharedMat);
+                tipR.transform.localPosition = new Vector3(0.46f, 0.12f, 0.56f);
+                tipR.transform.localRotation = Quaternion.Euler(0f, -35f, 0f);
+                tipR.transform.localScale = new Vector3(0.14f, 0.12f, 0.34f);
+                applyColor?.Invoke(tipR.GetComponent<Renderer>(), AccentGold);
             }
             else
             {
-                weapon.transform.localPosition = new Vector3(0.28f, 0.12f, 0.68f);
-                weapon.transform.localScale = new Vector3(0.16f, 0.16f, 0.96f);
-                applyColor?.Invoke(weapon.GetComponent<Renderer>(), ElementVfxPalette.GetColor(ElementType.Lightning));
+                GameObject shaft = CreateNoCollider(PrimitiveType.Cube, "StaffShaft", root.transform, sharedMat);
+                shaft.transform.localPosition = new Vector3(0.32f, 0.12f, 0.72f);
+                shaft.transform.localScale = new Vector3(0.14f, 0.14f, 1.12f);
+                applyColor?.Invoke(shaft.GetComponent<Renderer>(), new Color(0.42f, 0.28f, 0.16f, 1f));
+
+                GameObject orb = CreateNoCollider(PrimitiveType.Sphere, "StaffCrystal", root.transform, sharedMat);
+                orb.transform.localPosition = new Vector3(0.32f, 0.16f, 1.28f);
+                orb.transform.localScale = new Vector3(0.30f, 0.30f, 0.30f);
+                applyColor?.Invoke(orb.GetComponent<Renderer>(), ElementVfxPalette.GetColor(ElementType.Lightning));
             }
 
-            return weapon;
+            return root;
         }
 
         public static GameObject CreateBossGolem(Transform parent, Material sharedMat, System.Action<Renderer, Color> applyColor)
@@ -107,22 +188,49 @@ namespace Arena.Presentation
 
             GameObject shadow = CreateNoCollider(PrimitiveType.Cylinder, "BossBlobShadow", root.transform, sharedMat);
             shadow.transform.localPosition = new Vector3(0f, -1.04f, 0f);
-            shadow.transform.localScale = new Vector3(3.1f, 0.02f, 3.1f);
+            shadow.transform.localScale = new Vector3(3.4f, 0.02f, 3.4f);
             applyColor?.Invoke(shadow.GetComponent<Renderer>(), BlobShadowColor);
 
             GameObject body = CreateNoCollider(PrimitiveType.Cube, "BossCore", root.transform, sharedMat);
             body.transform.localScale = new Vector3(2.2f, 2.1f, 2.0f);
-            applyColor?.Invoke(body.GetComponent<Renderer>(), new Color(0.82f, 0.14f, 0.24f, 1f));
+            applyColor?.Invoke(body.GetComponent<Renderer>(), new Color(0.76f, 0.12f, 0.22f, 1f));
+
+            GameObject magmaCore = CreateNoCollider(PrimitiveType.Sphere, "BossMagmaCore", root.transform, sharedMat);
+            magmaCore.transform.localPosition = new Vector3(0f, 1.08f, 0f);
+            magmaCore.transform.localScale = new Vector3(0.95f, 0.45f, 0.95f);
+            applyColor?.Invoke(magmaCore.GetComponent<Renderer>(), new Color(1.0f, 0.52f, 0.10f, 1f));
 
             GameObject shoulders = CreateNoCollider(PrimitiveType.Cube, "BossShoulders", root.transform, sharedMat);
             shoulders.transform.localPosition = new Vector3(0f, 0.55f, 0f);
-            shoulders.transform.localScale = new Vector3(2.8f, 0.65f, 1.35f);
-            applyColor?.Invoke(shoulders.GetComponent<Renderer>(), new Color(0.45f, 0.08f, 0.16f, 1f));
+            shoulders.transform.localScale = new Vector3(3.0f, 0.68f, 1.42f);
+            applyColor?.Invoke(shoulders.GetComponent<Renderer>(), new Color(0.38f, 0.08f, 0.16f, 1f));
+
+            GameObject fistL = CreateNoCollider(PrimitiveType.Cube, "BossFistL", root.transform, sharedMat);
+            fistL.transform.localPosition = new Vector3(-1.45f, -0.15f, 0.72f);
+            fistL.transform.localScale = new Vector3(0.76f, 0.76f, 0.86f);
+            applyColor?.Invoke(fistL.GetComponent<Renderer>(), new Color(0.55f, 0.14f, 0.22f, 1f));
+
+            GameObject fistR = CreateNoCollider(PrimitiveType.Cube, "BossFistR", root.transform, sharedMat);
+            fistR.transform.localPosition = new Vector3(1.45f, -0.15f, 0.72f);
+            fistR.transform.localScale = new Vector3(0.76f, 0.76f, 0.86f);
+            applyColor?.Invoke(fistR.GetComponent<Renderer>(), new Color(0.55f, 0.14f, 0.22f, 1f));
 
             GameObject crown = CreateNoCollider(PrimitiveType.Cylinder, "BossCrown", root.transform, sharedMat);
-            crown.transform.localPosition = new Vector3(0f, 1.32f, 0f);
-            crown.transform.localScale = new Vector3(1.1f, 0.34f, 1.1f);
-            applyColor?.Invoke(crown.GetComponent<Renderer>(), BossCrownColor);
+            crown.transform.localPosition = new Vector3(0f, 1.38f, 0f);
+            crown.transform.localScale = new Vector3(1.18f, 0.32f, 1.18f);
+            applyColor?.Invoke(crown.GetComponent<Renderer>(), AccentGold);
+
+            GameObject hornL = CreateNoCollider(PrimitiveType.Cube, "BossHornL", root.transform, sharedMat);
+            hornL.transform.localPosition = new Vector3(-0.78f, 1.52f, 0.12f);
+            hornL.transform.localRotation = Quaternion.Euler(0f, 0f, 25f);
+            hornL.transform.localScale = new Vector3(0.24f, 0.56f, 0.24f);
+            applyColor?.Invoke(hornL.GetComponent<Renderer>(), AccentGold);
+
+            GameObject hornR = CreateNoCollider(PrimitiveType.Cube, "BossHornR", root.transform, sharedMat);
+            hornR.transform.localPosition = new Vector3(0.78f, 1.52f, 0.12f);
+            hornR.transform.localRotation = Quaternion.Euler(0f, 0f, -25f);
+            hornR.transform.localScale = new Vector3(0.24f, 0.56f, 0.24f);
+            applyColor?.Invoke(hornR.GetComponent<Renderer>(), AccentGold);
 
             return root;
         }
@@ -133,7 +241,11 @@ namespace Arena.Presentation
             go.name = name;
             go.transform.SetParent(parent, false);
             Collider col = go.GetComponent<Collider>();
-            if (col != null) Object.Destroy(col);
+            if (col != null)
+            {
+                if (Application.isPlaying) Object.Destroy(col);
+                else Object.DestroyImmediate(col);
+            }
             Renderer r = go.GetComponent<Renderer>();
             if (r != null)
             {

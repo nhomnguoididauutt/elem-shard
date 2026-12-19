@@ -849,9 +849,10 @@ namespace Arena.Networking.Unity
 
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
-                    GUI.Box(new Rect((virtualWidth - 340f) * 0.5f, virtualHeight - 170f, 340f, 56f),
-                        $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}  |  Bàn thờ: {activeSlot.AltarProgressSeconds:F1}/{_config.AltarDurationSeconds:F1}s",
-                        _panelStyle);
+                    GUIContent ghostContent = ArenaIconRegistry.BuildContent(
+                        ArenaIconRegistry.IconHeart,
+                        $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}  |  Bàn thờ: {activeSlot.AltarProgressSeconds:F1}/{_config.AltarDurationSeconds:F1}s");
+                    GUI.Box(new Rect((virtualWidth - 340f) * 0.5f, virtualHeight - 170f, 340f, 56f), ghostContent, _panelStyle);
                 }
 
                 DrawEdgeDirectionalIndicators(virtualWidth, virtualHeight, snap, activeSlot);
@@ -890,7 +891,8 @@ namespace Arena.Networking.Unity
             float baseY = virtualHeight - btnH - 26f;
 
             string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1\n{localSlot.K1Cooldown:F1}s" : "K1 (Q)";
-            if (GUI.Button(new Rect(baseX, baseY, k1W, btnH), k1Text, _buttonStyle))
+            GUIContent k1Content = ArenaIconRegistry.BuildContent(ArenaIconRegistry.GetK1IconId(localSlot.CharacterId), k1Text);
+            if (GUI.Button(new Rect(baseX, baseY, k1W, btnH), k1Content, _buttonStyle))
             {
                 _runtime.TriggerLocalK1();
             }
@@ -899,7 +901,8 @@ namespace Arena.Networking.Unity
             string k2Text = localSlot.K2Cooldown > 0.05f
                 ? $"K2 ({localSlot.K2SkillCount})\n{localSlot.K2Cooldown:F1}s"
                 : $"K2 (E)\n{domName} x{localSlot.K2SkillCount}";
-            if (GUI.Button(new Rect(baseX + k1W + 8f, baseY, k2W, btnH), k2Text, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
+            GUIContent k2Content = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconK2, k2Text);
+            if (GUI.Button(new Rect(baseX + k1W + 8f, baseY, k2W, btnH), k2Content, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
             {
                 _runtime.TriggerLocalK2();
             }
@@ -908,7 +911,8 @@ namespace Arena.Networking.Unity
             {
                 float upW = 190f * Mathf.Min(btnScale, 1.25f);
                 float upH = 48f * Mathf.Min(btnScale, 1.25f);
-                if (GUI.Button(new Rect((virtualWidth - upW) * 0.5f, 16f, upW, upH), $"UPGRADE +{localSlot.PendingUpgradeCount} (Tab)", _selectedButtonStyle))
+                GUIContent expContent = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconExp, $"UPGRADE +{localSlot.PendingUpgradeCount} (Tab)");
+                if (GUI.Button(new Rect((virtualWidth - upW) * 0.5f, 16f, upW, upH), expContent, _selectedButtonStyle))
                 {
                     _runtime.RequestLocalCardOffer();
                 }
@@ -954,8 +958,9 @@ namespace Arena.Networking.Unity
                 };
 
                 string text = $"[{i + 1}] {card.DisplayName}\n({card.Rarity})\n{card.Description}{k2Tag}";
+                GUIContent cardContent = ArenaIconRegistry.BuildContent(card.Id, text);
                 GUI.enabled = !item.AlreadyPicked;
-                if (GUILayout.Button(text, _roomButtonStyle, GUILayout.Height(180f)))
+                if (GUILayout.Button(cardContent, _roomButtonStyle, GUILayout.Height(180f)))
                 {
                     _runtime.SelectLocalCard(offer.OfferId, i);
                 }
@@ -1322,7 +1327,8 @@ namespace Arena.Networking.Unity
                 CharacterDefinition def = CharacterCatalog.All[i];
                 bool selected = string.Equals(currentChar, def.Id, StringComparison.OrdinalIgnoreCase);
                 string label = $"{def.DisplayName}\n{def.Id}";
-                if (GUILayout.Button(label, selected ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(46f)))
+                GUIContent charContent = ArenaIconRegistry.BuildContent(def.Id, label);
+                if (GUILayout.Button(charContent, selected ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(46f)))
                 {
                     _runtime?.SelectLocalCharacter(def.Id);
                 }

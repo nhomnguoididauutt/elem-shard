@@ -583,6 +583,51 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void VisualUpgrade_LowPolyRigs_NV01ToNV04AndBoss_HaveDistinctTopDownParts_AndIconRegistryIsSafe()
+        {
+            var root = new GameObject("VisualUpgradeTestRoot");
+            try
+            {
+                string[] ids = { "NV01", "NV02", "NV03", "NV04" };
+                string[] expectedParts = { "KnightCrest", "Quiver", "MageBrim", "ScarfTailL" };
+
+                for (int i = 0; i < ids.Length; i++)
+                {
+                    GameObject rig = LowPolyVisualFactory.CreateCharacterSilhouette(ids[i], root.transform, null, null, out Renderer body);
+                    Assert.IsNotNull(rig);
+                    Assert.IsNotNull(body);
+                    Assert.IsNotNull(rig.transform.Find(expectedParts[i]), $"{ids[i]} must contain distinct top-down part {expectedParts[i]}.");
+                    Assert.AreEqual(0, rig.GetComponentsInChildren<Collider>().Length, $"{ids[i]} visual rig must have zero colliders.");
+                    foreach (Renderer r in rig.GetComponentsInChildren<Renderer>())
+                    {
+                        Assert.AreEqual(UnityEngine.Rendering.ShadowCastingMode.Off, r.shadowCastingMode, "Galaxy A12 budget requires shadows off.");
+                    }
+                }
+
+                GameObject boss = LowPolyVisualFactory.CreateBossGolem(root.transform, null, null);
+                Assert.IsNotNull(boss.transform.Find("BossMagmaCore"));
+                Assert.IsNotNull(boss.transform.Find("BossFistL"));
+                Assert.IsNotNull(boss.transform.Find("BossHornL"));
+                Assert.AreEqual(0, boss.GetComponentsInChildren<Collider>().Length);
+
+                ArenaIconRegistry.ClearCache();
+                Assert.AreEqual("K1_NV02", ArenaIconRegistry.GetK1IconId("NV02"));
+                string[] requiredIcons = { "NV01", "NV02", "NV03", "NV04", "K1_NV01", "K1_NV02", "K1_NV03", "K1_NV04", "K2", "K2_FIREBALL", "HEART", "EXP", "BOSS" };
+                for (int i = 0; i < requiredIcons.Length; i++)
+                {
+                    Texture2D tex = ArenaIconRegistry.Get(requiredIcons[i]);
+                    Assert.IsNotNull(tex, $"Icon PNG Resources/ArenaIcons/{requiredIcons[i]}.png must load.");
+                }
+                GUIContent fallback = ArenaIconRegistry.BuildContent("NON_EXISTENT_ICON_ID", "Fallback");
+                Assert.AreEqual("Fallback", fallback.text);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void Milestone6C_QrOfflineCamera_OffCenterWithLobbyClutter_LightingVariants_AndMisdecodeSafety()
         {
             var payload = new RoomQrPayload("192.168.1.99", 7777, "lobby-qr-99", "0.1.0", hasPassword: false);
