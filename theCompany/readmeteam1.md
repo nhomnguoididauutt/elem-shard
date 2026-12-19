@@ -94,7 +94,7 @@ IL2CPP LIBS FOUND:
 ## Merge Notes
 - Đã hoàn thiện toàn bộ 5 yêu cầu sau independent review Module 1:
   1. `GameClock`: `TimeScale == 0f` dừng đồng thời `ElapsedSeconds` và `TickCount`; sửa sai số dấu phẩy động IEEE 754 trong `AdvanceFastForward` để `(1.2, 0.03f)` trả đúng `40` ticks (thêm 2 Unit Tests mới).
-  2. Đồng bộ `theBA/readmetree.md` về đúng bằng chứng thực tế (`7/53 Tasks Completed - 13%`; chuyển `Packages/manifest.json`, `ProjectSettings/`, `Builds/` sang `[/]`, tách rõ phần Pending cho Team 2).
+  2. Đồng bộ `theBA/readmetree.md` về đúng bằng chứng thực tế (`7/53 Tasks Completed - 13%`; chuyển `Packages/manifest.json`, `ProjectSettings/`, `Builds/` sang In Progress, tách rõ phần Pending cho Team 2).
   3. Build thành công APK tối thiểu xác minh đủ `IL2CPP`, `ARM64`, `ARMv7`.
   4. Rà soát `.gitignore` và `.gitattributes` (loại trừ `Library/`, `Temp/`, `Logs/`, `Builds/`, `UserSettings/`, `Game/.vscode/`, `Game/.vsconfig`, `*.csproj`, `*.slnx`, `*.apk`, `*.keystore`, `theCompany/*_results.xml`) và tạo local Git commit đầu tiên (không push remote).
   5. Chạy lại 36/36 EditMode tests và đồng bộ cả `ba_dashboard.html` lẫn `company_dashboard.html`.

@@ -4,6 +4,11 @@
     "references": [
         "Game.Core",
         "Game.Core.Unity",
+        "Game.Session",
+        "Game.Networking",
+        "Game.Networking.Unity",
+        "Unity.Netcode.Runtime",
+        "Unity.Networking.Transport",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

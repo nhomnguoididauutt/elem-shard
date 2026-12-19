@@ -88,18 +88,16 @@ namespace Arena.Core
                 return 0.0;
             }
 
-            double effectiveStep = Math.Min(stepSeconds, MaxDeltaStep);
+            float effectiveStep = stepSeconds < MaxDeltaStep ? stepSeconds : MaxDeltaStep;
             double rawTicks = totalSeconds / effectiveStep;
             if (rawTicks >= (double)long.MaxValue)
             {
                 throw new CoreException(CoreErrorCode.InvalidConfig, "Fast-forward exceeds the tick counter range.");
             }
 
-            double nearestInt = Math.Round(rawTicks);
-            const double floatRatioTolerance = 1e-6;
-            double ticks = (nearestInt >= 1.0 && Math.Abs(rawTicks - nearestInt) <= floatRatioTolerance * nearestInt)
-                ? nearestInt
-                : Math.Ceiling(rawTicks);
+            long tickCount = TryComputeExactDecimalCeilingTicks(totalSeconds, effectiveStep, out long exactTicks)
+                ? exactTicks
+                : (long)Math.Ceiling(rawTicks);
 
             double advanced = totalSeconds * _timeScale;
             if (double.IsInfinity(advanced))
@@ -107,8 +105,33 @@ namespace Arena.Core
                 throw new CoreException(CoreErrorCode.InvalidConfig, "Fast-forward elapsed time exceeds the double range.");
             }
 
-            AddTime(advanced, (long)ticks);
+            AddTime(advanced, tickCount);
             return advanced;
+        }
+
+        private static bool TryComputeExactDecimalCeilingTicks(double totalSeconds, float effectiveStep, out long exactTicks)
+        {
+            exactTicks = 0L;
+            if (totalSeconds > (double)decimal.MaxValue)
+            {
+                return false;
+            }
+
+            decimal dStep = (decimal)effectiveStep;
+            if (dStep <= 0m)
+            {
+                return false;
+            }
+
+            decimal dTotal = (decimal)totalSeconds;
+            decimal ceiled = Math.Ceiling(dTotal / dStep);
+            if (ceiled > long.MaxValue)
+            {
+                return false;
+            }
+
+            exactTicks = (long)ceiled;
+            return true;
         }
 
         private void AddTime(double seconds, long ticks)

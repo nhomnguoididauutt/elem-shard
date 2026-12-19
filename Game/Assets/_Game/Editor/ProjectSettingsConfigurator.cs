@@ -29,7 +29,6 @@ namespace Arena.Editor
 
             PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { GraphicsDeviceType.OpenGLES3 });
-            PlayerSettings.openGLRequireES31 = true;
             PlayerSettings.Android.textureCompressionFormats = new[] { TextureCompressionFormat.ETC2 };
 
             if (GraphicsSettings.defaultRenderPipeline == null)

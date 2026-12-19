@@ -1,7 +1,7 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 15:52:00
-Trạng thái tổng quan: [7/53 Tasks Completed - 13%]
+Cập nhật lần cuối: 2026-12-19 16:15:00
+Trạng thái tổng quan: [19/53 Tasks Completed - 36%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
 > `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
@@ -20,8 +20,8 @@ appandroi/
 │   ├── [x] readmeplan.md
 │   └── [/] readmetree.md
 ├── [/] Game/
-│   ├── [/] Packages/manifest.json (Đã có Unity 6000.7.1f1 LTS, URP, Input System, Test Framework | Pending Team 2: NGO 3.3.1, Unity Transport)
-│   ├── [/] ProjectSettings/ (Đã cấu hình & verify APK: Android API 28-37, IL2CPP, ARM64/ARMv7, Landscape, ES3.1, ETC2 | Pending Team 2: ACCESS_LOCAL_NETWORK)
+│   ├── [x] Packages/manifest.json (Unity 6000.7.1f1 LTS, URP 17.7.0, NGO 3.3.1, Unity Transport 6.7.0, Input System 6.7.0, Test Framework 1.9.0)
+│   ├── [x] ProjectSettings/ (Android API 28-37, IL2CPP, ARM64/ARMv7, Landscape, ES3.1, ETC2, AndroidManifest.xml ACCESS_LOCAL_NETWORK)
 │   └── Assets/
 │       └── _Game/
 │           ├── Core/
@@ -32,18 +32,18 @@ appandroi/
 │           │   ├── [x] Configuration/ (GameConfig Data-Driven SO — cấm hardcode cân bằng)
 │           │   └── [x] Diagnostics/ (GameLogger)
 │           ├── Session/
-│           │   ├── [ ] Session.asmdef
-│           │   ├── [ ] Rooms/ (RoomSession, PasswordHashSHA256, Capacity 2-7)
-│           │   ├── [ ] Players/ (PlayerSlot, DuplicateCharacterSupport, LastProcessedK2Seq)
-│           │   ├── [ ] Match/ (MatchStateMachine: 7 trạng thái, Countdown 3s, Loading 15s)
-│           │   └── [ ] Reconnection/ (SlotReservation30s, BotTakeover)
+│           │   ├── [x] Session.asmdef
+│           │   ├── [x] Rooms/ (RoomSession, PasswordHashSHA256, Capacity 2-7)
+│           │   ├── [x] Players/ (PlayerSlot, DuplicateCharacterSupport, LastProcessedK2Seq)
+│           │   ├── [x] Match/ (MatchStateMachine: 7 trạng thái, Countdown 3s, Loading 15s)
+│           │   └── [x] Reconnection/ (SlotReservation30s, BotTakeover)
 │           ├── Networking/
-│           │   ├── [ ] Networking.asmdef
-│           │   ├── [ ] Transport/ (NGO 3.3.1 + UnityTransport UDP LAN)
-│           │   ├── [ ] Discovery/ (UdpLanDiscovery Broadcast 1Hz, IP & QR Entry)
-│           │   ├── [ ] Commands/ (CharacterCommandDto Unreliable [Move/Aim/K1], TriggerK2Rpc Reliable duy nhất, CardRpc)
-│           │   ├── [ ] Snapshots/ (WorldSnapshot, FullReconnectSnapshot kèm lastProcessedK2Seq)
-│           │   └── [ ] Synchronization/ (NetworkTick20Hz, Interpolation)
+│           │   ├── [x] Networking.asmdef
+│           │   ├── [x] Transport/ (NGO 3.3.1 + UnityTransport 6.7.0 UDP LAN, NgoLanSessionBridge)
+│           │   ├── [/] Discovery/ (UdpLanDiscovery Broadcast 1Hz, IP Entry done | Pending Phase 2: QR Entry)
+│           │   ├── [x] Commands/ (CharacterCommandDto Unreliable [Move/Aim/K1], TriggerK2Rpc Reliable duy nhất, CardRpc)
+│           │   ├── [x] Snapshots/ (WorldSnapshot, FullReconnectSnapshot kèm lastProcessedK2Seq)
+│           │   └── [x] Synchronization/ (NetworkTick20Hz, Interpolation)
 │           ├── Gameplay/
 │           │   ├── [ ] Gameplay.asmdef
 │           │   ├── [ ] Arena/ (Map80x80, WallCollision, SpawnPoints)

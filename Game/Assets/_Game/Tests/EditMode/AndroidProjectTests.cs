@@ -29,9 +29,21 @@ namespace Arena.Tests.EditMode
             Assert.IsTrue(PlayerSettings.allowedAutorotateToLandscapeLeft);
             Assert.IsTrue(PlayerSettings.allowedAutorotateToLandscapeRight);
             Assert.AreEqual(GraphicsDeviceType.OpenGLES3, PlayerSettings.GetGraphicsAPIs(BuildTarget.Android)[0]);
-            Assert.IsTrue(PlayerSettings.openGLRequireES31);
+            Assert.IsFalse(PlayerSettings.GetUseDefaultGraphicsAPIs(BuildTarget.Android));
             Assert.AreEqual(TextureCompressionFormat.ETC2, PlayerSettings.Android.textureCompressionFormats[0]);
             Assert.IsNotNull(GraphicsSettings.defaultRenderPipeline);
+        }
+
+        [Test]
+        public void AndroidManifest_ContainsRequiredLanPermissions()
+        {
+            string manifestPath = System.IO.Path.Combine(Application.dataPath, "Plugins/Android/AndroidManifest.xml");
+            Assert.IsTrue(System.IO.File.Exists(manifestPath), $"Missing AndroidManifest.xml at {manifestPath}");
+            string content = System.IO.File.ReadAllText(manifestPath);
+            StringAssert.Contains("android.permission.INTERNET", content);
+            StringAssert.Contains("android.permission.ACCESS_NETWORK_STATE", content);
+            StringAssert.Contains("android.permission.ACCESS_WIFI_STATE", content);
+            StringAssert.Contains("android.permission.ACCESS_LOCAL_NETWORK", content);
         }
 
         [Test]

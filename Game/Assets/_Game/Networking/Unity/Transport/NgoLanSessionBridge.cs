@@ -1,0 +1,111 @@
+using System;
+using System.Collections.Generic;
+using Arena.Core;
+using Arena.Session;
+using Unity.Netcode;
+
+namespace Arena.Networking.Unity
+{
+    public sealed class NgoLanSessionBridge : IDisposable
+    {
+        private readonly NetworkManager _networkManager;
+        private readonly RoomSession _session;
+        private readonly Dictionary<ulong, PlayerId> _clientIdToPlayerId = new Dictionary<ulong, PlayerId>();
+        private bool _attached;
+        private bool _disposed;
+
+        public NgoLanSessionBridge(NetworkManager networkManager, RoomSession session)
+        {
+            _networkManager = networkManager ?? throw new ArgumentNullException(nameof(networkManager));
+            _session = session ?? throw new ArgumentNullException(nameof(session));
+        }
+
+        public void AttachHostCallbacks()
+        {
+            if (_disposed || _attached)
+            {
+                return;
+            }
+
+            _networkManager.ConnectionApprovalCallback = HandleConnectionApproval;
+            _networkManager.OnClientDisconnectCallback += HandleClientDisconnected;
+            _attached = true;
+        }
+
+        public void DetachCallbacks()
+        {
+            if (!_attached)
+            {
+                return;
+            }
+
+            if (_networkManager != null)
+            {
+                _networkManager.ConnectionApprovalCallback = null;
+                _networkManager.OnClientDisconnectCallback -= HandleClientDisconnected;
+            }
+
+            _clientIdToPlayerId.Clear();
+            _attached = false;
+        }
+
+        public void Shutdown()
+        {
+            DetachCallbacks();
+            _session.CloseRoom();
+            if (_networkManager != null && _networkManager.IsListening)
+            {
+                _networkManager.Shutdown();
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            DetachCallbacks();
+        }
+
+        private void HandleConnectionApproval(
+            NetworkManager.ConnectionApprovalRequest request,
+            NetworkManager.ConnectionApprovalResponse response)
+        {
+            if (!JoinPayloadCodec.TryDecode(request.Payload, out JoinRequestDto dto))
+            {
+                response.Approved = false;
+                response.CreatePlayerObject = false;
+                response.Reason = SessionErrorCode.InvalidRoomConfig.ToCodeString();
+                return;
+            }
+
+            JoinResult result = _session.EvaluateJoin(dto.ToSessionRequest());
+            response.Approved = result.Approved;
+            response.CreatePlayerObject = false;
+            response.Pending = false;
+
+            if (result.Approved)
+            {
+                _clientIdToPlayerId[request.ClientNetworkId] = dto.PlayerId;
+            }
+            else
+            {
+                response.Reason = result.ErrorCode;
+            }
+        }
+
+        private void HandleClientDisconnected(ulong clientNetworkId)
+        {
+            if (!_clientIdToPlayerId.TryGetValue(clientNetworkId, out PlayerId playerId))
+            {
+                return;
+            }
+
+            _clientIdToPlayerId.Remove(clientNetworkId);
+            _session.HandleClientDisconnected(playerId);
+        }
+    }
+}

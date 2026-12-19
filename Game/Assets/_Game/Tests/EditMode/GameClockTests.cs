@@ -117,6 +117,17 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void Boundary_AdvanceFastForward_LargeDurationWithExactPowerOfTwoStep_Returns115201Ticks()
+        {
+            var clock = new GameClock(new InMemoryGameLogger());
+
+            double advanced = clock.AdvanceFastForward(3600.001, 0.03125f);
+
+            Assert.AreEqual(3600.001, advanced, 1e-9);
+            Assert.AreEqual(115201L, clock.TickCount);
+        }
+
+        [Test]
         public void Security_NegativeAndInvalidDelta_LogsWarningWithoutMovingBackward()
         {
             var logger = new InMemoryGameLogger();
