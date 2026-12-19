@@ -1,0 +1,25 @@
+{
+    "name": "Game.Bootstrap",
+    "rootNamespace": "Arena.Bootstrap",
+    "references": [
+        "Game.Core",
+        "Game.Core.Unity",
+        "Game.Session",
+        "Game.Gameplay",
+        "Game.Networking",
+        "Game.Networking.Unity",
+        "Game.Presentation",
+        "Unity.Netcode.Runtime",
+        "Unity.Networking.Transport",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

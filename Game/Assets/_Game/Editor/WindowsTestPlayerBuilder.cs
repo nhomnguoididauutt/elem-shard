@@ -18,9 +18,9 @@ namespace Arena.Editor
         [MenuItem("Arena/Test/Build PC LAN Test Player (Windows Mono)")]
         public static void BuildPcTestPlayer()
         {
-            if (!File.Exists(LanTestScenePath))
+            if (!File.Exists(LanTestScenePath) || !File.Exists(GameSceneFlowBuilder.BootstrapScenePath) || !File.Exists(GameSceneFlowBuilder.MainMenuScenePath))
             {
-                TestArenaSceneBuilder.BuildScene();
+                GameSceneFlowBuilder.BuildAllScenes();
             }
 
             // Configure Standalone ONLY — never alter Android IL2CPP / ARM64|ARMv7 settings.
@@ -38,7 +38,7 @@ namespace Arena.Editor
 
             var options = new BuildPlayerOptions
             {
-                scenes = new[] { LanTestScenePath },
+                scenes = new[] { GameSceneFlowBuilder.BootstrapScenePath, GameSceneFlowBuilder.MainMenuScenePath, LanTestScenePath },
                 locationPathName = exePath,
                 target = BuildTarget.StandaloneWindows64,
                 options = BuildOptions.Development

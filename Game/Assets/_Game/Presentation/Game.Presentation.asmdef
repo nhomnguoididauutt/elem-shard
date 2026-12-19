@@ -1,0 +1,21 @@
+{
+    "name": "Game.Presentation",
+    "rootNamespace": "Arena.Presentation",
+    "references": [
+        "Game.Core",
+        "Game.Core.Unity",
+        "Game.Session",
+        "Game.Gameplay",
+        "Game.Networking",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

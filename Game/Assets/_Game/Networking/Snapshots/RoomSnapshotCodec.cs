@@ -212,6 +212,8 @@ namespace Arena.Networking
     public static class RoomSnapshotCodec
     {
         public const int MaxUnreliableSnapshotBytes = 1200;
+        public const int MaxRoomNameChars = 24;
+        public const int MaxDisplayNameChars = 16;
         private const int MaxProjectilesInSnapshot = 64;
         private const int ProjectileEncodedBytes = 16;
 
@@ -219,11 +221,11 @@ namespace Arena.Networking
         {
             using var stream = new MemoryStream(512);
             using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
-            writer.Write(message.RoomId ?? string.Empty);
-            writer.Write(message.RoomName ?? string.Empty);
+            writer.Write(TruncateUtf8(message.RoomId, 32));
+            writer.Write(TruncateUtf8(message.RoomName, MaxRoomNameChars));
             writer.Write((byte)message.State);
             writer.Write((byte)Math.Clamp(message.MaxPlayers, 0, 255));
-            writer.Write(message.ProtocolVersion ?? string.Empty);
+            writer.Write(TruncateUtf8(message.ProtocolVersion, 12));
             writer.Write((byte)Math.Clamp(message.Slots.Count, 0, 32));
 
             int slotCount = Math.Min(message.Slots.Count, 32);
@@ -239,7 +241,7 @@ namespace Arena.Networking
 
                 writer.Write((byte)Math.Clamp(slot.SlotIndex, 0, 255));
                 writer.Write(slot.PlayerId.Value.ToByteArray());
-                writer.Write(slot.DisplayName ?? string.Empty);
+                writer.Write(TruncateUtf8(slot.DisplayName, MaxDisplayNameChars));
                 writer.Write((byte)slot.ConnectionState);
                 writer.Write(flags);
                 writer.Write(QuantizePosition(slot.PosX));
@@ -392,6 +394,12 @@ namespace Arena.Networking
         private static float DequantizePosition(short v) => v / 100f;
         private static sbyte QuantizeUnitAxis(float v) => (sbyte)Math.Clamp((int)MathF.Round(v * 127f), -127, 127);
         private static float DequantizeUnitAxis(sbyte v) => v / 127f;
+
+        private static string TruncateUtf8(string value, int maxChars)
+        {
+            if (string.IsNullOrEmpty(value)) return string.Empty;
+            return value.Length <= maxChars ? value : value.Substring(0, maxChars);
+        }
     }
 
     public static class SessionTokenCodec

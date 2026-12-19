@@ -293,6 +293,30 @@ namespace Arena.Gameplay
             }
         }
 
+        public uint AddTestProjectile(CombatantState owner, float x, float z, float dirX, float dirZ, float radius)
+        {
+            ActiveProjectile proj = AcquireProjectile();
+            proj.Id = _nextProjectileId++;
+            proj.OwnerId = owner != null ? owner.PlayerId : PlayerId.Empty;
+            proj.OwnerSlot = owner != null ? owner.SlotIndex : 0;
+            proj.Kind = AttackKind.RangedProjectile;
+            proj.K2Kind = K2DeliveryKind.None;
+            proj.IsBasicAttack = true;
+            proj.X = x;
+            proj.Z = z;
+            proj.DirX = dirX;
+            proj.DirZ = dirZ;
+            proj.Speed = 0f;
+            proj.Radius = radius;
+            proj.SplashRadius = 0f;
+            proj.Damage = 10f;
+            proj.RemainingDistance = 100f;
+            proj.RemainingPierce = 0;
+            proj.HitTargets.Clear();
+            _projectiles.Add(proj);
+            return proj.Id;
+        }
+
         public void TickBots(IReadOnlyList<PlayerSlot> slots, RoomState roomState, float dt)
         {
             _bots.TickAll(slots, this, roomState, dt);

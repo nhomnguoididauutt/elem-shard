@@ -37,16 +37,17 @@ Giữ nguyên các đường dẫn riêng của Codex: `Tools/build_status.py` v
   - `DeveloperConsole` (`#if DEVELOPMENT_BUILD || UNITY_EDITOR`, chỉ Host, chặn remote `Arena.DevCmd`, đủ 10 công cụ + FPS/RAM/Ping).
   - Xử lý cảnh báo Codex: `ExpSync` dùng `ReliableFragmentedSequenced` (4p 98 hạt / `1376B`, 7p 164 hạt / `2300B`, `0 OverflowException`) + `ExpOrbDeltaCodec`, nén `RoomSnapshotCodec <= 1200B` giữ 20Hz `UnreliableSequenced`, sửa bug trùng ID trong `DrawThreeCards`.
   - **`106/106 EditMode`**, **`10/10 PlayMode`**, rebuild Windows Mono incremental **`99.09s`**, PC 2-process smoke test `2/2` (`FinalDuel`, `12.23s`/`12.59s`).
-- **Vòng chơi hoàn chỉnh (Core Loop & Scene Flow):**
-  - `Bootstrap` → `MainMenu` → `Host/Join` → `Lobby` → `Arena` → `Results` → quay lại `Lobby` cũ (chơi được cả 1 người + Bot lẫn LAN nhiều người).
-  - Đồng bộ Client-Side Prediction cơ bản + reconciliation + interpolation mượt cho nhân vật ở xa.
-- **Module 6 & Phase 2/3 — Cài đặt, QR, Mỹ thuật/Âm thanh miễn phí, Tối ưu & RC v1.0 nội bộ:**
-  - `SaveSettings` JSON cục bộ (tên, âm lượng, chất lượng, 30/60 FPS, độ nhạy joystick, kích thước nút, rung).
-  - QR code phòng (chứa IP/port/roomId/version, không chứa mật khẩu).
-  - Đồ họa Low Poly 3D/VFX 8 hệ/UI tiếng Việt/SFX (miễn phí, CC0/tự dựng, có file ghi công giấy phép).
-  - Tối ưu pooling/batching/shader/RAM hướng tới Galaxy A12.
-  - Stress tests `ST-001..ST-015` (mô phỏng tự động PC/Editor + danh sách Pending trên máy thật).
-  - Đóng gói APK ứng viên nội bộ `v1.0.0-rc1` (không ký phát hành, không push).
+- **Module 6A (Team 6) — Core Loop Scene Flow, SaveSettings, QR, Prediction/Interpolation, Chunked Projectiles, Low-Poly Visuals, VFX/SFX & Automated Stress (`[x]` Hoàn tất, không build APK):**
+  - Xử lý phát hiện đạn vô hình của Codex: `ProjectileBatchCodec` + `ProjectileBatchAssembler` (`20Hz UnreliableSequenced`, chunk `<= 1200B`, ghép cùng tick, không xóa sớm khi rớt gói), khóa dài UTF-8 trong `RoomSnapshotCodec` (`<= 1200B`), `0` đạn trùng trong `RoomSnapshot`. Xác minh đủ 60 ID (gồm ID nguy hiểm #60 ở `X=0.5m`) qua cả EditMode & PlayMode UDP thật.
+  - `SaveSettings` JSON cục bộ (tên, âm lượng, chất lượng, 30/60 FPS, độ nhạy joystick, cỡ nút, rung) + clamp + `ERR_SETTINGS_IO_FAILED`.
+  - QR code phòng thuần C# (`RoomQrPayloadCodec` + ISO/IEC 18004 `QrMatrixEncoder`, không chứa mật khẩu/hash) + hiển thị `Texture2D` tại Lobby + dán QR kèm hộp mật khẩu.
+  - `ClientMotionPredictor` + `RemotePoseInterpolator` + `VfxRingPool` (`ERR_POOL_EXHAUSTED`) + `ElementVfxPalette` 8 hệ.
+  - `LowPolyVisualFactory` (`< 300 tris`/nhân vật, bóng giả phẳng, Boss Golem đội vương miện) + `ProceduralSfxBank`/`AudioManager` (10 nhóm SFX PCM nội bộ) + `Docs/THIRD_PARTY_LICENSES.md`.
+  - Scene flow đầy đủ: `Bootstrap.unity` → `MainMenu.unity` (Chơi đơn `1+6 Bot` / Tạo phòng LAN + QR / Tham gia LAN / Cài đặt) → `TestArena.unity` (tự chuyển `-lanMode` cho test PC).
+  - Stress tests tự động `ST-002/003`, `ST-005`, `ST-010`: **`112/112 EditMode`**, **`12/12 PlayMode`** (`0 OverflowException`), 3-scene Windows Mono rebuild **`118.57s`**, PC 2-process smoke `2/2` (`FinalDuel`, `60 FPS` cap hoạt động thật).
+- **Milestone 6B — Batched Internal RC APK (`Arena_v1_0_0_rc1.apk`) & Bàn giao v1.0 nội bộ:**
+  - Gom toàn bộ Modules 1–6A vào **1 lần build Android dual-ABI** duy nhất (không ký phát hành, không push).
+  - Giữ nguyên Pending kiểm thử thực tế trên 2–7 điện thoại thật (Galaxy A12 FPS/RAM/60m, RTT steady-state, Wi-Fi reconnect 30s, review mỹ thuật).
 
 ## Quyết định kỹ thuật / tạm cân bằng đã được Codex phân xử (2026-12-19 — để người dùng review sau)
 1. **8 hệ & 4 cặp tương khắc K2 (theo BA 4.3):** `Hỏa↔Băng`, `Lôi↔Phong`, `Độc↔Thổ`, `Ánh sáng↔Bóng tối`. Ánh xạ thẻ `Mộc → Độc`, `Quang → Ánh sáng`, `Ám → Bóng tối` (không tạo thêm hệ).

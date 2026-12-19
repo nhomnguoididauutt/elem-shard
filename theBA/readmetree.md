@@ -1,7 +1,7 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 22:10:00
-Trạng thái tổng quan: [39/53 Tasks Completed - 74%]
+Cập nhật lần cuối: 2026-12-19 22:26:00
+Trạng thái tổng quan: [48/53 Tasks Completed - 91%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
 > `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
@@ -40,10 +40,10 @@ appandroi/
 │           ├── Networking/
 │           │   ├── [x] Networking.asmdef
 │           │   ├── [x] Transport/ (NGO 3.3.1 + UnityTransport 6.7.0, LanNetworkRuntime + Timeout 5s, NgoLanSessionBridge, AndroidLanPermissionHelper SDK_INT-aware)
-│           │   ├── [/] Discovery/ (Runtime: UDP Subnet+Broadcast 1Hz + MulticastLock + Host IPv4 + 1-Tap Join | Pending Phase 2: QR Entry)
+│           │   ├── [x] Discovery/ (Runtime: UDP Subnet+Broadcast 1Hz + MulticastLock + Host IPv4 + 1-Tap Join + QR RoomQrPayloadCodec & ISO/IEC 18004 QrMatrixEncoder không chứa mật khẩu)
 │           │   ├── [x] Commands/ (Runtime: MoveInput + JoinPayload + TriggerK2Rpc + CardOffer/Select + DevCmd Reject done)
-│           │   ├── [x] Snapshots/ (Runtime: RoomSnapshot <=1200B compact + SessionToken + WorldProps + ExpSync ReliableFragmentedSequenced & Delta done)
-│           │   └── [/] Synchronization/ (Runtime: 20Hz NetworkTick + AutoReconnect done | Cần triển khai thêm: Client-Side Prediction, Replay unconfirmed inputs, Reconciliation, Event ID dedupe & Interpolation)
+│           │   ├── [x] Snapshots/ (Runtime: RoomSnapshot <=1200B compact + UTF-8 cap + ProjectileBatch 20Hz chunked UnreliableSequenced + SessionToken + WorldProps + ExpSync ReliableFragmentedSequenced & Delta done)
+│           │   └── [x] Synchronization/ (Runtime: 20Hz NetworkTick + AutoReconnect + ClientMotionPredictor + RemotePoseInterpolator done)
 │           ├── Gameplay/
 │           │   ├── [x] Gameplay.asmdef
 │           │   ├── [x] Arena/ (Map80x80, WallCollision, SpawnPoints)
@@ -64,15 +64,15 @@ appandroi/
 │           │   ├── [x] Developer.asmdef (#if DEVELOPMENT_BUILD || UNITY_EDITOR — Phase 1 Must-Have)
 │           │   └── [x] DeveloperConsole/ (Host-Only: +EXP, +Level, PickCard, Add/Del K2, SpawnBoss, Die/Revive, AddBot, Cooldown, FPS/RAM/Ping)
 │           ├── Presentation/
-│           │   ├── [ ] Presentation.asmdef
+│           │   ├── [x] Presentation.asmdef
 │           │   ├── [x] Camera/ (Orthographic90Camera 24x13.5)
 │           │   ├── [x] Input/ (DualJoystick HoldAutoFire + TapAutoAim, K1/K2 Buttons, Upgrade/Card Keys)
-│           │   ├── [ ] UI/ (MainMenu, HostJoin, Lobby, HUD, CardOffer, DirectionalIndicator, Results)
-│           │   ├── [ ] Animation/ (Graybox & KayKit Animator Controllers)
-│           │   ├── [ ] VFX/ (ObjectPool, 8ElementVFX, HitVFX)
-│           │   └── [ ] Audio/ (10 SFX Groups & SaveSettings)
-│           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
-│           ├── [/] Scenes/ (Done: TestArena.unity URP Unlit + Walls 80x80 + 4 Chars + Dual Joysticks | Pending: Bootstrap, MainMenu, Lobby, Arena)
+│           │   ├── [x] UI/ (MainMenu tiếng Việt Solo 1+6/Host/Join+QR/Settings, Lobby, HUD, CardOffer, DirectionalIndicator, Results, Safe Area)
+│           │   ├── [x] Animation/ (LowPolyVisualFactory procedural silhouettes NV01-NV04 + Boss Golem w/ crown + blob shadows; Pending art pass: KayKit)
+│           │   ├── [x] VFX/ (VfxRingPool ERR_POOL_EXHAUSTED, ElementVfxPalette 8 hệ, ObjectPool)
+│           │   └── [x] Audio/ (ProceduralSfxBank 10 SFX Groups, AudioManager voice cap & SaveSettings JSON)
+│           ├── [x] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow Bootstrap->MainMenu->TestArena, -lanMode auto-redirect)
+│           ├── [x] Scenes/ (Bootstrap.unity, MainMenu.unity, TestArena.unity URP Unlit + EditorBuildSettings)
 │           └── Tests/
 │               ├── [x] EditMode/ (Done: Core, Session, Networking <=1200B, LanHotfix, Arena, Chars, Stats, Combat, HostSmoothness, PcLanLaunch, EXP, Cards 102k engine, K1/K2 organic/Status, Revival, Boss, EndOfTick, BotAI, DevMode 106/106)
 │               ├── [x] PlayMode/ (Done: LAN Host+Client + Timeout + DuplicateChar Combat + HostLocalPose + FullPcLoop + Mod4 EXP/Card/K1-Client/K2 + 4p/7p Fragmented EXP/Boss/Reconnect/DevHostOnly 10/10)

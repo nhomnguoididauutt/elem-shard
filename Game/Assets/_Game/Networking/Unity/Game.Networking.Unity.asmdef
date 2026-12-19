@@ -8,6 +8,7 @@
         "Game.Gameplay",
         "Game.Gameplay.Unity",
         "Game.Developer",
+        "Game.Presentation",
         "Game.Networking",
         "Unity.Netcode.Runtime",
         "Unity.Networking.Transport",

@@ -23,6 +23,7 @@ namespace Arena.Networking.Unity
         public const string ProtocolVersion = "0.1.0";
         public const string MoveInputMessageName = "Arena.MoveInput";
         public const string RoomSnapshotMessageName = "Arena.RoomSnapshot";
+        public const string ProjectileBatchMessageName = "Arena.ProjectileBatch";
         public const string SessionTokenMessageName = "Arena.SessionToken";
         public const string SelectCharacterMessageName = "Arena.SelectCharacter";
         public const string SetReadyMessageName = "Arena.SetReady";
@@ -60,6 +61,8 @@ namespace Arena.Networking.Unity
         private readonly Dictionary<uint, ExpOrbRecord> _sentOrbSnapshot = new Dictionary<uint, ExpOrbRecord>(200);
         private readonly List<uint> _deltaRemovedBuffer = new List<uint>(16);
         private readonly List<ExpOrbRecord> _deltaAddedBuffer = new List<ExpOrbRecord>(16);
+        private readonly ProjectileBatchAssembler _projectileAssembler = new ProjectileBatchAssembler();
+        private uint _projectileTickSeq;
         private int _lastSentExpCount = -1;
         private double _worldPropsPublishTimer;
         private DeveloperCommandExecutor _devExecutor;
@@ -113,6 +116,7 @@ namespace Arena.Networking.Unity
         public SyncedWorldPropsMessage LatestWorldProps { get; private set; }
         public bool HasWorldProps { get; private set; }
         public IReadOnlyList<ExpOrbRecord> LocalExpOrbs => _localExpOrbs;
+        public IReadOnlyList<SyncedProjectileState> ClientSyncedProjectiles => _projectileAssembler.ActiveProjectiles;
         public int LastFullExpSyncOrbCount { get; private set; }
         public string LastDevMessage { get; private set; } = string.Empty;
         public int DevUnauthorizedAttemptsReceived { get; private set; }
@@ -720,6 +724,8 @@ namespace Arena.Networking.Unity
             _pendingPressK1 = false;
             _localExpOrbs.Clear();
             _sentOrbSnapshot.Clear();
+            _projectileAssembler.Reset();
+            _projectileTickSeq = 0u;
             LastFullExpSyncOrbCount = 0;
             _lastSentExpCount = -1;
             HasActiveLocalCardOffer = false;
@@ -909,6 +915,7 @@ namespace Arena.Networking.Unity
                 if (_networkTicks.ConsumeTicks(dt) > 0)
                 {
                     PublishHostSnapshot(NetworkDelivery.UnreliableSequenced);
+                    PublishHostProjectileBatch();
                 }
             }
             else if (Role == LanRuntimeRole.Client)
@@ -1077,10 +1084,62 @@ namespace Arena.Networking.Unity
                 return;
             }
 
-            byte[] payload = RoomSnapshotCodec.Encode(snapshot);
+            byte[] payload = RoomSnapshotCodec.Encode(new RoomSnapshotMessage(
+                snapshot.RoomId,
+                snapshot.RoomName,
+                snapshot.State,
+                snapshot.MaxPlayers,
+                snapshot.ProtocolVersion,
+                snapshot.Slots,
+                Array.Empty<SyncedProjectileState>()));
             using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
             writer.WriteBytesSafe(payload);
             _networkManager.CustomMessagingManager.SendNamedMessageToAll(RoomSnapshotMessageName, writer, delivery);
+        }
+
+        public void PublishHostProjectileBatch()
+        {
+            if (_hostSession == null || _simulation == null || _networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            if (!_networkManager.IsListening || _networkManager.ConnectedClientsIds.Count <= 1)
+            {
+                return;
+            }
+
+            IReadOnlyList<ActiveProjectile> live = _simulation.Combat.ActiveProjectiles;
+            var buffer = new List<SyncedProjectileState>(live.Count);
+            for (int i = 0; i < live.Count; i++)
+            {
+                ActiveProjectile p = live[i];
+                buffer.Add(new SyncedProjectileState(p.Id, p.OwnerSlot, (byte)p.Kind, p.X, p.Z, p.DirX, p.DirZ, p.Radius));
+            }
+
+            _projectileTickSeq += 1u;
+            List<byte[]> chunks = ProjectileBatchCodec.EncodeChunks(_projectileTickSeq, buffer);
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                byte[] chunkBytes = chunks[i];
+                using var writer = new FastBufferWriter(chunkBytes.Length + 4, Allocator.Temp);
+                writer.WriteBytesSafe(chunkBytes);
+                _networkManager.CustomMessagingManager.SendNamedMessageToAll(
+                    ProjectileBatchMessageName,
+                    writer,
+                    NetworkDelivery.UnreliableSequenced
+                );
+            }
+        }
+
+        private void HandleClientProjectileBatch(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (ProjectileBatchCodec.TryDecodeChunk(bytes, out ProjectileChunkMessage chunk))
+            {
+                double now = _clock != null ? _clock.ElapsedSeconds : Time.realtimeSinceStartupAsDouble;
+                _projectileAssembler.Ingest(chunk, now);
+            }
         }
 
         private void RegisterMessageHandlers()
@@ -1104,6 +1163,7 @@ namespace Arena.Networking.Unity
             {
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SessionTokenMessageName, HandleClientSessionToken);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RoomSnapshotMessageName, HandleClientRoomSnapshot);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ProjectileBatchMessageName, HandleClientProjectileBatch);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CombatEventsMessageName, HandleClientCombatEvents);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CardOfferMessageName, HandleClientCardOffer);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(ExpSyncMessageName, HandleClientExpSync);
@@ -1130,6 +1190,7 @@ namespace Arena.Networking.Unity
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CardSelectMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SessionTokenMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(RoomSnapshotMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ProjectileBatchMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CombatEventsMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(CardOfferMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(ExpSyncMessageName);

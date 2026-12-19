@@ -555,6 +555,89 @@ namespace Arena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator SoloPlayerWithSixBots_FullLoop_StartToResults_AndReturnToLobby()
+        {
+            const ushort port = 17785;
+            _host = CreateRuntime("HostSolo6Bots", out _hostGo);
+            var hostId = PlayerId.NewId();
+            Assert.IsTrue(_host.StartHost(hostId, "SoloHero", "SoloRoom", 7, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(_host.ConfigureBots(6, autoFillEmptySlots: false));
+            Assert.AreEqual(7, _host.HostSession.Slots.Count);
+            Assert.IsTrue(_host.StartMatch());
+
+            float wait = 0f;
+            while (wait < 6f && _host.HostSession.State != RoomState.Playing) { wait += Time.unscaledDeltaTime; yield return null; }
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+
+            // Fast-eliminate Host & 5 bots leaving 1 champion to verify clean transition to Results -> Lobby.
+            for (int i = 0; i < 6; i++)
+            {
+                PlayerId pid = _host.HostSession.Slots[i].PlayerId;
+                if (_host.Simulation.Combat.TryGetCombatant(pid, out CombatantState c))
+                {
+                    c.UsedHeartRevive = c.UsedAltarRevive = true;
+                    _host.Simulation.Combat.KillForTest(pid, _host.HostSession.Slots[6].PlayerId);
+                }
+            }
+
+            wait = 0f;
+            while (wait < 2f && _host.HostSession.State != RoomState.Results) { wait += Time.unscaledDeltaTime; yield return null; }
+            Assert.AreEqual(RoomState.Results, _host.HostSession.State);
+            Assert.AreEqual(7, _host.Simulation.Combat.LastRankings.Count);
+            Assert.IsTrue(_host.ReturnToLobby());
+            Assert.AreEqual(RoomState.Lobby, _host.HostSession.State);
+            Assert.AreEqual(0, _host.Simulation.Combat.LastRankings.Count);
+        }
+
+        [UnityTest]
+        public IEnumerator HostQrPayload_ConnectsPasswordRoomClient_AndAll60ProjectileIdsSyncOverUdp()
+        {
+            const ushort port = 17786;
+            const string pass = "BiMatLAN123";
+            _host = CreateRuntime("HostQrProj", out _hostGo);
+            _client = CreateRuntime("ClientQrProj", out _clientGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            Assert.IsTrue(_host.StartHost(hostId, "HostQR", "QrRoom", 7, pass, port, enableBroadcast: false));
+
+            string qrString = RoomQrPayloadCodec.Encode(new RoomQrPayload("127.0.0.1", port, _host.HostSession.RoomId, LanNetworkRuntime.ProtocolVersion, hasPassword: true));
+            StringAssert.DoesNotContain(pass, qrString);
+            RoomQrParseResult parsed = RoomQrPayloadCodec.TryParse(qrString, LanNetworkRuntime.ProtocolVersion);
+            Assert.IsTrue(parsed.Success);
+            Assert.IsTrue(parsed.Payload.HasPassword);
+
+            Assert.IsTrue(LanConnectionEndpoint.TryParse(parsed.Payload.IpAddress, parsed.Payload.Port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "ClientQR", ep, roomId: parsed.Payload.RoomId, passwordPlain: pass));
+            yield return WaitUntilConnected(_client, 5f);
+            Assert.IsTrue(_client.IsConnected, "Client must connect to password-protected Host using QR payload + separate password.");
+
+            // Spawn 60 live projectiles on Host (ID #60 dangerous near Client) and verify ALL 60 exact IDs arrive on Client via chunked UnreliableSequenced!
+            _host.Simulation.Combat.TryGetCombatant(hostId, out var hostC);
+            var expectedIds = new System.Collections.Generic.HashSet<uint>();
+            uint dangerousLastId = 0u;
+            for (int i = 0; i < 60; i++)
+            {
+                uint id = _host.Simulation.Combat.AddTestProjectile(hostC, i == 59 ? 0.5f : i * 0.4f, 0f, 0f, 0f, 0.35f);
+                expectedIds.Add(id);
+                if (i == 59) dangerousLastId = id;
+            }
+
+            _host.PublishHostProjectileBatch();
+            float wait = 0f;
+            while (wait < 2f && _client.ClientSyncedProjectiles.Count < 60)
+            {
+                wait += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.AreEqual(60, _client.ClientSyncedProjectiles.Count, "ALL 60 chunked projectiles must arrive on Client without invisible truncation.");
+            var actualIds = new System.Collections.Generic.HashSet<uint>(_client.ClientSyncedProjectiles.Select(p => p.Id));
+            Assert.IsTrue(expectedIds.SetEquals(actualIds), "Client must receive the exact 60 distinct projectile IDs from Host.");
+            Assert.IsTrue(_client.ClientSyncedProjectiles.Any(p => p.Id == dangerousLastId && Mathf.Abs(p.X - 0.5f) < 0.05f), "Dangerous last projectile ID #60 must be visible at Client.");
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;

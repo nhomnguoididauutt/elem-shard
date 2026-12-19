@@ -6,7 +6,9 @@ using Arena.Core;
 using Arena.Core.Unity;
 using Arena.Developer;
 using Arena.Gameplay;
+using Arena.Presentation;
 using Arena.Session;
+using UnityEngine.SceneManagement;
 using Unity.Netcode;
 using Unity.Netcode.Transports.UTP;
 using UnityEngine;
@@ -42,6 +44,7 @@ namespace Arena.Networking.Unity
             public Transform FacingPivot;
             public string CharacterId;
             public Color BaseColor;
+            public RemotePoseInterpolator Interpolator;
         }
 
         private sealed class ActiveVfxInstance
@@ -92,6 +95,10 @@ namespace Arena.Networking.Unity
         private long _cachedRamMb;
         private int _devCardIndex;
         private float _devCooldownScale = 1f;
+        private string _devSim100kSummary = string.Empty;
+        private Texture2D _hostQrTexture;
+        private string _hostQrEncoded = string.Empty;
+        private string _hostQrCacheKey = string.Empty;
         private LanPermissionStatus _permissionStatus = LanPermissionStatus.Pending;
         private int _androidSdkInt;
 
@@ -223,6 +230,48 @@ namespace Arena.Networking.Unity
                 }
 
                 ApplyCommandLineArgsIfPresent();
+                ApplyPendingMenuLaunchIfPresent();
+            }
+        }
+
+        private void ApplyPendingMenuLaunchIfPresent()
+        {
+            if (_runtime == null || _runtime.Role != LanRuntimeRole.None || PendingSceneLaunch.Mode == PendingArenaLaunchMode.None)
+            {
+                return;
+            }
+
+            PendingArenaLaunchMode mode = PendingSceneLaunch.Mode;
+            string joinIp = PendingSceneLaunch.JoinIp;
+            int joinPort = PendingSceneLaunch.JoinPort;
+            string joinRoomId = PendingSceneLaunch.JoinRoomId;
+            string joinPass = PendingSceneLaunch.JoinPassword;
+            PendingSceneLaunch.Clear();
+
+            string playerName = SaveSettingsService.Current != null && !string.IsNullOrWhiteSpace(SaveSettingsService.Current.PlayerName)
+                ? SaveSettingsService.Current.PlayerName
+                : _displayName;
+            _displayName = playerName;
+
+            if (mode == PendingArenaLaunchMode.SoloWithSixBots)
+            {
+                if (_runtime.StartHost(_localPlayerId, _displayName, "Solo vs 6 Bots", _config.MaxRoomPlayers, string.Empty, (ushort)ParsePortOrDefault(), enableBroadcast: false))
+                {
+                    _runtime.ConfigureBots(6, autoFillEmptySlots: false);
+                    _runtime.StartMatch();
+                }
+            }
+            else if (mode == PendingArenaLaunchMode.HostLanRoom)
+            {
+                _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)ParsePortOrDefault(), enableBroadcast: true);
+                _localLanIp = !string.IsNullOrEmpty(_runtime.HostLanIpAddress) ? _runtime.HostLanIpAddress : _localLanIp;
+            }
+            else if (mode == PendingArenaLaunchMode.JoinLanDirect && !string.IsNullOrEmpty(joinIp))
+            {
+                _ipInput = joinIp;
+                _portInput = joinPort.ToString();
+                _passwordInput = joinPass ?? string.Empty;
+                TryJoinEndpoint(joinIp, joinPort, joinRoomId, requirePasswordPrompt: false);
             }
         }
 
@@ -267,6 +316,12 @@ namespace Arena.Networking.Unity
 
             if (_runtime != null && _runtime.Role != LanRuntimeRole.None)
             {
+                if (_runtime.Role == LanRuntimeRole.Client)
+                {
+                    StepClientRemoteInterpolation(Time.unscaledDeltaTime);
+                    SyncProjectileVisuals(_runtime.ClientSyncedProjectiles);
+                }
+
                 SyncExpOrbVisuals(_runtime.LocalExpOrbs);
                 SyncWorldPropsVisuals();
             }
@@ -291,6 +346,7 @@ namespace Arena.Networking.Unity
             if (_runtimeFloorFallbackMaterial != null) Destroy(_runtimeFloorFallbackMaterial);
             if (_runtimeAvatarFallbackMaterial != null) Destroy(_runtimeAvatarFallbackMaterial);
             if (_runtimeWallFallbackMaterial != null) Destroy(_runtimeWallFallbackMaterial);
+            if (_hostQrTexture != null) Destroy(_hostQrTexture);
         }
 
         private void OnGUI()
@@ -532,12 +588,21 @@ namespace Arena.Networking.Unity
 
             if (GUILayout.Button("LEAVE", _buttonStyle, GUILayout.Height(40f)))
             {
+                AudioManager.Play(SfxGroup.UiClick);
                 ResetAllTouchState();
                 _runtime.StopSession();
                 ClearAvatars();
                 ClearProjectiles();
                 ClearVfx();
                 EnsureDiscoveryStartedIfPermitted();
+            }
+
+            if (GUILayout.Button("MENU", _buttonStyle, GUILayout.Width(68f), GUILayout.Height(40f)))
+            {
+                AudioManager.Play(SfxGroup.UiClick);
+                ResetAllTouchState();
+                _runtime.StopSession();
+                SceneManager.LoadScene("MainMenu");
             }
             GUILayout.EndHorizontal();
 
@@ -554,6 +619,7 @@ namespace Arena.Networking.Unity
                         bool af = _runtime.HostSession != null && _runtime.HostSession.AutoFillEmptySlots;
                         if (GUILayout.Button(af ? "AutoFill: ON" : "AutoFill: OFF", af ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(30f))) _runtime.ToggleAutoFillBots();
                         GUILayout.EndHorizontal();
+                        DrawHostQrPreview();
                     }
                 }
 
@@ -824,6 +890,20 @@ namespace Arena.Networking.Unity
                 _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.AddBot, _localPlayerId, intValue: 1));
             GUILayout.EndHorizontal();
 
+            if (GUILayout.Button("Sim 100k Cards", _buttonStyle, GUILayout.Height(26f)))
+            {
+                var rng = new GameRandom(DateTime.UtcNow.Ticks).GetStream(RandomStream.Cards);
+                var counts = new int[5];
+                float[] rarityWeights = CardDrawEngine.ComputeFinalRarityWeights(_config, 0, 0);
+                for (int i = 0; i < 100000; i++) counts[rng.NextWeightedIndex(rarityWeights)] += 1;
+                _devSim100kSummary = $"C:{counts[0] / 1000f:F1}% U:{counts[1] / 1000f:F1}% R:{counts[2] / 1000f:F1}% E:{counts[3] / 1000f:F1}% L:{counts[4] / 1000f:F1}%";
+            }
+
+            if (!string.IsNullOrEmpty(_devSim100kSummary))
+            {
+                GUILayout.Label(_devSim100kSummary, _smallLabelStyle);
+            }
+
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Kill Self", _buttonStyle, GUILayout.Height(30f)))
                 _runtime.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.KillActor, _localPlayerId));
@@ -861,18 +941,7 @@ namespace Arena.Networking.Unity
             {
                 if (_bossObject == null)
                 {
-                    _bossObject = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                    _bossObject.name = "ArenaBoss";
-                    _bossObject.transform.SetParent(_worldPropsRoot.transform, false);
-                    _bossObject.transform.localScale = new Vector3(2.2f, 2.2f, 2.2f);
-                    Collider col = _bossObject.GetComponent<Collider>();
-                    if (col != null) Destroy(col);
-                    Renderer r = _bossObject.GetComponent<Renderer>();
-                    if (r != null)
-                    {
-                        r.sharedMaterial = ResolveAvatarMaterial();
-                        SetRendererColor(r, BossColor);
-                    }
+                    _bossObject = LowPolyVisualFactory.CreateBossGolem(_worldPropsRoot.transform, ResolveAvatarMaterial(), SetRendererColor);
                 }
 
                 _bossObject.SetActive(true);
@@ -967,6 +1036,63 @@ namespace Arena.Networking.Unity
             {
                 if (_altarPool[i] != null) _altarPool[i].SetActive(false);
             }
+        }
+
+        private void DrawHostQrPreview()
+        {
+            if (_runtime == null || _runtime.HostSession == null) return;
+            string key = $"{_runtime.HostLanIpAddress}|{_runtime.ActiveGamePort}|{_runtime.HostSession.RoomId}|{_runtime.HostSession.HasPassword}";
+            if (!string.Equals(_hostQrCacheKey, key, StringComparison.Ordinal))
+            {
+                _hostQrCacheKey = key;
+                _hostQrEncoded = RoomQrPayloadCodec.Encode(new RoomQrPayload(
+                    _runtime.HostLanIpAddress,
+                    _runtime.ActiveGamePort,
+                    _runtime.HostSession.RoomId,
+                    LanNetworkRuntime.ProtocolVersion,
+                    _runtime.HostSession.HasPassword));
+                try
+                {
+                    bool[,] mat = QrMatrixEncoder.Encode(_hostQrEncoded);
+                    int n = mat.GetLength(0);
+                    int quiet = 2;
+                    int texSize = n + (quiet * 2);
+                    if (_hostQrTexture != null) Destroy(_hostQrTexture);
+                    _hostQrTexture = new Texture2D(texSize, texSize, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point };
+                    var pixels = new Color[texSize * texSize];
+                    for (int i = 0; i < pixels.Length; i++) pixels[i] = Color.white;
+                    for (int r = 0; r < n; r++)
+                    {
+                        for (int c = 0; c < n; c++)
+                        {
+                            if (mat[r, c])
+                            {
+                                pixels[((texSize - 1 - (r + quiet)) * texSize) + (c + quiet)] = Color.black;
+                            }
+                        }
+                    }
+
+                    _hostQrTexture.SetPixels(pixels);
+                    _hostQrTexture.Apply();
+                }
+                catch
+                {
+                    _hostQrTexture = null;
+                }
+            }
+
+            GUILayout.BeginHorizontal();
+            if (_hostQrTexture != null)
+            {
+                Rect qrRect = GUILayoutUtility.GetRect(64f, 64f, GUILayout.Width(64f), GUILayout.Height(64f));
+                GUI.DrawTexture(qrRect, _hostQrTexture);
+            }
+
+            if (GUILayout.Button("Copy QR", _buttonStyle, GUILayout.Height(30f)))
+            {
+                GUIUtility.systemCopyBuffer = _hostQrEncoded;
+            }
+            GUILayout.EndHorizontal();
         }
 
         private void DrawCharacterSelectorRow()
@@ -1296,7 +1422,9 @@ namespace Arena.Networking.Unity
                 SyncedSlotState slot = snapshot.Slots[i];
                 _seenInSnapshot.Add(slot.PlayerId);
                 AvatarView view = GetOrCreateAvatar(slot);
-                view.Root.transform.position = new Vector3(slot.PosX, 0.5f, slot.PosZ);
+                if (view.Interpolator == null) view.Interpolator = new RemotePoseInterpolator();
+                view.Interpolator.SetTarget(slot.PosX, slot.PosZ, snapImmediately: false);
+                view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
 
                 if (view.FacingPivot != null && ((slot.AimX * slot.AimX) + (slot.AimZ * slot.AimZ)) > 0.01f)
                 {
@@ -1326,7 +1454,19 @@ namespace Arena.Networking.Unity
             }
 
             RemoveMissingAvatars();
-            SyncProjectileVisuals(snapshot.Projectiles);
+        }
+
+        private void StepClientRemoteInterpolation(float dt)
+        {
+            foreach (var kv in _avatars)
+            {
+                AvatarView view = kv.Value;
+                if (view.Root != null && view.Interpolator != null)
+                {
+                    view.Interpolator.Step(dt);
+                    view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
+                }
+            }
         }
 
         private void SyncHostAvatarRoster(RoomSnapshotMessage snapshot)
@@ -1458,6 +1598,14 @@ namespace Arena.Networking.Unity
             for (int i = 0; i < events.Count; i++)
             {
                 CombatVisualEvent ev = events[i];
+                switch (ev.Kind)
+                {
+                    case CombatVisualEventKind.MeleeSlash: AudioManager.Play(SfxGroup.BasicMelee, 0.55f); break;
+                    case CombatVisualEventKind.Explosion: AudioManager.Play(SfxGroup.K2Cast, 0.7f); break;
+                    case CombatVisualEventKind.DamageHit: AudioManager.Play(SfxGroup.HitImpact, 0.45f); break;
+                    case CombatVisualEventKind.SkillCast: AudioManager.Play(SfxGroup.K1Cast, 0.65f); break;
+                }
+
                 if (ev.Kind == CombatVisualEventKind.MeleeSlash)
                 {
                     float yaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
@@ -1559,31 +1707,14 @@ namespace Arena.Networking.Unity
             }
 
             var root = new GameObject($"Avatar_{slot.SlotIndex}_{slot.DisplayName}");
+            Material sharedMat = ResolveAvatarMaterial();
+            CharacterDefinition charDef = CharacterCatalog.GetOrDefault(slot.CharacterId, null, out _);
 
-            GameObject body = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            body.name = "Body";
-            body.transform.SetParent(root.transform, false);
-            body.transform.localScale = new Vector3(0.95f, 1.0f, 0.95f);
-            Collider bodyCol = body.GetComponent<Collider>();
-            if (bodyCol != null) Destroy(bodyCol);
-            Renderer bodyRenderer = body.GetComponent<Renderer>();
-            if (bodyRenderer != null) bodyRenderer.sharedMaterial = ResolveAvatarMaterial();
+            LowPolyVisualFactory.CreateCharacterSilhouette(charDef.Id, root.transform, sharedMat, SetRendererColor, out Renderer bodyRenderer);
 
             var facingPivot = new GameObject("FacingPivot");
             facingPivot.transform.SetParent(root.transform, false);
-            GameObject weaponBar = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            weaponBar.name = "FacingIndicator";
-            weaponBar.transform.SetParent(facingPivot.transform, false);
-            weaponBar.transform.localPosition = new Vector3(0f, 0.1f, 0.65f);
-            weaponBar.transform.localScale = new Vector3(0.32f, 0.25f, 0.55f);
-            Collider barCol = weaponBar.GetComponent<Collider>();
-            if (barCol != null) Destroy(barCol);
-            Renderer barRenderer = weaponBar.GetComponent<Renderer>();
-            if (barRenderer != null)
-            {
-                barRenderer.sharedMaterial = ResolveAvatarMaterial();
-                SetRendererColor(barRenderer, new Color(0.96f, 0.98f, 1f, 1f));
-            }
+            LowPolyVisualFactory.CreateWeaponProp(charDef.AttackKind, facingPivot.transform, sharedMat, SetRendererColor);
 
             GameObject selfRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             selfRing.name = "SelfRing";
@@ -1595,7 +1726,9 @@ namespace Arena.Networking.Unity
             Renderer ringRenderer = selfRing.GetComponent<Renderer>();
             if (ringRenderer != null)
             {
-                ringRenderer.sharedMaterial = ResolveAvatarMaterial();
+                ringRenderer.sharedMaterial = sharedMat;
+                ringRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                ringRenderer.receiveShadows = false;
                 SetRendererColor(ringRenderer, SelfHpColor);
             }
 
@@ -1604,8 +1737,10 @@ namespace Arena.Networking.Unity
                 Root = root,
                 BodyRenderer = bodyRenderer,
                 SelfRing = selfRing,
-                FacingPivot = facingPivot.transform
+                FacingPivot = facingPivot.transform,
+                Interpolator = new RemotePoseInterpolator()
             };
+            view.Interpolator.SetTarget(slot.PosX, slot.PosZ, snapImmediately: true);
             ApplyAvatarColor(view, slot.CharacterId);
             _avatars[slot.PlayerId] = view;
             return view;
