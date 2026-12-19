@@ -1093,30 +1093,60 @@ namespace Arena.Networking.Unity
         private void DrawResultsRankingOverlay(float virtualWidth, float virtualHeight)
         {
             IReadOnlyList<MatchRankingEntry> ranks = _runtime.LatestWorldProps.Rankings;
-            float w = Mathf.Clamp(virtualWidth * 0.58f, 420f, 640f);
-            float h = Mathf.Clamp(130f + (ranks.Count * 32f), 220f, 420f);
+            float w = Mathf.Clamp(virtualWidth * 0.62f, 460f, 680f);
+            float h = Mathf.Clamp(180f + (ranks.Count * 34f), 250f, 460f);
             GUILayout.BeginArea(new Rect((virtualWidth - w) * 0.5f, (virtualHeight - h) * 0.45f, w, h), _panelStyle);
             GUILayout.Label("KẾT QUẢ TRẬN ĐẤU", _titleStyle);
+            GUILayout.Space(4f);
             for (int i = 0; i < ranks.Count; i++)
             {
                 MatchRankingEntry r = ranks[i];
-                string bossTag = r.KilledBoss ? " [BOSS]" : string.Empty;
+                string bossTag = r.KilledBoss ? " [HẠ BOSS]" : string.Empty;
                 string tieTag = r.IsSharedRank ? "=" : string.Empty;
-                GUILayout.Label($"#{r.Rank}{tieTag} {r.DisplayName} | K:{r.Kills} | Lv.{r.Level} | DMG:{Mathf.RoundToInt(r.TotalPlayerDamageDealt)}{bossTag}", _labelStyle);
+                string selfTag = r.PlayerId == _localPlayerId ? " (Bạn)" : string.Empty;
+                Color prev = GUI.color;
+                if (r.Rank == 1) GUI.color = new Color(1f, 0.88f, 0.30f, 1f);
+                else if (r.PlayerId == _localPlayerId) GUI.color = new Color(0.55f, 0.96f, 0.78f, 1f);
+                GUILayout.Label($"#{r.Rank}{tieTag} {r.DisplayName}{selfTag}  |  Hạ: {r.Kills}  |  Cấp {r.Level}  |  ST: {Mathf.RoundToInt(r.TotalPlayerDamageDealt)}{bossTag}", _labelStyle);
+                GUI.color = prev;
             }
 
-            GUILayout.Space(8f);
+            GUILayout.FlexibleSpace();
+            Color prevBg = GUI.backgroundColor;
             if (_runtime.Role == LanRuntimeRole.Host)
             {
-                if (GUILayout.Button("PLAY AGAIN -> LOBBY", _selectedButtonStyle, GUILayout.Height(42f)))
+                GUI.backgroundColor = new Color(0.20f, 0.80f, 0.52f, 1f);
+                if (GUILayout.Button("CHƠI LẠI (VỀ PHÒNG CHỜ)", _selectedButtonStyle, GUILayout.Height(42f)))
                 {
+                    GUI.backgroundColor = prevBg;
                     _runtime.ReturnToLobby();
                 }
             }
             else
             {
-                GUILayout.Label("Waiting for Host to return to Lobby...", _smallLabelStyle);
+                GUILayout.Label("Đang chờ chủ phòng mở lại phòng chờ...", _smallLabelStyle);
             }
+
+            GUILayout.Space(6f);
+            GUILayout.BeginHorizontal();
+            GUI.backgroundColor = new Color(0.76f, 0.30f, 0.34f, 1f);
+            if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(36f)))
+            {
+                GUI.backgroundColor = prevBg;
+                LeaveCurrentRoomToLanLobby();
+            }
+
+            GUI.backgroundColor = new Color(0.42f, 0.48f, 0.62f, 1f);
+            if (GUILayout.Button("← MENU CHÍNH", _buttonStyle, GUILayout.Height(36f)))
+            {
+                GUI.backgroundColor = prevBg;
+                ReturnToMainMenu();
+                GUILayout.EndHorizontal();
+                GUILayout.EndArea();
+                return;
+            }
+            GUI.backgroundColor = prevBg;
+            GUILayout.EndHorizontal();
             GUILayout.EndArea();
         }
 
