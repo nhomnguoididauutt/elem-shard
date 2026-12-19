@@ -643,55 +643,59 @@ namespace Arena.Networking.Unity
             GUILayout.Label($"Status: {statusText}", _smallLabelStyle);
             if (!string.IsNullOrEmpty(_uiValidationError))
             {
-                GUILayout.Label($"Error: {_uiValidationError}", _errorStyle);
+                GUILayout.Label($"Lỗi: {_uiValidationError}", _errorStyle);
             }
             else if (_runtime != null && !string.IsNullOrEmpty(_runtime.LastErrorCode))
             {
-                GUILayout.Label($"Error: {_runtime.LastErrorCode}", _errorStyle);
+                GUILayout.Label($"Lỗi: {_runtime.LastErrorCode}", _errorStyle);
             }
 
             GUILayout.Space(6f);
-            DrawLabeledField("Name", ref _displayName, 84f);
-            DrawLabeledField("Room", ref _roomName, 84f);
+            DrawLabeledField("Tên", ref _displayName, 84f);
+            DrawLabeledField("Phòng", ref _roomName, 84f);
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Host IP", _labelStyle, GUILayout.Width(84f));
+            GUILayout.Label("IP Host", _labelStyle, GUILayout.Width(84f));
             _ipInput = GUILayout.TextField(_ipInput, _textFieldStyle, GUILayout.MinWidth(140f), GUILayout.Height(38f));
-            GUILayout.Label("Port", _labelStyle, GUILayout.Width(46f));
+            GUILayout.Label("Cổng", _labelStyle, GUILayout.Width(48f));
             _portInput = GUILayout.TextField(_portInput, _textFieldStyle, GUILayout.Width(82f), GUILayout.Height(38f));
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Pass", _labelStyle, GUILayout.Width(84f));
+            GUILayout.Label("Mật khẩu", _labelStyle, GUILayout.Width(84f));
             _passwordInput = GUILayout.PasswordField(_passwordInput, '*', _textFieldStyle, GUILayout.Height(38f));
             GUILayout.EndHorizontal();
 
             GUILayout.Space(6f);
-            GUILayout.Label("Character (duplicates allowed):", _smallLabelStyle);
+            GUILayout.Label("Chọn nhân vật (được chọn trùng):", _smallLabelStyle);
             DrawCharacterSelectorRow();
 
             GUILayout.Space(8f);
             int parsedPort = ParsePortOrDefault();
 
             GUILayout.BeginHorizontal();
-            if (_runtime != null && GUILayout.Button("HOST ROOM", _buttonStyle, GUILayout.Height(52f)))
+            Color prevLanBg = GUI.backgroundColor;
+            GUI.backgroundColor = new Color(0.20f, 0.78f, 0.52f, 1f);
+            if (_runtime != null && GUILayout.Button("TẠO PHÒNG", _buttonStyle, GUILayout.Height(52f)))
             {
                 _uiValidationError = string.Empty;
                 _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)parsedPort);
                 _localLanIp = !string.IsNullOrEmpty(_runtime.HostLanIpAddress) ? _runtime.HostLanIpAddress : _localLanIp;
             }
 
-            if (_runtime != null && GUILayout.Button("JOIN BY IP", _buttonStyle, GUILayout.Height(52f)))
+            GUI.backgroundColor = new Color(0.24f, 0.62f, 0.92f, 1f);
+            if (_runtime != null && GUILayout.Button("VÀO BẰNG IP", _buttonStyle, GUILayout.Height(52f)))
             {
                 TryJoinEndpoint(_ipInput, parsedPort, _selectedRoomId, requirePasswordPrompt: false);
             }
+            GUI.backgroundColor = prevLanBg;
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
 
             GUILayout.BeginArea(new Rect(rightX, margin, rightWidth, panelHeight), _panelStyle);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Discovered LAN Rooms", _titleStyle);
-            if (GUILayout.Button("Refresh", _buttonStyle, GUILayout.Width(114f), GUILayout.Height(40f)))
+            GUILayout.Label("Danh sách phòng LAN", _titleStyle);
+            if (GUILayout.Button("Làm mới", _buttonStyle, GUILayout.Width(114f), GUILayout.Height(40f)))
             {
                 _localLanIp = LanNetworkAddressHelper.GetPrimaryLanIpv4();
                 _uiValidationError = string.Empty;
@@ -713,8 +717,8 @@ namespace Arena.Networking.Unity
                 for (int i = 0; i < _runtime.RoomRegistry.Rooms.Count; i++)
                 {
                     DiscoveredRoomEntry entry = _runtime.RoomRegistry.Rooms[i];
-                    string lockTag = entry.Info.HasPassword ? " [LOCK]" : string.Empty;
-                    string label = $"{entry.Info.RoomName}{lockTag}  ({entry.Info.CurrentCount}/{entry.Info.MaxPlayers})\n{entry.HostIp}:{entry.Info.GamePort}  -  Tap to Join";
+                    string lockTag = entry.Info.HasPassword ? " [KHÓA]" : string.Empty;
+                    string label = $"{entry.Info.RoomName}{lockTag}  ({entry.Info.CurrentCount}/{entry.Info.MaxPlayers})\n{entry.HostIp}:{entry.Info.GamePort}  -  Chạm để tham gia";
                     if (GUILayout.Button(label, _roomButtonStyle, GUILayout.Height(64f)))
                     {
                         _ipInput = entry.HostIp;
@@ -722,7 +726,7 @@ namespace Arena.Networking.Unity
                         _selectedRoomId = entry.Info.RoomId;
                         if (entry.Info.HasPassword && string.IsNullOrEmpty(_passwordInput))
                         {
-                            _uiValidationError = "Room requires password. Enter Pass and tap JOIN BY IP.";
+                            _uiValidationError = "Phòng có mật khẩu. Nhập Mật khẩu rồi bấm VÀO BẰNG IP.";
                         }
                         else
                         {

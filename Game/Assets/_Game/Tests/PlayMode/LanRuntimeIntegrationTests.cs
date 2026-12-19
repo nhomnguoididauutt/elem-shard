@@ -1011,6 +1011,71 @@ namespace Arena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator LanPasswordWrongThenCorrect_LeaveAndRejoin_NeverLeaksPlaintextPassword()
+        {
+            const ushort port = 7870;
+            const string secretPass = "TinhThachSecret99";
+            const string wrongPass = "SaiMatKhau00";
+            bool passwordLeakedInLog = false;
+            void OnLog(string condition, string stackTrace, LogType type)
+            {
+                if (!string.IsNullOrEmpty(condition) && (condition.Contains(secretPass) || condition.Contains(wrongPass)))
+                {
+                    passwordLeakedInLog = true;
+                }
+            }
+
+            Application.logMessageReceived += OnLog;
+            LanNetworkRuntime host = CreateRuntime("HostPassTest", out GameObject hostGo);
+            LanNetworkRuntime client = CreateRuntime("ClientPassTest", out GameObject clientGo);
+            try
+            {
+                var hostId = PlayerId.NewId();
+                var clientId = PlayerId.NewId();
+                Assert.IsTrue(host.StartHost(hostId, "HostPass", "LockedRoom", 7, secretPass, port, enableBroadcast: false));
+                Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+
+                // 1. Wrong password must be rejected cleanly.
+                string roomId = host.HostSession.RoomId;
+                Assert.IsTrue(client.StartClient(clientId, "ClientPass", ep, roomId: roomId, passwordPlain: wrongPass));
+                float waitReject = 0f;
+                while (waitReject < 3f && string.IsNullOrEmpty(client.LastErrorCode))
+                {
+                    waitReject += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.IsFalse(client.IsConnected, "Wrong password must not connect.");
+                Assert.IsTrue(client.LastErrorCode.Contains("PASSWORD"), $"Expected password error code, got {client.LastErrorCode}");
+                Assert.IsFalse(client.LastStatusMessage.Contains(wrongPass), "Status message must not leak wrong password.");
+
+                // 2. Retry with correct password -> connects cleanly.
+                client.StopSession();
+                yield return new WaitForSecondsRealtime(0.50f);
+                Assert.IsTrue(client.StartClient(clientId, "ClientPass", ep, roomId: roomId, passwordPlain: secretPass));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected, "Correct password must connect.");
+                Assert.AreEqual(2, host.HostSession.Slots.Count);
+                Assert.IsFalse(client.LastStatusMessage.Contains(secretPass), "Status message must not leak secret password.");
+                Assert.IsFalse(host.LastStatusMessage.Contains(secretPass), "Host status must not leak secret password.");
+
+                // 3. Leave room and rejoin cleanly with no duplicate slots.
+                client.StopSession();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(client.StartClient(clientId, "ClientPass", ep, roomId: roomId, passwordPlain: secretPass));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected, "Rejoin after leaving must succeed.");
+                Assert.AreEqual(2, host.HostSession.Slots.Count, "Rejoin must not create duplicate player slots.");
+                Assert.IsFalse(passwordLeakedInLog, "Plaintext password must NEVER appear in Unity logs.");
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+                CleanupRuntime(ref client, ref clientGo);
+                CleanupRuntime(ref host, ref hostGo);
+            }
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;
