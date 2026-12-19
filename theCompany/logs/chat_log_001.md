@@ -40,3 +40,9 @@ Team 1 đã được người dùng nghiệm thu. Đã sửa 3 điểm nhỏ tr�
 **Tóm tắt:** Team 2 NGHIỆM THU THÀNH CÔNG — 4/4 suites, 54/54 EditMode tests PASSED
 
 NGO 3.3.1 + Unity Transport 6.7.0 + AndroidManifest ACCESS_LOCAL_NETWORK verified trên Unity 6000.7.1f1 LTS. 0 cảnh báo CS0618. Regression Module 1 + Module 2: 54/54 passed (Report: Builds\Tests\20261219-161202-961.xml).
+
+---
+**[2026-12-19 17:28] ISTQB Tester (theqa)**
+**Tóm tắt:** Team 2.5 NGHIỆM THU THÀNH CÔNG — 55/55 EditMode, 4/4 PlayMode, APK LAN Test verified
+
+Sửa lỗ hổng EvaluateJoin + ReconnectToken 32 byte, tích hợp LanNetworkRuntime + NgoLanSessionBridge + AndroidLanPermissionHelper, tạo TestArena.unity, 55/55 EditMode PASSED, 4/4 PlayMode UDP thật PASSED, APK Arena_Team2_5_LanTest.apk (107.05 MB) xác minh đủ arm64-v8a và armeabi-v7a libil2cpp.so.

@@ -11,13 +11,20 @@ namespace Arena.Session
         public string DisplayName { get; }
         public string ClientVersion { get; }
         public string PasswordSha256 { get; }
+        public string ReconnectToken { get; }
 
-        public JoinRequest(PlayerId playerId, string displayName, string clientVersion, string passwordSha256)
+        public JoinRequest(
+            PlayerId playerId,
+            string displayName,
+            string clientVersion,
+            string passwordSha256,
+            string reconnectToken = "")
         {
             PlayerId = playerId;
             DisplayName = displayName ?? string.Empty;
             ClientVersion = clientVersion ?? string.Empty;
             PasswordSha256 = passwordSha256 ?? string.Empty;
+            ReconnectToken = reconnectToken ?? string.Empty;
         }
     }
 
@@ -26,23 +33,25 @@ namespace Arena.Session
         public bool Approved { get; }
         public int SlotIndex { get; }
         public bool IsReconnect { get; }
+        public string SessionToken { get; }
         public string ErrorCode { get; }
         public string Message { get; }
 
-        private JoinResult(bool approved, int slotIndex, bool isReconnect, string errorCode, string message)
+        private JoinResult(bool approved, int slotIndex, bool isReconnect, string sessionToken, string errorCode, string message)
         {
             Approved = approved;
             SlotIndex = slotIndex;
             IsReconnect = isReconnect;
+            SessionToken = sessionToken ?? string.Empty;
             ErrorCode = errorCode;
             Message = message;
         }
 
-        public static JoinResult Approve(int slotIndex, bool isReconnect) =>
-            new JoinResult(true, slotIndex, isReconnect, string.Empty, string.Empty);
+        public static JoinResult Approve(int slotIndex, bool isReconnect, string sessionToken) =>
+            new JoinResult(true, slotIndex, isReconnect, sessionToken, string.Empty, string.Empty);
 
         public static JoinResult Reject(SessionErrorCode code, string message) =>
-            new JoinResult(false, -1, false, code.ToCodeString(), message ?? string.Empty);
+            new JoinResult(false, -1, false, string.Empty, code.ToCodeString(), message ?? string.Empty);
     }
 
     public sealed class RoomSession
@@ -156,17 +165,12 @@ namespace Arena.Session
             PlayerSlot existing = FindSlot(request.PlayerId);
             if (existing != null)
             {
-                if (existing.ConnectionState == ConnectionState.ReconnectingBot)
+                if (existing.ConnectionState == ConnectionState.Connected)
                 {
-                    if (_clock.ElapsedSeconds <= existing.ReconnectDeadlineSeconds)
-                    {
-                        existing.ConnectionState = ConnectionState.Connected;
-                        existing.DisconnectWarningRaised = false;
-                        return JoinResult.Approve(existing.SlotIndex, isReconnect: true);
-                    }
-
-                    existing.ConnectionState = ConnectionState.Disconnected;
-                    return JoinResult.Reject(SessionErrorCode.SessionExpired, "Reconnect window expired.");
+                    return JoinResult.Reject(
+                        SessionErrorCode.DuplicateConnection,
+                        "Player is already connected; duplicate join request rejected."
+                    );
                 }
 
                 if (existing.ConnectionState == ConnectionState.Disconnected)
@@ -174,7 +178,24 @@ namespace Arena.Session
                     return JoinResult.Reject(SessionErrorCode.SessionExpired, "Session has already expired.");
                 }
 
-                return JoinResult.Approve(existing.SlotIndex, isReconnect: true);
+                if (_clock.ElapsedSeconds > existing.ReconnectDeadlineSeconds)
+                {
+                    existing.ConnectionState = ConnectionState.Disconnected;
+                    return JoinResult.Reject(SessionErrorCode.SessionExpired, "Reconnect window expired.");
+                }
+
+                if (string.IsNullOrEmpty(request.ReconnectToken) ||
+                    !PasswordHasher.FixedTimeEquals(existing.ReconnectToken, request.ReconnectToken))
+                {
+                    return JoinResult.Reject(
+                        SessionErrorCode.ReconnectTokenInvalid,
+                        "Invalid or missing reconnect token."
+                    );
+                }
+
+                existing.ConnectionState = ConnectionState.Connected;
+                existing.DisconnectWarningRaised = false;
+                return JoinResult.Approve(existing.SlotIndex, isReconnect: true, existing.ReconnectToken);
             }
 
             if (State != RoomState.Lobby)
@@ -190,7 +211,7 @@ namespace Arena.Session
             int nextIndex = AllocateNextSlotIndex();
             var slot = new PlayerSlot(request.PlayerId, request.DisplayName, nextIndex, isHost: false, isBot: false);
             _slots.Add(slot);
-            return JoinResult.Approve(slot.SlotIndex, isReconnect: false);
+            return JoinResult.Approve(slot.SlotIndex, isReconnect: false, slot.ReconnectToken);
         }
 
         public PlayerSlot FindSlot(PlayerId playerId)

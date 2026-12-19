@@ -3,6 +3,7 @@
     "rootNamespace": "Arena.Networking.Unity",
     "references": [
         "Game.Core",
+        "Game.Core.Unity",
         "Game.Session",
         "Game.Networking",
         "Unity.Netcode.Runtime",

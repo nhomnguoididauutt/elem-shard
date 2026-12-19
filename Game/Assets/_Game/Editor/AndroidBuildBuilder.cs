@@ -10,10 +10,28 @@ namespace Arena.Editor
     public static class AndroidBuildBuilder
     {
         private const string MinimalScenePath = "Assets/Scenes/SampleScene.unity";
+        private const string LanTestScenePath = "Assets/_Game/Scenes/TestArena.unity";
         private const string RelativeOutputApk = "../Builds/Android/Development/Arena_Module1_Minimal.apk";
+        private const string RelativeLanTestApk = "../Builds/Android/Development/Arena_Team2_5_LanTest.apk";
 
         [MenuItem("Arena/Build/Build Minimal Android APK")]
         public static void BuildMinimalApk()
+        {
+            BuildApkInternal(MinimalScenePath, RelativeOutputApk);
+        }
+
+        [MenuItem("Arena/Build/Build LAN Test Android APK")]
+        public static void BuildLanTestApk()
+        {
+            if (!File.Exists(LanTestScenePath))
+            {
+                TestArenaSceneBuilder.BuildScene();
+            }
+
+            BuildApkInternal(LanTestScenePath, RelativeLanTestApk);
+        }
+
+        private static void BuildApkInternal(string scenePath, string relativeOutputApk)
         {
             ProjectSettingsConfigurator.ApplyDefaults();
 
@@ -29,7 +47,7 @@ namespace Arena.Editor
                 throw new InvalidOperationException($"Expected ARM64|ARMv7 architectures, got {architectures}.");
             }
 
-            string apkPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeOutputApk));
+            string apkPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", relativeOutputApk));
             string apkDirectory = Path.GetDirectoryName(apkPath);
             if (!string.IsNullOrEmpty(apkDirectory))
             {
@@ -40,7 +58,7 @@ namespace Arena.Editor
 
             var options = new BuildPlayerOptions
             {
-                scenes = new[] { MinimalScenePath },
+                scenes = new[] { scenePath },
                 locationPathName = apkPath,
                 target = BuildTarget.Android,
                 options = BuildOptions.Development
@@ -50,14 +68,14 @@ namespace Arena.Editor
             BuildSummary summary = report.summary;
 
             Debug.Log(
-                $"[AndroidBuildBuilder] Result={summary.result} SizeBytes={summary.totalSize} " +
+                $"[AndroidBuildBuilder] Result={summary.result} Scene={scenePath} SizeBytes={summary.totalSize} " +
                 $"DurationSec={summary.totalTime.TotalSeconds:F2} Errors={summary.totalErrors} " +
                 $"Warnings={summary.totalWarnings} Output={apkPath}"
             );
 
             if (summary.result != BuildResult.Succeeded)
             {
-                throw new InvalidOperationException($"Android minimal build failed: {summary.result} ({summary.totalErrors} errors).");
+                throw new InvalidOperationException($"Android build failed: {summary.result} ({summary.totalErrors} errors).");
             }
         }
     }

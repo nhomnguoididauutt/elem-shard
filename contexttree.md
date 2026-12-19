@@ -25,6 +25,17 @@ Unity hiển thị đồ họa 3D Low Poly theo bước 5. Gameplay diễn ra tr
 
 ### Đồng bộ và phục hồi
 
+**Quyết định cập nhật: máy khách tự mô phỏng để phản hồi ngay; Host giữ trạng thái chuẩn và hiệu chỉnh sai lệch.** Quyết định này bổ sung và được ưu tiên khi các mô tả đồng bộ phía dưới chỉ nói khách nhận trạng thái để hiển thị.
+
+- Mọi máy cài sẵn bản đồ, dữ liệu nhân vật, thẻ bài, kỹ năng và cùng mã mô phỏng gameplay. Khi vào phòng phải kiểm tra tương thích phiên bản dữ liệu và luật chơi.
+- Khách dự đoán chuyển động của nhân vật mình ngay khi nhận input, đồng thời gửi input kèm số thứ tự và tick lên Host. Không đợi phản hồi mạng mới cho nhân vật phản ứng.
+- Khách tự mô phỏng đạn, kỹ năng và hiệu ứng từ dữ liệu cùng sự kiện khởi tạo (ID, tick, vị trí, hướng, tham số cần thiết); không cần gửi vị trí mọi đạn trong từng khung hình. Trạng thái mô phỏng trên khách là dự đoán; Host vẫn kiểm tra va chạm và chốt trúng đòn, HP, EXP, chọn bài, hồi chiêu, tiêu hao K2, hồi sinh và thắng thua.
+- Host gửi snapshot đối chiếu định kỳ kèm tick và số input cuối đã xử lý. Khách lưu input chưa được xác nhận, sửa trạng thái theo Host rồi mô phỏng lại các input còn lại; phần hiển thị làm mượt hiệu chỉnh khi phù hợp. Các nhân vật ở xa được nội suy từ snapshot; mô phỏng ngoại suy nếu có phải giới hạn thời gian.
+- Sự kiện dự đoán có ID để ghép với xác nhận từ Host, tránh sinh đạn, phát hiệu ứng hoặc áp dụng sát thương hai lần. Khi Host từ chối hành động, khách hủy hoặc điều chỉnh phần dự đoán tương ứng. Không tự cấp thẻ, EXP hoặc ghi nhận kết quả trận trước xác nhận.
+- Chỉ gửi input, sự kiện và trạng thái cần đối chiếu/thay đổi; không truyền toàn bộ dữ liệu tĩnh hay toàn bộ thế giới mỗi khung hình. Khi vào trận hoặc reconnect, nhận snapshot đầy đủ để khởi tạo lại mô phỏng.
+- Đây không phải deterministic lockstep: không yêu cầu mọi máy tính ra kết quả giống tuyệt đối mà không hiệu chỉnh. Cần triển khai lớp dự đoán và đối chiếu trong dự án, không mặc định việc chọn NGO/Unity Transport đã tự cung cấp đủ hành vi này.
+- Kiểm thử có độ trễ, mất gói và lệnh bị từ chối: thao tác cục bộ phản hồi ngay, sai lệch được sửa, không nhân đôi đạn/sát thương/tiêu hao K2, reconnect khôi phục đúng trạng thái. Đo tải mô phỏng cả Host và Client trên Galaxy A12.
+
 - Chủ phòng kiểm tra hành động, tính kết quả và giữ trạng thái chuẩn của trận đấu. Dùng Reliable cho sự kiện quan trọng như nhặt đồ, tính điểm và kết thúc trận. Dùng Unreliable cho vị trí, hướng nhìn cập nhật liên tục, bỏ qua dữ liệu cũ và nội suy chuyển động.
 - Nếu chơi thời gian thực, thử xử lý mạng 20 lần/giây và gửi chuyển động 15–20 lần/giây khi có thay đổi, độc lập với FPS. Nếu chơi theo lượt, ưu tiên gửi theo hành động.
 - Thử cảnh báo sau 3 giây không nhận phản hồi. Khi xác định khách mất kết nối, giữ chỗ 30 giây. Thử nối lại với các khoảng chờ 1, 2, 4 và 8 giây trong thời hạn giữ chỗ.
@@ -60,8 +71,10 @@ Các mốc thời gian và hiệu năng trên là mục tiêu thử nghiệm, ch
 ### Luồng xử lý chung
 
 1. Người chơi thao tác trên giao diện. Máy khách gửi yêu cầu qua mạng. Chủ phòng có thể gọi trực tiếp cùng bộ xử lý.
+   Máy khách đồng thời chạy mô phỏng dự đoán theo quyết định đồng bộ ở bước 2; trạng thái dự đoán tách khỏi trạng thái chuẩn được Host xác nhận.
 2. Trên máy chủ, `Session` kiểm tra người gửi và giai đoạn trận. Với hành động trong trận, `Gameplay` kiểm tra luật và tính kết quả.
 3. Phần phụ trách cập nhật trạng thái chuẩn một lần. `Networking` gửi kết quả cho các máy liên quan, rồi `Presentation` cập nhật hiển thị.
+4. Máy khách đối chiếu xác nhận/snapshot từ Host với mô phỏng cục bộ, hiệu chỉnh và mô phỏng lại input chưa được xác nhận khi cần; Presentation làm mượt hiển thị và không quyết định kết quả chuẩn.
 
 **Ví dụ áp dụng cho phòng 2–7 người.** Đặt giới hạn 2 và 7 tại một nơi trong `Session`. Nút bắt đầu đọc kết quả kiểm tra của phòng. Máy chủ kiểm tra lại bằng cùng quy tắc khi nhận lệnh. Tìm phòng tự động, quét QR và nhập IP chỉ khác cách lấy địa chỉ. Cả ba dùng chung quy trình vào phòng, kiểm tra chỗ trống và nhận lại chỗ đã giữ khi nối lại.
 

@@ -1,7 +1,7 @@
 # CÂY TIẾN ĐỘ DỰ ÁN (DYNAMIC PROGRESS TREE) - DO BA KHỞI TẠO & TASKER CẬP NHẬT
 
-Cập nhật lần cuối: 2026-12-19 16:15:00
-Trạng thái tổng quan: [19/53 Tasks Completed - 36%]
+Cập nhật lần cuối: 2026-12-19 17:28:00
+Trạng thái tổng quan: [16/53 Tasks Completed - 30%]
 
 ## Quy Tắc Đồng Bộ Dashboard:
 > `theBA/ba_dashboard.html` là bản xuất tĩnh. Mỗi khi cập nhật `theBA/readmeplan.md` hoặc `theBA/readmetree.md`, bắt buộc chạy lại:
@@ -39,11 +39,11 @@ appandroi/
 │           │   └── [x] Reconnection/ (SlotReservation30s, BotTakeover)
 │           ├── Networking/
 │           │   ├── [x] Networking.asmdef
-│           │   ├── [x] Transport/ (NGO 3.3.1 + UnityTransport 6.7.0 UDP LAN, NgoLanSessionBridge)
-│           │   ├── [/] Discovery/ (UdpLanDiscovery Broadcast 1Hz, IP Entry done | Pending Phase 2: QR Entry)
-│           │   ├── [x] Commands/ (CharacterCommandDto Unreliable [Move/Aim/K1], TriggerK2Rpc Reliable duy nhất, CardRpc)
-│           │   ├── [x] Snapshots/ (WorldSnapshot, FullReconnectSnapshot kèm lastProcessedK2Seq)
-│           │   └── [x] Synchronization/ (NetworkTick20Hz, Interpolation)
+│           │   ├── [x] Transport/ (NGO 3.3.1 + UnityTransport 6.7.0, LanNetworkRuntime, NgoLanSessionBridge, AndroidLanPermissionHelper)
+│           │   ├── [/] Discovery/ (Runtime: UDP Broadcast 1Hz + IP Entry done | Pending Phase 2: QR Entry)
+│           │   ├── [/] Commands/ (Runtime: MoveInput + JoinPayload done | DTO+Guard only chờ Module 4: TriggerK2Rpc, CardRpc)
+│           │   ├── [/] Snapshots/ (Runtime: RoomSnapshot + SessionToken done | Chờ Module 3-5: WorldSnapshot/FullReconnectSnapshot kèm lastProcessedInputSeq & lastProcessedK2Seq)
+│           │   └── [/] Synchronization/ (Runtime: 20Hz NetworkTick + AutoReconnect done | Cần triển khai thêm: Client-Side Prediction, Replay unconfirmed inputs, Reconciliation, Event ID dedupe & Interpolation)
 │           ├── Gameplay/
 │           │   ├── [ ] Gameplay.asmdef
 │           │   ├── [ ] Arena/ (Map80x80, WallCollision, SpawnPoints)
@@ -72,10 +72,10 @@ appandroi/
 │           │   ├── [ ] VFX/ (ObjectPool, 8ElementVFX, HitVFX)
 │           │   └── [ ] Audio/ (10 SFX Groups & SaveSettings)
 │           ├── [ ] Bootstrap/ (Bootstrap.asmdef, AppBootstrapper, SceneFlow)
-│           ├── [ ] Scenes/ (Bootstrap, MainMenu, Lobby, Arena, TestArena)
+│           ├── [/] Scenes/ (Done: TestArena.unity | Pending: Bootstrap, MainMenu, Lobby, Arena)
 │           └── Tests/
-│               ├── [/] EditMode/ (Core, Session, Stats, Combat, EXP, Cards 100k, K2 Idempotency, Revival, Boss, EndOfTick)
-│               ├── [ ] PlayMode/ (LobbyFlow, DualJoystick, Bot6v1, Reconnect30s, DevConsoleHostOnly)
-│               ├── [ ] Integration/ (LAN 2-7 Devices, QR Join, 30 Room Cycles)
+│               ├── [/] EditMode/ (Done: Core, Session, Networking 55/55 | Pending: Stats, Combat, EXP, Cards 100k, K2, Revival, Boss, EndOfTick)
+│               ├── [/] PlayMode/ (Done: LAN Host+Client Integration 4/4 | Pending: LobbyFlow, DualJoystick, Bot6v1, DevConsoleHostOnly)
+│               ├── [/] Integration/ (Done: Localhost UDP Runtime + 30 Cycles | Pending: 2-7 Android Devices thật, QR Join)
 │               └── [ ] Performance/ (Galaxy A12 FPS/RAM, Stress Tests ST-001..ST-015)
-└── [/] Builds/ (Đã build & verify APK tối thiểu IL2CPP ARM64+ARMv7 | Pending: kiểm thử trên thiết bị thật)
+└── [/] Builds/ (Done: Minimal APK 75.68 MB + LAN Test APK 107.05 MB IL2CPP ARM64+ARMv7 | Pending: thiết bị thật & tối ưu Release <100 MB)

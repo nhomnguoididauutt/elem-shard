@@ -1,0 +1,682 @@
+using System;
+using Arena.Core;
+using Arena.Session;
+using Unity.Collections;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
+using UnityEngine;
+
+namespace Arena.Networking.Unity
+{
+    public enum LanRuntimeRole
+    {
+        None = 0,
+        Host = 1,
+        Client = 2
+    }
+
+    public sealed class LanNetworkRuntime : MonoBehaviour
+    {
+        public const string ProtocolVersion = "0.1.0";
+        public const string MoveInputMessageName = "Arena.MoveInput";
+        public const string RoomSnapshotMessageName = "Arena.RoomSnapshot";
+        public const string SessionTokenMessageName = "Arena.SessionToken";
+        private const float BroadcastIntervalSeconds = 1.0f;
+
+        private NetworkManager _networkManager;
+        private UnityTransport _transport;
+        private GameConfig _config;
+        private GameClock _clock;
+        private InMemoryGameLogger _logger;
+        private RoomSession _hostSession;
+        private NgoLanSessionBridge _bridge;
+        private UdpLanDiscoveryService _discoveryService;
+        private LanRoomRegistry _roomRegistry;
+        private LanArenaSimulation _simulation;
+        private LanClientReconnectController _reconnectController;
+        private NetworkTickAccumulator _networkTicks;
+
+        private bool _messagesRegistered;
+        private bool _clientCallbacksAttached;
+        private bool _isManualDisconnect;
+        private double _broadcastElapsed;
+        private ushort _activeGamePort;
+        private uint _localMoveSeq;
+        private float _pendingMoveX;
+        private float _pendingMoveY;
+        private string _lastRoomId = string.Empty;
+        private string _lastPasswordPlain = string.Empty;
+        private LanConnectionEndpoint _lastEndpoint;
+
+        public LanRuntimeRole Role { get; private set; }
+        public PlayerId LocalPlayerId { get; private set; }
+        public string LocalDisplayName { get; private set; } = string.Empty;
+        public int LocalSlotIndex { get; private set; } = -1;
+        public string LastStatusMessage { get; private set; } = "Idle";
+        public string LastErrorCode { get; private set; } = string.Empty;
+        public bool IsConnected => _networkManager != null && _networkManager.IsConnectedClient;
+        public bool IsHostRunning => Role == LanRuntimeRole.Host && _networkManager != null && _networkManager.IsHost;
+        public bool IsReconnecting => _reconnectController != null && _reconnectController.IsReconnecting;
+        public string SavedReconnectToken => _reconnectController != null ? _reconnectController.SavedReconnectToken : string.Empty;
+        public RoomSession HostSession => _hostSession;
+        public LanArenaSimulation Simulation => _simulation;
+        public LanRoomRegistry RoomRegistry => _roomRegistry;
+        public RoomSnapshotMessage LatestSnapshot { get; private set; }
+        public bool HasSnapshot { get; private set; }
+
+        public ulong PingMs
+        {
+            get
+            {
+                if (_transport == null || _networkManager == null || !_networkManager.IsListening || Role == LanRuntimeRole.Host)
+                {
+                    return 0ul;
+                }
+
+                return _transport.GetCurrentRtt(NetworkManager.ServerClientId);
+            }
+        }
+
+        public event Action<RoomSnapshotMessage> SnapshotUpdated;
+
+        public void Initialize(NetworkManager networkManager, UnityTransport transport, GameConfig config = null)
+        {
+            _networkManager = networkManager ?? throw new ArgumentNullException(nameof(networkManager));
+            _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+            _config = config ?? GameConfig.CreateDefault();
+            GameConfigValidator.Validate(_config);
+
+            _logger = new InMemoryGameLogger();
+            _clock = new GameClock(_logger);
+            _roomRegistry = new LanRoomRegistry(_clock);
+            _simulation = new LanArenaSimulation(_config);
+            _reconnectController = new LanClientReconnectController(_clock, _config);
+            _networkTicks = new NetworkTickAccumulator(20f);
+
+            if (_networkManager.NetworkConfig == null)
+            {
+                _networkManager.NetworkConfig = new NetworkConfig();
+            }
+
+            _networkManager.NetworkConfig.NetworkTransport = _transport;
+            _networkManager.NetworkConfig.ConnectionApproval = true;
+            _networkManager.NetworkConfig.EnableSceneManagement = false;
+        }
+
+        public void StartDiscoveryListener(int broadcastPort = UdpLanDiscoveryService.DefaultBroadcastPort)
+        {
+            EnsureInitialized();
+            StopDiscovery();
+            try
+            {
+                _discoveryService = new UdpLanDiscoveryService(broadcastPort);
+                _discoveryService.StartListening();
+                LastStatusMessage = $"Listening LAN broadcast :{broadcastPort}";
+            }
+            catch (Exception ex)
+            {
+                LastStatusMessage = $"Discovery failed: {ex.Message}";
+                StopDiscovery();
+            }
+        }
+
+        public bool StartHost(
+            PlayerId hostId,
+            string hostName,
+            string roomName,
+            int maxPlayers,
+            string passwordPlain = "",
+            ushort gamePort = LanTransportConfigurator.DefaultGamePort,
+            int broadcastPort = UdpLanDiscoveryService.DefaultBroadcastPort,
+            bool enableBroadcast = true)
+        {
+            EnsureInitialized();
+            StopSession();
+
+            Role = LanRuntimeRole.Host;
+            LocalPlayerId = hostId;
+            LocalDisplayName = hostName;
+            LocalSlotIndex = 0;
+            _activeGamePort = gamePort;
+            _lastRoomId = string.Empty;
+            _lastPasswordPlain = passwordPlain ?? string.Empty;
+            _isManualDisconnect = false;
+            LastErrorCode = string.Empty;
+
+            _hostSession = RoomSession.CreateHostRoom(hostId, hostName, roomName, maxPlayers, passwordPlain, ProtocolVersion, _config, _clock);
+            _simulation.Clear();
+            _simulation.EnsureAvatar(hostId, 0);
+
+            _bridge = new NgoLanSessionBridge(_networkManager, _hostSession);
+            _bridge.AttachHostCallbacks();
+            _networkManager.OnClientConnectedCallback += HandleHostClientConnected;
+            _networkManager.OnClientDisconnectCallback += HandleHostClientDisconnected;
+            _clientCallbacksAttached = true;
+
+            LanTransportConfigurator.ConfigureHost(_transport, gamePort);
+            _networkManager.NetworkConfig.NetworkTransport = _transport;
+            _networkManager.NetworkConfig.ConnectionApproval = true;
+            _networkManager.NetworkConfig.EnableSceneManagement = false;
+            _networkManager.NetworkConfig.ConnectionData = JoinPayloadCodec.Encode(
+                new JoinRequestDto(hostId, hostName, ProtocolVersion, string.Empty, string.Empty)
+            );
+
+            bool started = _networkManager.StartHost();
+            if (!started)
+            {
+                LastErrorCode = SessionErrorCode.InvalidRoomConfig.ToCodeString();
+                LastStatusMessage = "StartHost failed";
+                StopSession();
+                return false;
+            }
+
+            RegisterMessageHandlers();
+            if (enableBroadcast)
+            {
+                try
+                {
+                    _discoveryService = new UdpLanDiscoveryService(broadcastPort);
+                    _broadcastElapsed = BroadcastIntervalSeconds;
+                }
+                catch (Exception ex)
+                {
+                    LastStatusMessage = $"Host running (broadcast disabled: {ex.Message})";
+                }
+            }
+
+            PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            LastStatusMessage = $"Hosting '{roomName}' on :{gamePort}";
+            return true;
+        }
+
+        public bool StartClient(
+            PlayerId localId,
+            string displayName,
+            LanConnectionEndpoint endpoint,
+            string roomId = "",
+            string passwordPlain = "",
+            string reconnectToken = "")
+        {
+            EnsureInitialized();
+            if (!_isManualDisconnect && !string.IsNullOrEmpty(reconnectToken))
+            {
+                _reconnectController.SetReconnectToken(reconnectToken);
+            }
+
+            CleanupNetworkForRestart();
+            Role = LanRuntimeRole.Client;
+            LocalPlayerId = localId;
+            LocalDisplayName = displayName;
+            _lastEndpoint = endpoint;
+            _lastRoomId = roomId ?? string.Empty;
+            _lastPasswordPlain = passwordPlain ?? string.Empty;
+            _isManualDisconnect = false;
+            LastErrorCode = string.Empty;
+
+            if (!string.IsNullOrEmpty(reconnectToken))
+            {
+                _reconnectController.SetReconnectToken(reconnectToken);
+            }
+
+            return StartClientInternal();
+        }
+
+        public void SimulateNetworkDisconnect()
+        {
+            if (Role != LanRuntimeRole.Client || _networkManager == null)
+            {
+                return;
+            }
+
+            _isManualDisconnect = false;
+            _reconnectController.BeginReconnect();
+            UnregisterMessageHandlers();
+            if (_networkManager.IsListening)
+            {
+                _networkManager.Shutdown();
+            }
+
+            LastStatusMessage = "Disconnected — auto-reconnecting...";
+        }
+
+        public void SetMoveInput(float moveX, float moveY)
+        {
+            _pendingMoveX = moveX;
+            _pendingMoveY = moveY;
+        }
+
+        public void BroadcastHostSnapshot(bool reliable = true)
+        {
+            if (!IsHostRunning)
+            {
+                return;
+            }
+
+            PublishHostSnapshot(reliable ? NetworkDelivery.ReliableSequenced : NetworkDelivery.UnreliableSequenced);
+        }
+
+        public void StopSession()
+        {
+            _isManualDisconnect = true;
+            _reconnectController?.Cancel();
+            StopDiscovery();
+            UnregisterMessageHandlers();
+            DetachHostCallbacks();
+
+            if (_bridge != null)
+            {
+                _bridge.Dispose();
+                _bridge = null;
+            }
+
+            if (_hostSession != null)
+            {
+                _hostSession.CloseRoom();
+                _hostSession = null;
+            }
+
+            if (_networkManager != null && _networkManager.IsListening)
+            {
+                _networkManager.Shutdown();
+            }
+
+            _simulation?.Clear();
+            Role = LanRuntimeRole.None;
+            LocalSlotIndex = -1;
+            HasSnapshot = false;
+            LastStatusMessage = "Stopped";
+        }
+
+        private bool StartClientInternal()
+        {
+            string passwordHash = string.IsNullOrEmpty(_lastPasswordPlain)
+                ? string.Empty
+                : PasswordHasher.ComputeHash(_lastRoomId, _lastPasswordPlain);
+
+            LanTransportConfigurator.ConfigureClient(_transport, _lastEndpoint);
+            _networkManager.NetworkConfig.NetworkTransport = _transport;
+            _networkManager.NetworkConfig.ConnectionApproval = true;
+            _networkManager.NetworkConfig.EnableSceneManagement = false;
+            _networkManager.NetworkConfig.ConnectionData = JoinPayloadCodec.Encode(
+                new JoinRequestDto(LocalPlayerId, LocalDisplayName, ProtocolVersion, passwordHash, _reconnectController.SavedReconnectToken)
+            );
+
+            AttachClientCallbacks();
+            bool started = _networkManager.StartClient();
+            if (!started)
+            {
+                LastStatusMessage = "StartClient failed";
+                return false;
+            }
+
+            RegisterMessageHandlers();
+            LastStatusMessage = $"Connecting to {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}...";
+            return true;
+        }
+
+        private void Update()
+        {
+            if (_clock == null)
+            {
+                return;
+            }
+
+            float dt = Time.unscaledDeltaTime;
+            if (Role == LanRuntimeRole.Host && _hostSession != null)
+            {
+                _hostSession.Tick(dt);
+                ApplyLocalHostInput();
+                _simulation.Step(dt);
+
+                if (_discoveryService != null)
+                {
+                    _broadcastElapsed += dt;
+                    if (_broadcastElapsed >= BroadcastIntervalSeconds)
+                    {
+                        _broadcastElapsed = 0.0;
+                        try
+                        {
+                            _discoveryService.Broadcast(new RoomBroadcastDto(
+                                _hostSession.RoomId,
+                                _hostSession.RoomName,
+                                _hostSession.Slots.Count,
+                                _hostSession.MaxPlayers,
+                                _hostSession.HasPassword,
+                                _hostSession.State,
+                                _hostSession.ProtocolVersion,
+                                _activeGamePort
+                            ));
+                        }
+                        catch (Exception)
+                        {
+                            StopDiscovery();
+                        }
+                    }
+                }
+
+                if (_networkTicks.ConsumeTicks(dt) > 0)
+                {
+                    PublishHostSnapshot(NetworkDelivery.UnreliableSequenced);
+                }
+            }
+            else if (Role == LanRuntimeRole.Client)
+            {
+                _clock.Advance(dt);
+                if (_discoveryService != null && _discoveryService.IsListening)
+                {
+                    _discoveryService.PollIncoming(_roomRegistry);
+                }
+
+                if (IsConnected && _networkTicks.ConsumeTicks(dt) > 0)
+                {
+                    SendClientMoveInput();
+                }
+
+                bool expired = false;
+                if (!_isManualDisconnect && _reconnectController.ShouldRetryNow(out expired))
+                {
+                    StartClientInternal();
+                }
+                else if (expired)
+                {
+                    LastErrorCode = SessionErrorCode.SessionExpired.ToCodeString();
+                    LastStatusMessage = "Reconnect window (30s) expired";
+                }
+            }
+            else
+            {
+                _clock.Advance(dt);
+                if (_discoveryService != null && _discoveryService.IsListening)
+                {
+                    _discoveryService.PollIncoming(_roomRegistry);
+                }
+            }
+        }
+
+        private void OnDestroy()
+        {
+            StopSession();
+        }
+
+        private void EnsureInitialized()
+        {
+            if (_networkManager == null || _transport == null || _config == null)
+            {
+                throw new InvalidOperationException("LanNetworkRuntime must be initialized before use.");
+            }
+        }
+
+        private void ApplyLocalHostInput()
+        {
+            PlayerSlot hostSlot = _hostSession.FindSlot(LocalPlayerId);
+            if (hostSlot == null)
+            {
+                return;
+            }
+
+            _localMoveSeq += 1u;
+            _simulation.ApplyMovementCommand(hostSlot, new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, 0f, 0f, false, false));
+        }
+
+        private void SendClientMoveInput()
+        {
+            if (_networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            _localMoveSeq += 1u;
+            byte[] payload = MovementInputCodec.Encode(new CharacterCommandDto(_localMoveSeq, _pendingMoveX, _pendingMoveY, 0f, 0f, false, false));
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessage(
+                MoveInputMessageName,
+                NetworkManager.ServerClientId,
+                writer,
+                NetworkDelivery.UnreliableSequenced
+            );
+        }
+
+        private void PublishHostSnapshot(NetworkDelivery delivery)
+        {
+            if (_hostSession == null || _networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            RoomSnapshotMessage snapshot = _simulation.BuildSnapshot(_hostSession);
+            LatestSnapshot = snapshot;
+            HasSnapshot = true;
+            SnapshotUpdated?.Invoke(snapshot);
+
+            if (!_networkManager.IsListening || _networkManager.ConnectedClientsIds.Count <= 1)
+            {
+                return;
+            }
+
+            byte[] payload = RoomSnapshotCodec.Encode(snapshot);
+            using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
+            writer.WriteBytesSafe(payload);
+            _networkManager.CustomMessagingManager.SendNamedMessageToAll(RoomSnapshotMessageName, writer, delivery);
+        }
+
+        private void RegisterMessageHandlers()
+        {
+            if (_messagesRegistered || _networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                return;
+            }
+
+            if (Role == LanRuntimeRole.Host)
+            {
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(MoveInputMessageName, HandleServerMoveInput);
+            }
+            else if (Role == LanRuntimeRole.Client)
+            {
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(SessionTokenMessageName, HandleClientSessionToken);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RoomSnapshotMessageName, HandleClientRoomSnapshot);
+            }
+
+            _messagesRegistered = true;
+        }
+
+        private void UnregisterMessageHandlers()
+        {
+            if (!_messagesRegistered || _networkManager == null || _networkManager.CustomMessagingManager == null)
+            {
+                _messagesRegistered = false;
+                return;
+            }
+
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(MoveInputMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(SessionTokenMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(RoomSnapshotMessageName);
+            _messagesRegistered = false;
+        }
+
+        private void HandleHostClientConnected(ulong clientId)
+        {
+            if (_bridge == null || clientId == NetworkManager.ServerClientId)
+            {
+                return;
+            }
+
+            if (_bridge.TryConsumeApprovedJoin(clientId, out JoinResult joinResult) && _bridge.TryGetPlayerId(clientId, out PlayerId pid))
+            {
+                _simulation.EnsureAvatar(pid, joinResult.SlotIndex);
+                byte[] tokenPayload = SessionTokenCodec.Encode(new SessionTokenMessage(pid, joinResult.SlotIndex, joinResult.SessionToken));
+                using var writer = new FastBufferWriter(tokenPayload.Length + 4, Allocator.Temp);
+                writer.WriteBytesSafe(tokenPayload);
+                _networkManager.CustomMessagingManager.SendNamedMessage(
+                    SessionTokenMessageName,
+                    clientId,
+                    writer,
+                    NetworkDelivery.ReliableSequenced
+                );
+            }
+
+            PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+        }
+
+        private void HandleHostClientDisconnected(ulong clientId)
+        {
+            if (clientId == NetworkManager.ServerClientId)
+            {
+                return;
+            }
+
+            if (_hostSession != null && _hostSession.State != RoomState.Offline)
+            {
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        private void HandleServerMoveInput(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || !_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            byte[] bytes = ReadAllBytes(reader);
+            if (!MovementInputCodec.TryDecode(bytes, out CharacterCommandDto cmd))
+            {
+                return;
+            }
+
+            PlayerSlot slot = _hostSession.FindSlot(pid);
+            if (slot != null && slot.ConnectionState == ConnectionState.Connected)
+            {
+                _simulation.ApplyMovementCommand(slot, cmd);
+            }
+        }
+
+        private void HandleClientSessionToken(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (!SessionTokenCodec.TryDecode(bytes, out SessionTokenMessage tokenMsg))
+            {
+                return;
+            }
+
+            if (tokenMsg.PlayerId == LocalPlayerId)
+            {
+                LocalSlotIndex = tokenMsg.SlotIndex;
+                _reconnectController.SetReconnectToken(tokenMsg.ReconnectToken);
+                _reconnectController.MarkConnected();
+            }
+        }
+
+        private void HandleClientRoomSnapshot(ulong senderClientId, FastBufferReader reader)
+        {
+            byte[] bytes = ReadAllBytes(reader);
+            if (!RoomSnapshotCodec.TryDecode(bytes, out RoomSnapshotMessage snapshot))
+            {
+                return;
+            }
+
+            LatestSnapshot = snapshot;
+            HasSnapshot = true;
+            SnapshotUpdated?.Invoke(snapshot);
+        }
+
+        private void AttachClientCallbacks()
+        {
+            if (_clientCallbacksAttached || _networkManager == null)
+            {
+                return;
+            }
+
+            _networkManager.OnClientConnectedCallback += HandleClientConnected;
+            _networkManager.OnClientDisconnectCallback += HandleClientDisconnected;
+            _clientCallbacksAttached = true;
+        }
+
+        private void DetachHostCallbacks()
+        {
+            if (!_clientCallbacksAttached || _networkManager == null)
+            {
+                _clientCallbacksAttached = false;
+                return;
+            }
+
+            _networkManager.OnClientConnectedCallback -= HandleHostClientConnected;
+            _networkManager.OnClientDisconnectCallback -= HandleHostClientDisconnected;
+            _networkManager.OnClientConnectedCallback -= HandleClientConnected;
+            _networkManager.OnClientDisconnectCallback -= HandleClientDisconnected;
+            _clientCallbacksAttached = false;
+        }
+
+        private void HandleClientConnected(ulong clientId)
+        {
+            if (_networkManager != null && clientId == _networkManager.LocalClientId)
+            {
+                _reconnectController.MarkConnected();
+                LastErrorCode = string.Empty;
+                LastStatusMessage = $"Connected to {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}";
+            }
+        }
+
+        private void HandleClientDisconnected(ulong clientId)
+        {
+            if (_networkManager == null || clientId != _networkManager.LocalClientId)
+            {
+                return;
+            }
+
+            string reason = _networkManager.DisconnectReason ?? string.Empty;
+            if (!string.IsNullOrEmpty(reason))
+            {
+                LastErrorCode = reason;
+            }
+
+            if (_isManualDisconnect || LanClientReconnectController.IsTerminalReason(reason))
+            {
+                _reconnectController.Cancel();
+                LastStatusMessage = string.IsNullOrEmpty(reason) ? "Disconnected" : $"Disconnected: {reason}";
+                return;
+            }
+
+            _reconnectController.BeginReconnect();
+            LastStatusMessage = "Connection lost — reconnecting...";
+        }
+
+        private void CleanupNetworkForRestart()
+        {
+            UnregisterMessageHandlers();
+            DetachHostCallbacks();
+            if (_bridge != null)
+            {
+                _bridge.Dispose();
+                _bridge = null;
+            }
+
+            if (_networkManager != null && _networkManager.IsListening)
+            {
+                _networkManager.Shutdown();
+            }
+        }
+
+        private void StopDiscovery()
+        {
+            if (_discoveryService != null)
+            {
+                _discoveryService.Dispose();
+                _discoveryService = null;
+            }
+        }
+
+        private static byte[] ReadAllBytes(FastBufferReader reader)
+        {
+            int length = reader.Length - reader.Position;
+            if (length <= 0)
+            {
+                return Array.Empty<byte>();
+            }
+
+            byte[] buffer = new byte[length];
+            reader.ReadBytesSafe(ref buffer, length);
+            return buffer;
+        }
+    }
+}

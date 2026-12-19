@@ -62,16 +62,23 @@ namespace Arena.Networking
         public string DisplayName { get; }
         public string ClientVersion { get; }
         public string PasswordSha256 { get; }
+        public string ReconnectToken { get; }
 
-        public JoinRequestDto(PlayerId playerId, string displayName, string clientVersion, string passwordSha256)
+        public JoinRequestDto(
+            PlayerId playerId,
+            string displayName,
+            string clientVersion,
+            string passwordSha256,
+            string reconnectToken = "")
         {
             PlayerId = playerId;
             DisplayName = displayName ?? string.Empty;
             ClientVersion = clientVersion ?? string.Empty;
             PasswordSha256 = passwordSha256 ?? string.Empty;
+            ReconnectToken = reconnectToken ?? string.Empty;
         }
 
-        public JoinRequest ToSessionRequest() => new JoinRequest(PlayerId, DisplayName, ClientVersion, PasswordSha256);
+        public JoinRequest ToSessionRequest() => new JoinRequest(PlayerId, DisplayName, ClientVersion, PasswordSha256, ReconnectToken);
     }
 
     public readonly struct FullMatchSnapshotDto
@@ -107,6 +114,7 @@ namespace Arena.Networking
             writer.Write(dto.DisplayName ?? string.Empty);
             writer.Write(dto.ClientVersion ?? string.Empty);
             writer.Write(dto.PasswordSha256 ?? string.Empty);
+            writer.Write(dto.ReconnectToken ?? string.Empty);
             writer.Flush();
             return stream.ToArray();
         }
@@ -132,7 +140,8 @@ namespace Arena.Networking
                 string displayName = reader.ReadString();
                 string clientVersion = reader.ReadString();
                 string passwordHash = reader.ReadString();
-                dto = new JoinRequestDto(playerId, displayName, clientVersion, passwordHash);
+                string reconnectToken = stream.Position < stream.Length ? reader.ReadString() : string.Empty;
+                dto = new JoinRequestDto(playerId, displayName, clientVersion, passwordHash, reconnectToken);
                 return true;
             }
             catch (EndOfStreamException)

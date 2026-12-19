@@ -104,6 +104,28 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void Security_DuplicateConnectedPlayerAndHostSpoofing_Rejected()
+        {
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "DupGuard", 4, string.Empty, Version, GameConfig.CreateDefault(), new GameClock(new InMemoryGameLogger()));
+
+            JoinResult first = session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty));
+            Assert.IsTrue(first.Approved);
+            Assert.IsNotEmpty(first.SessionToken);
+
+            JoinResult dupClient = session.EvaluateJoin(new JoinRequest(clientId, "P2Clone", Version, string.Empty, first.SessionToken));
+            Assert.IsFalse(dupClient.Approved);
+            Assert.AreEqual("ERR_DUPLICATE_CONNECTION", dupClient.ErrorCode);
+
+            JoinResult spoofHost = session.EvaluateJoin(new JoinRequest(hostId, "FakeHost", Version, string.Empty));
+            Assert.IsFalse(spoofHost.Approved);
+            Assert.AreEqual("ERR_DUPLICATE_CONNECTION", spoofHost.ErrorCode);
+
+            Assert.AreEqual(2, session.Slots.Count);
+        }
+
+        [Test]
         public void DataIntegrity_AutoFillEmptySlots_DoesNotDoubleCountExistingBots()
         {
             var hostId = PlayerId.NewId();

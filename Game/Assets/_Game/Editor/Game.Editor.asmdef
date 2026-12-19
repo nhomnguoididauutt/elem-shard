@@ -3,7 +3,12 @@
     "rootNamespace": "Arena.Editor",
     "references": [
         "Game.Core",
-        "Game.Core.Unity"
+        "Game.Core.Unity",
+        "Game.Session",
+        "Game.Networking",
+        "Game.Networking.Unity",
+        "Unity.Netcode.Runtime",
+        "Unity.Networking.Transport"
     ],
     "includePlatforms": [
         "Editor"

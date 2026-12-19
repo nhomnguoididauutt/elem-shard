@@ -16,7 +16,9 @@ namespace Arena.Session
         InvalidRoomConfig = 11,
         InvalidStateTransition = 12,
         SlotNotFound = 13,
-        UnauthorizedAction = 14
+        UnauthorizedAction = 14,
+        DuplicateConnection = 15,
+        ReconnectTokenInvalid = 16
     }
 
     public static class SessionErrorCodeExtensions
@@ -40,6 +42,8 @@ namespace Arena.Session
                 SessionErrorCode.InvalidStateTransition => "ERR_INVALID_STATE_TRANSITION",
                 SessionErrorCode.SlotNotFound => "ERR_SLOT_NOT_FOUND",
                 SessionErrorCode.UnauthorizedAction => "ERR_UNAUTHORIZED_ACTION",
+                SessionErrorCode.DuplicateConnection => "ERR_DUPLICATE_CONNECTION",
+                SessionErrorCode.ReconnectTokenInvalid => "ERR_RECONNECT_TOKEN_INVALID",
                 _ => "ERR_SESSION_UNKNOWN"
             };
         }

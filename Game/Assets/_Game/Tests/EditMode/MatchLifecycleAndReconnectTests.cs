@@ -79,7 +79,9 @@ namespace Arena.Tests.EditMode
             var hostId = PlayerId.NewId();
             var clientId = PlayerId.NewId();
             var session = RoomSession.CreateHostRoom(hostId, "Host", "Reconnect", 4, string.Empty, Version, GameConfig.CreateDefault(), clock);
-            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty)).Approved);
+            JoinResult initialJoin = session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty));
+            Assert.IsTrue(initialJoin.Approved);
+            Assert.IsNotEmpty(initialJoin.SessionToken);
             Assert.IsTrue(session.SetReady(clientId, true).Success);
             Assert.IsTrue(session.TryStartMatch(hostId).Success);
             for (int i = 0; i < 30; i++)
@@ -109,8 +111,19 @@ namespace Arena.Tests.EditMode
 
                 Assert.IsTrue(slot.DisconnectWarningRaised);
 
-                JoinResult rejoin = session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty));
+                JoinResult missingToken = session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty));
+                Assert.IsFalse(missingToken.Approved);
+                Assert.AreEqual("ERR_RECONNECT_TOKEN_INVALID", missingToken.ErrorCode);
+                Assert.AreEqual(ConnectionState.ReconnectingBot, slot.ConnectionState);
+
+                JoinResult wrongToken = session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty, "wrong-token"));
+                Assert.IsFalse(wrongToken.Approved);
+                Assert.AreEqual("ERR_RECONNECT_TOKEN_INVALID", wrongToken.ErrorCode);
+                Assert.AreEqual(ConnectionState.ReconnectingBot, slot.ConnectionState);
+
+                JoinResult rejoin = session.EvaluateJoin(new JoinRequest(clientId, "P2", Version, string.Empty, initialJoin.SessionToken));
                 Assert.IsTrue(rejoin.Approved);
+                Assert.IsTrue(rejoin.IsReconnect);
                 Assert.AreEqual(slot.SlotIndex, rejoin.SlotIndex);
                 Assert.AreEqual(ConnectionState.Connected, slot.ConnectionState);
                 Assert.AreEqual(2, session.Slots.Count);

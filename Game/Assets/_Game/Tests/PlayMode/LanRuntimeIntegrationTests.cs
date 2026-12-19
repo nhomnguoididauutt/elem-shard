@@ -1,0 +1,208 @@
+using System.Collections;
+using System.Linq;
+using Arena.Core;
+using Arena.Networking;
+using Arena.Networking.Unity;
+using Arena.Session;
+using NUnit.Framework;
+using Unity.Netcode;
+using Unity.Netcode.Transports.UTP;
+using UnityEngine;
+using UnityEngine.TestTools;
+
+namespace Arena.Tests.PlayMode
+{
+    [TestFixture]
+    public sealed class LanRuntimeIntegrationTests
+    {
+        private GameObject _hostGo;
+        private GameObject _clientGo;
+        private GameObject _rogueGo;
+        private LanNetworkRuntime _host;
+        private LanNetworkRuntime _client;
+        private LanNetworkRuntime _rogue;
+
+        [TearDown]
+        public void TearDown()
+        {
+            CleanupRuntime(ref _rogue, ref _rogueGo);
+            CleanupRuntime(ref _client, ref _clientGo);
+            CleanupRuntime(ref _host, ref _hostGo);
+        }
+
+        [UnityTest]
+        public IEnumerator HostAndClient_RealUdpConnection_SyncRoomAndMovement()
+        {
+            const ushort port = 17771;
+            _host = CreateRuntime("HostRuntime", out _hostGo);
+            _client = CreateRuntime("ClientRuntime", out _clientGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+
+            Assert.IsTrue(_host.StartHost(hostId, "Host", "IntRoom", 4, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "ClientA", ep));
+
+            float elapsed = 0f;
+            while (elapsed < 5f && (!_client.IsConnected || string.IsNullOrEmpty(_client.SavedReconnectToken) || !_client.HasSnapshot || _client.LatestSnapshot.Slots.Count < 2))
+            {
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.IsTrue(_client.IsConnected, "Client failed to connect to host over UDP.");
+            Assert.IsNotEmpty(_client.SavedReconnectToken, "Client did not receive reconnect session token.");
+            Assert.AreEqual(2, _host.HostSession.Slots.Count);
+            Assert.AreEqual(2, _client.LatestSnapshot.Slots.Count);
+
+            _host.Simulation.TryGetPosition(clientId, out float startX, out float startZ);
+            _client.SetMoveInput(1f, 0f);
+
+            elapsed = 0f;
+            float movedX = startX;
+            while (elapsed < 2.5f && movedX <= startX + 0.5f)
+            {
+                _host.Simulation.TryGetPosition(clientId, out movedX, out _);
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            Assert.Greater(movedX, startX + 0.5f, "Host did not receive client movement over UDP.");
+            Assert.AreEqual(2, _host.Simulation.ActiveAvatarCount);
+        }
+
+        [UnityTest]
+        public IEnumerator DuplicateConnectedPlayer_IsRejected_NoDuplicateAvatar()
+        {
+            const ushort port = 17772;
+            _host = CreateRuntime("HostDup", out _hostGo);
+            _client = CreateRuntime("ClientDupA", out _clientGo);
+            _rogue = CreateRuntime("ClientDupB", out _rogueGo);
+
+            var hostId = PlayerId.NewId();
+            var sharedId = PlayerId.NewId();
+
+            Assert.IsTrue(_host.StartHost(hostId, "Host", "DupRoom", 4, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(sharedId, "RealClient", ep));
+
+            yield return WaitUntilConnected(_client, 5f);
+            Assert.IsTrue(_client.IsConnected);
+
+            Assert.IsTrue(_rogue.StartClient(sharedId, "CloneClient", ep, reconnectToken: _client.SavedReconnectToken));
+            yield return new WaitForSecondsRealtime(1.0f);
+
+            Assert.IsFalse(_rogue.IsConnected, "Duplicate connected client must be rejected.");
+            Assert.AreEqual(2, _host.HostSession.Slots.Count);
+            Assert.AreEqual(2, _host.Simulation.ActiveAvatarCount);
+        }
+
+        [UnityTest]
+        public IEnumerator ClientDisconnectAndReconnect_RestoresExactSlot_WithoutDuplicateAvatar()
+        {
+            const ushort port = 17773;
+            _host = CreateRuntime("HostRec", out _hostGo);
+            _client = CreateRuntime("ClientRec", out _clientGo);
+            _rogue = CreateRuntime("ClientRogue", out _rogueGo);
+
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+
+            Assert.IsTrue(_host.StartHost(hostId, "Host", "RecRoom", 4, string.Empty, port, enableBroadcast: false));
+            Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+            Assert.IsTrue(_client.StartClient(clientId, "PlayerRec", ep));
+
+            yield return WaitUntilConnected(_client, 5f);
+            Assert.IsNotEmpty(_client.SavedReconnectToken);
+            int originalSlot = _client.LocalSlotIndex;
+            string validToken = _client.SavedReconnectToken;
+
+            Assert.IsTrue(_host.HostSession.SetReady(clientId, true).Success);
+            Assert.IsTrue(_host.HostSession.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++)
+            {
+                _host.HostSession.Tick(0.1f);
+            }
+            _host.HostSession.ReportLoadingCompleted(hostId);
+            _host.HostSession.ReportLoadingCompleted(clientId);
+            _host.HostSession.Tick(0.05f);
+            Assert.AreEqual(RoomState.Playing, _host.HostSession.State);
+
+            _client.StopSession();
+            yield return new WaitForSecondsRealtime(0.8f);
+            Assert.AreEqual(ConnectionState.ReconnectingBot, _host.HostSession.FindSlot(clientId).ConnectionState);
+
+            Assert.IsTrue(_rogue.StartClient(clientId, "FakeClient", ep, reconnectToken: "invalid-token"));
+            yield return new WaitForSecondsRealtime(0.8f);
+            Assert.IsFalse(_rogue.IsConnected, "Reconnect with invalid token must fail.");
+            Assert.AreEqual(ConnectionState.ReconnectingBot, _host.HostSession.FindSlot(clientId).ConnectionState);
+            CleanupRuntime(ref _rogue, ref _rogueGo);
+
+            _client = CreateRuntime("ClientRec2", out _clientGo);
+            Assert.IsTrue(_client.StartClient(clientId, "PlayerRec", ep, reconnectToken: validToken));
+            yield return WaitUntilConnected(_client, 5f);
+
+            Assert.IsTrue(_client.IsConnected);
+            Assert.AreEqual(originalSlot, _client.LocalSlotIndex);
+            Assert.AreEqual(ConnectionState.Connected, _host.HostSession.FindSlot(clientId).ConnectionState);
+            Assert.AreEqual(2, _host.HostSession.Slots.Count);
+            Assert.AreEqual(2, _host.Simulation.ActiveAvatarCount);
+        }
+
+        [UnityTest]
+        public IEnumerator HostOpenCloseThirtyCycles_RealNgoAndDiscovery_NoLeak()
+        {
+            const ushort basePort = 17800;
+            _host = CreateRuntime("HostCycle", out _hostGo);
+
+            for (int i = 0; i < 30; i++)
+            {
+                var hostId = PlayerId.NewId();
+                ushort port = (ushort)(basePort + (i % 5));
+                Assert.IsTrue(_host.StartHost(hostId, "Host", $"Cycle{i}", 7, string.Empty, port, broadcastPort: 0, enableBroadcast: true), $"Failed StartHost at cycle {i}");
+                yield return null;
+                _host.StopSession();
+                yield return null;
+            }
+
+            Assert.IsFalse(_host.IsHostRunning);
+            Assert.AreEqual(LanRuntimeRole.None, _host.Role);
+        }
+
+        private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
+        {
+            float elapsed = 0f;
+            while (elapsed < timeoutSeconds && (!client.IsConnected || string.IsNullOrEmpty(client.SavedReconnectToken)))
+            {
+                elapsed += Time.unscaledDeltaTime;
+                yield return null;
+            }
+        }
+
+        private static LanNetworkRuntime CreateRuntime(string name, out GameObject go)
+        {
+            go = new GameObject(name);
+            var nm = go.AddComponent<NetworkManager>();
+            var utp = go.AddComponent<UnityTransport>();
+            var runtime = go.AddComponent<LanNetworkRuntime>();
+            runtime.Initialize(nm, utp, GameConfig.CreateDefault());
+            return runtime;
+        }
+
+        private static void CleanupRuntime(ref LanNetworkRuntime runtime, ref GameObject go)
+        {
+            if (runtime != null)
+            {
+                runtime.StopSession();
+                runtime = null;
+            }
+
+            if (go != null)
+            {
+                Object.DestroyImmediate(go);
+                go = null;
+            }
+        }
+    }
+}

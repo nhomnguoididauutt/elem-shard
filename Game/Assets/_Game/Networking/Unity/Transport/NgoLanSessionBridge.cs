@@ -11,6 +11,7 @@ namespace Arena.Networking.Unity
         private readonly NetworkManager _networkManager;
         private readonly RoomSession _session;
         private readonly Dictionary<ulong, PlayerId> _clientIdToPlayerId = new Dictionary<ulong, PlayerId>();
+        private readonly Dictionary<ulong, JoinResult> _pendingApprovedJoins = new Dictionary<ulong, JoinResult>();
         private bool _attached;
         private bool _disposed;
 
@@ -46,7 +47,25 @@ namespace Arena.Networking.Unity
             }
 
             _clientIdToPlayerId.Clear();
+            _pendingApprovedJoins.Clear();
             _attached = false;
+        }
+
+        public bool TryGetPlayerId(ulong clientNetworkId, out PlayerId playerId)
+        {
+            return _clientIdToPlayerId.TryGetValue(clientNetworkId, out playerId);
+        }
+
+        public bool TryConsumeApprovedJoin(ulong clientNetworkId, out JoinResult result)
+        {
+            if (_pendingApprovedJoins.TryGetValue(clientNetworkId, out result))
+            {
+                _pendingApprovedJoins.Remove(clientNetworkId);
+                return true;
+            }
+
+            result = default;
+            return false;
         }
 
         public void Shutdown()
@@ -74,22 +93,30 @@ namespace Arena.Networking.Unity
             NetworkManager.ConnectionApprovalRequest request,
             NetworkManager.ConnectionApprovalResponse response)
         {
+            response.CreatePlayerObject = false;
+            response.Pending = false;
+
             if (!JoinPayloadCodec.TryDecode(request.Payload, out JoinRequestDto dto))
             {
                 response.Approved = false;
-                response.CreatePlayerObject = false;
                 response.Reason = SessionErrorCode.InvalidRoomConfig.ToCodeString();
+                return;
+            }
+
+            if (request.ClientNetworkId == NetworkManager.ServerClientId && dto.PlayerId == _session.HostPlayerId)
+            {
+                response.Approved = true;
+                _clientIdToPlayerId[request.ClientNetworkId] = dto.PlayerId;
                 return;
             }
 
             JoinResult result = _session.EvaluateJoin(dto.ToSessionRequest());
             response.Approved = result.Approved;
-            response.CreatePlayerObject = false;
-            response.Pending = false;
 
             if (result.Approved)
             {
                 _clientIdToPlayerId[request.ClientNetworkId] = dto.PlayerId;
+                _pendingApprovedJoins[request.ClientNetworkId] = result;
             }
             else
             {
@@ -105,6 +132,7 @@ namespace Arena.Networking.Unity
             }
 
             _clientIdToPlayerId.Remove(clientNetworkId);
+            _pendingApprovedJoins.Remove(clientNetworkId);
             _session.HandleClientDisconnected(playerId);
         }
     }
