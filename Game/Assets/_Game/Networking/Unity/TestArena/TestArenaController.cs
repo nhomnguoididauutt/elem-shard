@@ -1015,6 +1015,11 @@ namespace Arena.Networking.Unity
             float py = Mathf.Clamp((virtualHeight - panelH) * 0.44f, 56f, Mathf.Max(56f, virtualHeight - panelH - 56f));
             var panelRect = new Rect(px, py, panelW, panelH);
 
+            // Keep world labels and direction indicators from showing through the card text.
+            Color previousTint = GUI.color;
+            GUI.color = new Color(0.085f, 0.13f, 0.17f, 1f);
+            GUI.DrawTexture(panelRect, Texture2D.whiteTexture);
+            GUI.color = previousTint;
             GUI.Box(panelRect, string.Empty, _panelStyle);
 
             float headerY = py + 12f;
