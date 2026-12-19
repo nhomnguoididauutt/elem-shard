@@ -235,6 +235,134 @@ namespace Arena.Presentation
             return root;
         }
 
+        public static Texture2D CreateTiledFloorTexture()
+        {
+            const int size = 128;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
+            {
+                name = "ArenaTiledFloorTex",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+
+            var baseCol = new Color32(59, 68, 84, 255);
+            var groutCol = new Color32(47, 55, 69, 255);
+            var innerCol = new Color32(65, 75, 92, 255);
+            var pixels = new Color32[size * size];
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    bool isGrout = x < 3 || y < 3 || x >= size - 2 || y >= size - 2 || (x >= 63 && x <= 65) || (y >= 63 && y <= 65);
+                    bool isHighlight = !isGrout && ((x % 64) > 8 && (x % 64) < 56 && (y % 64) > 8 && (y % 64) < 56);
+                    pixels[(y * size) + x] = isGrout ? groutCol : (isHighlight ? innerCol : baseCol);
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: false, makeNoLongerReadable: false);
+            return tex;
+        }
+
+        public static GameObject CreateBeveledWall(
+            string name,
+            Vector3 centerPos,
+            float width,
+            float height,
+            float depth,
+            Transform parent,
+            Material wallMat,
+            System.Action<Renderer, Color> applyColor)
+        {
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+            root.transform.position = centerPos;
+
+            GameObject baseBlock = CreateNoCollider(PrimitiveType.Cube, "WallBase", root.transform, wallMat);
+            baseBlock.transform.localPosition = new Vector3(0f, -height * 0.11f, 0f);
+            baseBlock.transform.localScale = new Vector3(width, height * 0.78f, depth);
+            applyColor?.Invoke(baseBlock.GetComponent<Renderer>(), new Color(0.14f, 0.17f, 0.22f, 1f));
+
+            float insetW = Mathf.Max(0.2f, width - 0.24f);
+            float insetD = Mathf.Max(0.2f, depth - 0.24f);
+            GameObject bevelCap = CreateNoCollider(PrimitiveType.Cube, "WallBevelCap", root.transform, wallMat);
+            bevelCap.transform.localPosition = new Vector3(0f, height * 0.38f, 0f);
+            bevelCap.transform.localScale = new Vector3(insetW, height * 0.24f, insetD);
+            applyColor?.Invoke(bevelCap.GetComponent<Renderer>(), new Color(0.22f, 0.26f, 0.34f, 1f));
+
+            return root;
+        }
+
+        public static GameObject CreateExpCrystal(string name, Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+
+            GameObject outer = CreateNoCollider(PrimitiveType.Cube, "CrystalBody", root.transform, mat);
+            outer.transform.localRotation = Quaternion.Euler(45f, 45f, 0f);
+            outer.transform.localScale = new Vector3(0.36f, 0.42f, 0.36f);
+            applyColor?.Invoke(outer.GetComponent<Renderer>(), new Color(0.17f, 0.91f, 0.66f, 1f));
+
+            GameObject core = CreateNoCollider(PrimitiveType.Cube, "CrystalCore", root.transform, mat);
+            core.transform.localPosition = new Vector3(0f, 0.10f, 0f);
+            core.transform.localRotation = Quaternion.Euler(45f, 0f, 45f);
+            core.transform.localScale = new Vector3(0.18f, 0.18f, 0.18f);
+            applyColor?.Invoke(core.GetComponent<Renderer>(), new Color(0.76f, 1.0f, 0.92f, 1f));
+
+            return root;
+        }
+
+        public static GameObject CreateRevivalHeart(string name, Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+
+            var heartMain = new Color(1.0f, 0.24f, 0.47f, 1f);
+            var heartGlow = new Color(1.0f, 0.62f, 0.76f, 1f);
+
+            GameObject lobeL = CreateNoCollider(PrimitiveType.Sphere, "HeartLobeL", root.transform, mat);
+            lobeL.transform.localPosition = new Vector3(-0.14f, 0.04f, 0.10f);
+            lobeL.transform.localScale = new Vector3(0.34f, 0.28f, 0.34f);
+            applyColor?.Invoke(lobeL.GetComponent<Renderer>(), heartMain);
+
+            GameObject lobeR = CreateNoCollider(PrimitiveType.Sphere, "HeartLobeR", root.transform, mat);
+            lobeR.transform.localPosition = new Vector3(0.14f, 0.04f, 0.10f);
+            lobeR.transform.localScale = new Vector3(0.34f, 0.28f, 0.34f);
+            applyColor?.Invoke(lobeR.GetComponent<Renderer>(), heartMain);
+
+            GameObject tip = CreateNoCollider(PrimitiveType.Cube, "HeartTip", root.transform, mat);
+            tip.transform.localPosition = new Vector3(0f, 0.02f, -0.06f);
+            tip.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+            tip.transform.localScale = new Vector3(0.34f, 0.24f, 0.34f);
+            applyColor?.Invoke(tip.GetComponent<Renderer>(), heartGlow);
+
+            return root;
+        }
+
+        public static GameObject CreateRevivalAltar(string name, Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+
+            GameObject ring = CreateNoCollider(PrimitiveType.Cylinder, "AltarRing", root.transform, mat);
+            ring.transform.localScale = new Vector3(1.0f, 0.04f, 1.0f);
+            applyColor?.Invoke(ring.GetComponent<Renderer>(), new Color(0.98f, 0.80f, 0.24f, 1f));
+
+            GameObject pedestal = CreateNoCollider(PrimitiveType.Cylinder, "AltarPedestal", root.transform, mat);
+            pedestal.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            pedestal.transform.localScale = new Vector3(0.68f, 0.08f, 0.68f);
+            applyColor?.Invoke(pedestal.GetComponent<Renderer>(), new Color(0.28f, 0.32f, 0.40f, 1f));
+
+            GameObject core = CreateNoCollider(PrimitiveType.Cube, "AltarCore", root.transform, mat);
+            core.transform.localPosition = new Vector3(0f, 0.16f, 0f);
+            core.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+            core.transform.localScale = new Vector3(0.24f, 0.14f, 0.24f);
+            applyColor?.Invoke(core.GetComponent<Renderer>(), new Color(1.0f, 0.94f, 0.62f, 1f));
+
+            return root;
+        }
+
         private static GameObject CreateNoCollider(PrimitiveType primitive, string name, Transform parent, Material mat)
         {
             GameObject go = GameObject.CreatePrimitive(primitive);

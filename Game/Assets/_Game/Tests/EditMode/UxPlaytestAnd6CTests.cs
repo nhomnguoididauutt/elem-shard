@@ -652,6 +652,49 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void VisualUpgrade_ArenaStep53_TiledFloor_BeveledWall_ExpCrystal_Heart_AndAltar_AreDistinctAndShadowFree()
+        {
+            var root = new GameObject("ArenaStep53TestRoot");
+            Texture2D floorTex = null;
+            try
+            {
+                floorTex = LowPolyVisualFactory.CreateTiledFloorTexture();
+                Assert.IsNotNull(floorTex);
+                Assert.AreEqual(128, floorTex.width);
+                Assert.AreEqual(128, floorTex.height);
+
+                GameObject wall = LowPolyVisualFactory.CreateBeveledWall("Wall_0", Vector3.zero, 4f, 1.5f, 2f, root.transform, null, null);
+                Assert.IsNotNull(wall.transform.Find("WallBase"));
+                Assert.IsNotNull(wall.transform.Find("WallBevelCap"));
+                Assert.AreEqual(0, wall.GetComponentsInChildren<Collider>().Length);
+
+                GameObject crystal = LowPolyVisualFactory.CreateExpCrystal("Exp_0", root.transform, null, null);
+                Assert.IsNotNull(crystal.transform.Find("CrystalBody"));
+                Assert.IsNotNull(crystal.transform.Find("CrystalCore"));
+
+                GameObject heart = LowPolyVisualFactory.CreateRevivalHeart("Heart_0", root.transform, null, null);
+                Assert.IsNotNull(heart.transform.Find("HeartLobeL"));
+                Assert.IsNotNull(heart.transform.Find("HeartLobeR"));
+                Assert.IsNotNull(heart.transform.Find("HeartTip"));
+
+                GameObject altar = LowPolyVisualFactory.CreateRevivalAltar("Altar_0", root.transform, null, null);
+                Assert.IsNotNull(altar.transform.Find("AltarRing"));
+                Assert.IsNotNull(altar.transform.Find("AltarPedestal"));
+                Assert.IsNotNull(altar.transform.Find("AltarCore"));
+
+                foreach (Renderer r in root.GetComponentsInChildren<Renderer>())
+                {
+                    Assert.AreEqual(UnityEngine.Rendering.ShadowCastingMode.Off, r.shadowCastingMode);
+                }
+            }
+            finally
+            {
+                if (floorTex != null) UnityEngine.Object.DestroyImmediate(floorTex);
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
         public void Milestone6C_QrOfflineCamera_OffCenterWithLobbyClutter_LightingVariants_AndMisdecodeSafety()
         {
             var payload = new RoomQrPayload("192.168.1.99", 7777, "lobby-qr-99", "0.1.0", hasPassword: false);

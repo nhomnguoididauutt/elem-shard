@@ -1209,20 +1209,12 @@ namespace Arena.Networking.Unity
                 if (h.IsCollected) continue;
                 while (_heartPool.Count <= activeHearts)
                 {
-                    GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                    sphere.name = $"Heart_{_heartPool.Count}";
-                    sphere.transform.SetParent(_worldPropsRoot.transform, false);
-                    sphere.transform.localScale = new Vector3(0.55f, 0.55f, 0.55f);
-                    Collider col = sphere.GetComponent<Collider>();
-                    if (col != null) Destroy(col);
-                    Renderer r = sphere.GetComponent<Renderer>();
-                    if (r != null)
-                    {
-                        r.sharedMaterial = mat;
-                        SetRendererColor(r, HeartColor);
-                    }
-
-                    _heartPool.Add(sphere);
+                    GameObject heart = LowPolyVisualFactory.CreateRevivalHeart(
+                        $"Heart_{_heartPool.Count}",
+                        _worldPropsRoot.transform,
+                        mat,
+                        SetRendererColor);
+                    _heartPool.Add(heart);
                 }
 
                 GameObject go = _heartPool[activeHearts++];
@@ -1242,25 +1234,18 @@ namespace Arena.Networking.Unity
                 if (!a.IsActive) continue;
                 while (_altarPool.Count <= activeAltars)
                 {
-                    GameObject disc = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
-                    disc.name = $"Altar_{_altarPool.Count}";
-                    disc.transform.SetParent(_worldPropsRoot.transform, false);
-                    Collider col = disc.GetComponent<Collider>();
-                    if (col != null) Destroy(col);
-                    Renderer r = disc.GetComponent<Renderer>();
-                    if (r != null)
-                    {
-                        r.sharedMaterial = mat;
-                        SetRendererColor(r, AltarColor);
-                    }
-
-                    _altarPool.Add(disc);
+                    GameObject altar = LowPolyVisualFactory.CreateRevivalAltar(
+                        $"Altar_{_altarPool.Count}",
+                        _worldPropsRoot.transform,
+                        mat,
+                        SetRendererColor);
+                    _altarPool.Add(altar);
                 }
 
                 GameObject go = _altarPool[activeAltars++];
                 go.SetActive(true);
                 go.transform.position = new Vector3(a.PosX, 0.04f, a.PosZ);
-                go.transform.localScale = new Vector3(a.Radius * 2f, 0.04f, a.Radius * 2f);
+                go.transform.localScale = new Vector3(a.Radius * 2f, 1f, a.Radius * 2f);
             }
 
             for (int i = activeAltars; i < _altarPool.Count; i++)
@@ -2275,7 +2260,19 @@ namespace Arena.Networking.Unity
             Collider floorCol = _floorObject.GetComponent<Collider>();
             if (floorCol != null) Destroy(floorCol);
             Renderer floorRenderer = _floorObject.GetComponent<Renderer>();
-            if (floorRenderer != null) floorRenderer.sharedMaterial = ResolveFloorMaterial();
+            if (floorRenderer != null)
+            {
+                Material floorMat = ResolveFloorMaterial();
+                if (floorMat != null && floorMat.mainTexture == null)
+                {
+                    Texture2D tileTex = LowPolyVisualFactory.CreateTiledFloorTexture();
+                    floorMat.mainTexture = tileTex;
+                    floorMat.mainTextureScale = new Vector2(20f, 20f);
+                }
+                floorRenderer.sharedMaterial = floorMat;
+                floorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                floorRenderer.receiveShadows = false;
+            }
 
             _wallsRoot = new GameObject("ArenaWalls");
             Material wallMat = ResolveWallMaterial();
@@ -2283,16 +2280,16 @@ namespace Arena.Networking.Unity
             for (int i = 0; i < _arenaMap.Walls.Count; i++)
             {
                 ArenaWallRect w = _arenaMap.Walls[i];
-                GameObject cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                cube.name = $"Wall_{i}";
-                cube.transform.SetParent(_wallsRoot.transform, false);
-                cube.transform.position = new Vector3(w.CenterX, w.Height * 0.5f, w.CenterZ);
-                cube.transform.localScale = new Vector3(w.HalfWidth * 2f, w.Height, w.HalfDepth * 2f);
-                Collider col = cube.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-                Renderer r = cube.GetComponent<Renderer>();
-                if (r != null) r.sharedMaterial = wallMat;
-                _wallObjects.Add(cube);
+                GameObject wall = LowPolyVisualFactory.CreateBeveledWall(
+                    $"Wall_{i}",
+                    new Vector3(w.CenterX, w.Height * 0.5f, w.CenterZ),
+                    w.HalfWidth * 2f,
+                    w.Height,
+                    w.HalfDepth * 2f,
+                    _wallsRoot.transform,
+                    wallMat,
+                    SetRendererColor);
+                _wallObjects.Add(wall);
             }
 
             float hw = _arenaMap.HalfWidth;
@@ -2412,20 +2409,11 @@ namespace Arena.Networking.Unity
             int count = orbs != null ? orbs.Count : 0;
             while (_expOrbPool.Count < count)
             {
-                GameObject crystal = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                crystal.name = $"ExpOrb_{_expOrbPool.Count}";
-                crystal.transform.SetParent(_expOrbsRoot.transform, false);
-                crystal.transform.localScale = new Vector3(0.32f, 0.32f, 0.32f);
-                crystal.transform.rotation = Quaternion.Euler(45f, 45f, 0f);
-                Collider col = crystal.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-                Renderer r = crystal.GetComponent<Renderer>();
-                if (r != null)
-                {
-                    r.sharedMaterial = ResolveAvatarMaterial();
-                    SetRendererColor(r, ExpCrystalColor);
-                }
-
+                GameObject crystal = LowPolyVisualFactory.CreateExpCrystal(
+                    $"ExpOrb_{_expOrbPool.Count}",
+                    _expOrbsRoot.transform,
+                    ResolveAvatarMaterial(),
+                    SetRendererColor);
                 _expOrbPool.Add(crystal);
             }
 
