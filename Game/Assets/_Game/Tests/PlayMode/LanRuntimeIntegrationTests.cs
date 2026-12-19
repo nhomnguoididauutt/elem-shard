@@ -1076,6 +1076,121 @@ namespace Arena.Tests.PlayMode
             }
         }
 
+        [UnityTest]
+        public IEnumerator CardOffer_Dismiss_Reroll_SelectCard_UpdatesPendingUpgradesAndK2OverUdp()
+        {
+            const ushort port = 7872;
+            LanNetworkRuntime host = CreateRuntime("HostCardFlow", out GameObject hostGo);
+            LanNetworkRuntime client = CreateRuntime("ClientCardFlow", out GameObject clientGo);
+            try
+            {
+                var hostId = PlayerId.NewId();
+                var clientId = PlayerId.NewId();
+                Assert.IsTrue(host.StartHost(hostId, "HostCF", "CardFlowRoom", 7, string.Empty, port, enableBroadcast: false));
+                Assert.IsTrue(LanConnectionEndpoint.TryParse("127.0.0.1", port, out LanConnectionEndpoint ep));
+                Assert.IsTrue(client.StartClient(clientId, "ClientCF", ep));
+                yield return WaitUntilConnected(client, 5f);
+                Assert.IsTrue(client.IsConnected);
+
+                client.ToggleLocalReady();
+                yield return new WaitForSecondsRealtime(0.25f);
+                Assert.IsTrue(host.StartMatch());
+
+                float waitActive = 0f;
+                while (waitActive < 6f && host.HostSession.State != RoomState.FinalDuel && host.HostSession.State != RoomState.Playing)
+                {
+                    waitActive += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+
+                // Grant Client +1 Level and 1 Reroll charge on Host.
+                Assert.IsTrue(host.Simulation.Combat.TryGetCombatant(clientId, out CombatantState c));
+                c.RerollCharges = 1;
+                host.ExecuteHostDevCommand(new DeveloperCommand(DevCommandKind.LevelUp, clientId));
+
+                float waitUpgrade = 0f;
+                while (waitUpgrade < 3f && (!client.HasSnapshot || client.LatestSnapshot.Slots.First(s => s.PlayerId == clientId).PendingUpgradeCount < 1))
+                {
+                    waitUpgrade += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                SyncedSlotState slotBefore = client.LatestSnapshot.Slots.First(s => s.PlayerId == clientId);
+                Assert.GreaterOrEqual(slotBefore.PendingUpgradeCount, 1, "Client must have at least 1 pending upgrade.");
+                Assert.AreEqual(1, slotBefore.RerollCharges, "Client must have 1 reroll charge.");
+
+                // 1. Open offer -> Dismiss ("Để sau") -> PendingUpgradeCount preserved.
+                client.RequestLocalCardOffer();
+                float waitOffer1 = 0f;
+                while (waitOffer1 < 3f && !client.HasActiveLocalCardOffer)
+                {
+                    waitOffer1 += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.IsTrue(client.HasActiveLocalCardOffer, "Client must receive 3-card offer.");
+                Assert.AreEqual(3, client.ActiveLocalCardOffer.Items.Count);
+                uint firstOfferId = client.ActiveLocalCardOffer.OfferId;
+
+                client.DismissLocalCardOffer();
+                Assert.IsFalse(client.HasActiveLocalCardOffer, "Dismiss must hide card offer locally.");
+
+                // 2. Re-open offer -> Reroll ("Đổi bài") -> new OfferId and RerollCharges decremented to 0.
+                client.RequestLocalCardOffer();
+                float waitOffer2 = 0f;
+                while (waitOffer2 < 3f && !client.HasActiveLocalCardOffer)
+                {
+                    waitOffer2 += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.IsTrue(client.HasActiveLocalCardOffer);
+                uint offerBeforeReroll = client.ActiveLocalCardOffer.OfferId;
+
+                client.SelectLocalCard(offerBeforeReroll, -1, isReroll: true);
+                float waitReroll = 0f;
+                while (waitReroll < 3f && (!client.HasActiveLocalCardOffer || client.ActiveLocalCardOffer.OfferId == offerBeforeReroll))
+                {
+                    waitReroll += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                Assert.IsTrue(client.HasActiveLocalCardOffer, "Reroll must deliver a refreshed 3-card offer.");
+                Assert.AreNotEqual(offerBeforeReroll, client.ActiveLocalCardOffer.OfferId);
+
+                // 3. Select first card (preferring an ActiveK2 card if present so K2 sync is also exercised).
+                SyncedCardOfferMessage currentOffer = client.ActiveLocalCardOffer;
+                int pickIdx = 0;
+                bool pickedK2 = false;
+                for (int i = 0; i < currentOffer.Items.Count; i++)
+                {
+                    CardDefinition def = CardCatalog.GetById(currentOffer.Items[i].CardId);
+                    if (def != null && def.Type == CardType.ActiveK2)
+                    {
+                        pickIdx = i;
+                        pickedK2 = true;
+                        break;
+                    }
+                }
+
+                client.SelectLocalCard(currentOffer.OfferId, pickIdx);
+                float waitPicked = 0f;
+                while (waitPicked < 3f && client.LatestSnapshot.Slots.First(s => s.PlayerId == clientId).PendingUpgradeCount >= slotBefore.PendingUpgradeCount)
+                {
+                    waitPicked += Time.unscaledDeltaTime;
+                    yield return null;
+                }
+                SyncedSlotState slotAfter = client.LatestSnapshot.Slots.First(s => s.PlayerId == clientId);
+                Assert.Less(slotAfter.PendingUpgradeCount, slotBefore.PendingUpgradeCount, "Selecting card must consume pending upgrade.");
+                Assert.AreEqual(0, slotAfter.RerollCharges, "Reroll charge must be consumed.");
+                if (pickedK2)
+                {
+                    Assert.GreaterOrEqual(slotAfter.K2SkillCount, 1, "Picking ActiveK2 card must increment K2SkillCount.");
+                }
+            }
+            finally
+            {
+                CleanupRuntime(ref client, ref clientGo);
+                CleanupRuntime(ref host, ref hostGo);
+            }
+        }
+
         private static IEnumerator WaitUntilConnected(LanNetworkRuntime client, float timeoutSeconds)
         {
             float elapsed = 0f;
