@@ -781,8 +781,11 @@ namespace Arena.Networking.Unity
             }
             GUILayout.EndArea();
 
+            bool inResults = _runtime.HasSnapshot && _runtime.LatestSnapshot.State == RoomState.Results;
             float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 390f);
             float rightHudHeight = inLobby ? Mathf.Min(virtualHeight * 0.48f, 300f) : 88f;
+            if (!inResults)
+            {
             GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, rightHudHeight), _panelStyle);
             GUILayout.BeginHorizontal();
             Color prevRoomBtnBg = GUI.backgroundColor;
@@ -858,6 +861,7 @@ namespace Arena.Networking.Unity
                 }
             }
             GUILayout.EndArea();
+            }
 
             if (inLobby)
             {
@@ -867,10 +871,13 @@ namespace Arena.Networking.Unity
                 GUILayout.EndArea();
             }
 
-            DrawLeftMoveJoystick(virtualWidth, virtualHeight, scale);
-            DrawRightAimJoystick(virtualWidth, virtualHeight, scale);
+            if (!inResults)
+            {
+                DrawLeftMoveJoystick(virtualWidth, virtualHeight, scale);
+                DrawRightAimJoystick(virtualWidth, virtualHeight, scale);
+            }
 
-            if (!inLobby && TryFindLocalSlot(out SyncedSlotState activeSlot))
+            if (!inLobby && !inResults && TryFindLocalSlot(out SyncedSlotState activeSlot))
             {
                 if (snap.State == RoomState.FinalDuel)
                 {
@@ -1109,6 +1116,11 @@ namespace Arena.Networking.Unity
 
         private void DrawResultsRankingOverlay(float virtualWidth, float virtualHeight)
         {
+            Color dimPrev = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, 0.76f);
+            GUI.DrawTexture(new Rect(0f, 0f, virtualWidth, virtualHeight), Texture2D.whiteTexture);
+            GUI.color = dimPrev;
+
             IReadOnlyList<MatchRankingEntry> ranks = _runtime.LatestWorldProps.Rankings;
             float w = Mathf.Clamp(virtualWidth * 0.62f, 460f, 680f);
             float h = Mathf.Clamp(180f + (ranks.Count * 34f), 250f, 460f);
@@ -1412,7 +1424,7 @@ namespace Arena.Networking.Unity
                 GUI.DrawTexture(qrRect, _hostQrTexture);
             }
 
-            if (GUILayout.Button("Copy QR", _buttonStyle, GUILayout.Height(30f)))
+            if (GUILayout.Button("Sao chép QR", _buttonStyle, GUILayout.Height(30f)))
             {
                 GUIUtility.systemCopyBuffer = _hostQrEncoded;
             }
@@ -1455,7 +1467,7 @@ namespace Arena.Networking.Unity
         private void DrawWorldOverlays(float scale)
         {
             Camera cam = Camera.main;
-            if (cam == null || _runtime == null || !_runtime.HasSnapshot)
+            if (cam == null || _runtime == null || !_runtime.HasSnapshot || _runtime.LatestSnapshot.State == RoomState.Results)
             {
                 return;
             }
@@ -1525,7 +1537,7 @@ namespace Arena.Networking.Unity
                 );
             }
 
-            DrawJoystickVisual(center, outerSize, knobSize, _moveVector, _moveTouchId == -1 ? "MOVE" : string.Empty);
+            DrawJoystickVisual(center, outerSize, knobSize, _moveVector, _moveTouchId == -1 ? "DI CHUYỂN" : string.Empty);
         }
 
         private void DrawRightAimJoystick(float virtualWidth, float virtualHeight, float scale)
@@ -1544,7 +1556,7 @@ namespace Arena.Networking.Unity
                 );
             }
 
-            DrawJoystickVisual(center, outerSize, knobSize, _aimVector, _aimTouchId == -1 ? "AIM\n(Tap/Hold)" : string.Empty);
+            DrawJoystickVisual(center, outerSize, knobSize, _aimVector, _aimTouchId == -1 ? "NGẮM\n(Chạm/Giữ)" : string.Empty);
         }
 
         private void DrawJoystickVisual(Vector2 center, float outerSize, float knobSize, Vector2 value, string caption)

@@ -564,7 +564,7 @@ namespace Arena.Networking.Unity
             LatestWorldProps = default;
             PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
             PublishHostWorldProps();
-            LastStatusMessage = $"Returned to Lobby ({HostLanIpAddress}:{_activeGamePort})";
+            LastStatusMessage = $"Đã về phòng chờ ({HostLanIpAddress}:{_activeGamePort})";
             return true;
         }
 
