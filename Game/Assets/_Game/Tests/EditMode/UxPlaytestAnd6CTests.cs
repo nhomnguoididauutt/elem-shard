@@ -1070,6 +1070,58 @@ namespace Arena.Tests.EditMode
             }
         }
 
+        [Test]
+        public void ResultsPhase_LocksSimulationSoAliveBossCannotDamageSurvivor_AndResetsCleanlyOnRematch()
+        {
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Lobby);
+            _combat.AddOrUpdateCombatant(clientId, 1, "Client", "NV04", RoomState.Lobby);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+
+            Assert.IsTrue(_combat.TryGetCombatant(hostId, out CombatantState host));
+            Assert.IsTrue(_combat.TryGetCombatant(clientId, out CombatantState client));
+
+            // Spawn Boss right on top of Client so Boss would normally attack Client on subsequent ticks.
+            Assert.AreEqual(string.Empty, _combat.Boss.TryForceSpawn(_combat.ExpOrbs));
+            CombatantState boss = _combat.Boss.State;
+            Assert.IsNotNull(boss);
+            Assert.IsTrue(_combat.Boss.IsAlive, "Boss must be alive for this regression test.");
+            client.SetPosition(boss.PosX, boss.PosZ);
+            float survivorHpBeforeEnd = client.CurrentHp;
+            Assert.Greater(survivorHpBeforeEnd, 0f);
+
+            // Eliminate Host in FinalDuel so Client is the sole survivor.
+            host.CurrentHp = 0f;
+            host.LifeState = LifeState.Eliminated;
+            EndOfTickOutcome outcome = _combat.EvaluateEndOfTick(RoomState.FinalDuel);
+            Assert.IsTrue(outcome.MatchEnded);
+            Assert.AreEqual(RoomState.Results, outcome.NextRoomState);
+            Assert.IsTrue(_combat.IsMatchLocked, "CombatSystem must lock simulation immediately on Results.");
+            Assert.AreEqual(clientId, _combat.LastRankings[0].PlayerId);
+            Assert.AreEqual(1, _combat.LastRankings[0].Rank);
+
+            // Step simulation for 10 seconds with Boss standing on top of Client: HP and rankings MUST remain immutable.
+            for (int i = 0; i < 200; i++)
+            {
+                _combat.Step(0.05f);
+            }
+
+            Assert.AreEqual(survivorHpBeforeEnd, client.CurrentHp, 0.001f, "Survivor HP must remain immutable after Results lock even with Boss alive.");
+            Assert.AreEqual(LifeState.Alive, client.LifeState, "Survivor must remain Alive after Results lock.");
+            Assert.AreEqual(clientId, _combat.LastRankings[0].PlayerId, "Rank #1 must remain immutable after Results lock.");
+
+            // Rematch reset must unlock simulation, clear Boss/rankings, and restore full HP for both players.
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+            Assert.IsFalse(_combat.IsMatchLocked, "Rematch reset must unlock simulation.");
+            Assert.IsFalse(_combat.Boss.IsAlive, "Rematch reset must clear Boss.");
+            Assert.AreEqual(0, _combat.LastRankings.Count, "Rematch reset must clear previous rankings.");
+            Assert.AreEqual(LifeState.Alive, host.LifeState);
+            Assert.AreEqual(LifeState.Alive, client.LifeState);
+            Assert.Greater(host.CurrentHp, 0f);
+            Assert.Greater(client.CurrentHp, 0f);
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

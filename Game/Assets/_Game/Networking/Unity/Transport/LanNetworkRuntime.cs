@@ -845,6 +845,7 @@ namespace Arena.Networking.Unity
                     }
                     else if (_lastHostState == RoomState.Lobby)
                     {
+                        _simulation.ResetForMatch(spawnExpOrbs: false, participantCount: _hostSession.Slots.Count);
                         HasActiveLocalCardOffer = false;
                         _localExpOrbs.Clear();
                         _localPrivateHearts.Clear();
@@ -872,7 +873,10 @@ namespace Arena.Networking.Unity
                     _simulation.TickBots(_hostSession, dt);
                 }
 
-                _simulation.Step(dt);
+                if (_hostSession.State != RoomState.Results)
+                {
+                    _simulation.Step(dt);
+                }
 
                 if (_hostSession.State == RoomState.Playing || _hostSession.State == RoomState.FinalDuel)
                 {

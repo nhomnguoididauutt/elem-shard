@@ -158,6 +158,7 @@ namespace Arena.Gameplay
         public bool WorldPropsDirty { get; set; }
         public int BossHitsAccepted { get; private set; }
         public float BossTotalDamageAccepted { get; private set; }
+        public bool IsMatchLocked { get; private set; }
 
         public CombatSystem(GameConfig config, ArenaMap map, GameClock clock, GameRandom random, IGameLogger logger)
         {
@@ -233,6 +234,7 @@ namespace Arena.Gameplay
             DevCooldownScale = 1f;
             BossHitsAccepted = 0;
             BossTotalDamageAccepted = 0f;
+            IsMatchLocked = false;
 
             for (int i = 0; i < _combatantKeys.Count; i++)
             {
@@ -276,6 +278,7 @@ namespace Arena.Gameplay
             DevCooldownScale = 1f;
             BossHitsAccepted = 0;
             BossTotalDamageAccepted = 0f;
+            IsMatchLocked = false;
             ExpCollectionEnabled = false;
             ExpOrbsDirty = false;
             WorldPropsDirty = false;
@@ -343,6 +346,7 @@ namespace Arena.Gameplay
 
             if (outcome.MatchEnded)
             {
+                IsMatchLocked = true;
                 _lastRankings.Clear();
                 for (int i = 0; i < outcome.Rankings.Count; i++)
                 {
@@ -531,7 +535,7 @@ namespace Arena.Gameplay
 
         public void Step(float deltaSeconds)
         {
-            if (deltaSeconds <= 0f)
+            if (deltaSeconds <= 0f || IsMatchLocked)
             {
                 return;
             }
