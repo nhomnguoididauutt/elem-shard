@@ -144,6 +144,11 @@ namespace Arena.Networking
                 return default;
             }
 
+            if (_combat.IsMatchLocked || (session.State != RoomState.Playing && session.State != RoomState.FinalDuel))
+            {
+                return default;
+            }
+
             bool anyEliminated = false;
             for (int i = 0; i < expiredPlayers.Count; i++)
             {
@@ -153,7 +158,7 @@ namespace Arena.Networking
                 }
             }
 
-            if (!anyEliminated || (session.State != RoomState.Playing && session.State != RoomState.FinalDuel))
+            if (!anyEliminated)
             {
                 return default;
             }

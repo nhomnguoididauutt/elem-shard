@@ -38,6 +38,7 @@ namespace Arena.Networking.Unity
         public const string PrivateHeartsMessageName = "Arena.PrivateHearts";
         public const string K2ChainSyncMessageName = "Arena.K2ChainSync";
         public const string DevCommandMessageName = "Arena.DevCmd";
+        public const string VoluntaryLeaveMessageName = "Arena.VoluntaryLeave";
         public const string ErrorConnectTimeout = "ERR_CONNECT_TIMEOUT";
         public const string ErrorConnectFailed = "ERR_CONNECT_FAILED";
         public const string ErrorStartClientFailed = "ERR_START_CLIENT_FAILED";
@@ -442,11 +443,6 @@ namespace Arena.Networking.Unity
             }
         }
 
-        public void ResetLocalK2SeqForNewMatch()
-        {
-            _localK2Seq = 0u;
-        }
-
         public uint TriggerLocalK2(uint? explicitSeq = null, float? aimX = null, float? aimZ = null, float targetDistanceRatio = -1f)
         {
             uint seq = explicitSeq.HasValue ? explicitSeq.Value : (++_localK2Seq);
@@ -789,6 +785,23 @@ namespace Arena.Networking.Unity
         {
             _isManualDisconnect = true;
             _reconnectController?.Cancel();
+            if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
+            {
+                try
+                {
+                    using var writer = new FastBufferWriter(4, Allocator.Temp);
+                    writer.WriteValueSafe((byte)1);
+                    _networkManager.CustomMessagingManager.SendNamedMessage(
+                        VoluntaryLeaveMessageName,
+                        NetworkManager.ServerClientId,
+                        writer,
+                        NetworkDelivery.ReliableSequenced
+                    );
+                }
+                catch (Exception)
+                {
+                }
+            }
             StopDiscovery();
             UnregisterMessageHandlers();
             DetachHostCallbacks();
@@ -1289,6 +1302,7 @@ namespace Arena.Networking.Unity
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(RequestCardOfferMessageName, HandleServerRequestCardOffer);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(CardSelectMessageName, HandleServerCardSelect);
                 _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(DevCommandMessageName, HandleServerDevCommand);
+                _networkManager.CustomMessagingManager.RegisterNamedMessageHandler(VoluntaryLeaveMessageName, HandleHostVoluntaryLeave);
             }
             else if (Role == LanRuntimeRole.Client)
             {
@@ -1332,6 +1346,7 @@ namespace Arena.Networking.Unity
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(PrivateHeartsMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(K2ChainSyncMessageName);
             _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(DevCommandMessageName);
+            _networkManager.CustomMessagingManager.UnregisterNamedMessageHandler(VoluntaryLeaveMessageName);
             _messagesRegistered = false;
         }
 
@@ -1364,6 +1379,44 @@ namespace Arena.Networking.Unity
                 PublishHostExpSync(clientId, forceFull: true);
                 PublishHostWorldProps(clientId);
             }
+        }
+
+        private void HandleHostVoluntaryLeave(ulong senderClientId, FastBufferReader reader)
+        {
+            if (_bridge == null || _hostSession == null || senderClientId == NetworkManager.ServerClientId)
+            {
+                return;
+            }
+
+            if (!_bridge.TryGetPlayerId(senderClientId, out PlayerId pid))
+            {
+                return;
+            }
+
+            if (ProcessHostVoluntaryLeave(_hostSession, _simulation, pid))
+            {
+                PublishHostSnapshot(NetworkDelivery.ReliableSequenced);
+            }
+        }
+
+        public static bool ProcessHostVoluntaryLeave(RoomSession session, LanArenaSimulation simulation, PlayerId playerId)
+        {
+            if (session == null || playerId == PlayerId.Empty || playerId == session.HostPlayerId)
+            {
+                return false;
+            }
+
+            if (!session.HandleVoluntaryLeave(playerId))
+            {
+                return false;
+            }
+
+            if (simulation != null)
+            {
+                simulation.HandleExpiredSlots(session, new[] { playerId });
+            }
+
+            return true;
         }
 
         private void HandleHostClientDisconnected(ulong clientId)

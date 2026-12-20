@@ -388,7 +388,7 @@ namespace Arena.Session
             }
 
             PlayerSlot slot = FindSlot(playerId);
-            if (slot == null || slot.IsBot)
+            if (slot == null || slot.IsBot || slot.ConnectionState == ConnectionState.Disconnected)
             {
                 return false;
             }
@@ -414,7 +414,7 @@ namespace Arena.Session
             }
 
             PlayerSlot slot = FindSlot(playerId);
-            if (slot == null || slot.IsBot)
+            if (slot == null || slot.IsBot || slot.ConnectionState == ConnectionState.Disconnected)
             {
                 return;
             }

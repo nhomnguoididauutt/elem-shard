@@ -2226,13 +2226,15 @@ namespace Arena.Tests.EditMode
         {
             var pid = PlayerId.NewId();
             var killerId = PlayerId.NewId();
+            var thirdId = PlayerId.NewId();
             CombatantState actor = _combat.AddOrUpdateCombatant(pid, 0, "Hero", "NV01", RoomState.Playing);
             _combat.AddOrUpdateCombatant(killerId, 1, "Killer", "NV04", RoomState.Playing);
-            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            _combat.AddOrUpdateCombatant(thirdId, 2, "Third", "NV02", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 3);
 
             // Death #1 -> Ghost -> collect 2/5 private hearts -> revive via Altar.
             _combat.KillForTest(pid, killerId);
-            _combat.EvaluateEndOfTick(RoomState.Playing);
+            _combat.Step(0.05f);
             Assert.AreEqual(LifeState.Ghost, actor.LifeState);
             var myHearts = _combat.Revival.Hearts.Where(h => h.OwnerPlayerId == pid).ToList();
             Assert.AreEqual(5, myHearts.Count);
@@ -2250,7 +2252,7 @@ namespace Arena.Tests.EditMode
 
             // Death #2 -> Ghost -> collect remaining 3 hearts -> completes 5/5 Heart revive.
             _combat.KillForTest(pid, killerId);
-            _combat.EvaluateEndOfTick(RoomState.Playing);
+            _combat.Step(0.05f);
             Assert.AreEqual(LifeState.Ghost, actor.LifeState);
             Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[2].HeartId, _clock.ElapsedSeconds, _combat.Cards));
             Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[3].HeartId, _clock.ElapsedSeconds, _combat.Cards));
@@ -2258,15 +2260,16 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(LifeState.Alive, actor.LifeState);
             Assert.IsTrue(actor.UsedHeartRevive);
             Assert.AreEqual(0, actor.HeartsCollected, "Heart revive consumption must reset HeartsCollected to 0.");
+            Assert.AreEqual(0, _combat.Revival.Hearts.Count(h => h.OwnerPlayerId == pid && !h.IsCollected), "No uncollected hearts may remain for HUD after Heart revive is used.");
 
             // Reverse order on new match: Heart revive first, then Altar revive.
-            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 3);
             Assert.IsFalse(actor.UsedHeartRevive);
             Assert.IsFalse(actor.UsedAltarRevive);
             Assert.AreEqual(0, actor.HeartsCollected);
 
             _combat.KillForTest(pid, killerId);
-            _combat.EvaluateEndOfTick(RoomState.Playing);
+            _combat.Step(0.05f);
             var hearts2 = _combat.Revival.Hearts.Where(h => h.OwnerPlayerId == pid).ToList();
             for (int i = 0; i < 5; i++)
             {
@@ -2276,7 +2279,7 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(LifeState.Alive, actor.LifeState);
 
             _combat.KillForTest(pid, killerId);
-            _combat.EvaluateEndOfTick(RoomState.Playing);
+            _combat.Step(0.05f);
             Assert.AreEqual(LifeState.Ghost, actor.LifeState);
             Assert.AreEqual(string.Empty, _combat.Revival.TryCompleteAltarRevive(actor, _clock.ElapsedSeconds, _combat.Cards));
             Assert.IsTrue(actor.UsedAltarRevive);
@@ -2321,6 +2324,12 @@ namespace Arena.Tests.EditMode
                 rt.SyncLocalK2SeqFloor(1u);
                 Assert.AreEqual(1u, rt.LocalK2Seq);
 
+                // K2 before token sync (seq 2 <= Host 5) is rejected without consuming chain.
+                _combat.K2Manager.AddSkill(clientActor.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
+                int chainBefore = clientActor.K2Chain.Entries.Count;
+                Assert.IsFalse(_combat.TriggerK2(clientSlot, clientId, rt.LocalK2Seq + 1u, 1f, 0f, RoomState.Playing, 0.5f).Accepted);
+                Assert.AreEqual(chainBefore, clientActor.K2Chain.Entries.Count);
+
                 // Reconnect sync advances floor to 5; lower value (3) must never lower it.
                 rt.SyncLocalK2SeqFloor(decoded.LastProcessedK2Seq);
                 Assert.AreEqual(5u, rt.LocalK2Seq);
@@ -2328,8 +2337,6 @@ namespace Arena.Tests.EditMode
                 Assert.AreEqual(5u, rt.LocalK2Seq, "SyncLocalK2SeqFloor must never lower seq or open replay.");
 
                 // Old seq (<= 5) rejected by Host without consuming chain.
-                _combat.K2Manager.AddSkill(clientActor.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
-                int chainBefore = clientActor.K2Chain.Entries.Count;
                 K2CastResult replayRes = _combat.TriggerK2(clientSlot, clientId, 5u, 1f, 0f, RoomState.Playing, 0.5f);
                 Assert.IsFalse(replayRes.Accepted);
                 Assert.AreEqual(chainBefore, clientActor.K2Chain.Entries.Count);
@@ -2337,10 +2344,8 @@ namespace Arena.Tests.EditMode
                 // First K2 after reconnect (LocalK2Seq + 1 = 6) is accepted!
                 uint nextSeq = rt.LocalK2Seq + 1u;
                 Assert.IsTrue(_combat.TriggerK2(clientSlot, clientId, nextSeq, 1f, 0f, RoomState.Playing, 0.5f).Accepted);
-
-                // New match reset clears local seq.
-                rt.ResetLocalK2SeqForNewMatch();
-                Assert.AreEqual(0u, rt.LocalK2Seq);
+                rt.SyncLocalK2SeqFloor(nextSeq);
+                Assert.AreEqual(6u, rt.LocalK2Seq, "Seq remains monotonic across rematches.");
             }
             finally
             {
@@ -2422,6 +2427,54 @@ namespace Arena.Tests.EditMode
             Assert.IsTrue(session2.HandleVoluntaryLeave(cAliveId));
             Assert.AreEqual(ConnectionState.Disconnected, session2.FindSlot(cAliveId).ConnectionState);
             Assert.AreEqual(1, expiredEvents, "Voluntary leave mid-match must immediately emit SlotExpired without 30s grace.");
+        }
+
+        [Test]
+        public void HandleExpiredSlots_InResultsAndFinalDuel_AndVoluntaryLeaveProductionHandler()
+        {
+            var hostId = PlayerId.NewId();
+            var c1Id = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "ProdLeaveRoom", 2, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(c1Id, "Client1", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session.SetReady(c1Id, true).Success);
+            Assert.IsTrue(session.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session.Tick(0.1f); }
+            session.ReportLoadingCompleted(hostId);
+            session.ReportLoadingCompleted(c1Id);
+            _clock.Advance(0.05f);
+            session.Tick(0.05f);
+            Assert.IsTrue(session.TransitionToFinalDuel(hostId).Success);
+            Assert.AreEqual(RoomState.FinalDuel, session.State);
+
+            var sim = new LanArenaSimulation(_config, _clock, new GameRandom(123L), _logger);
+            sim.BuildSnapshot(session);
+            sim.Combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+            Assert.IsTrue(sim.Combat.TryGetCombatant(hostId, out CombatantState host));
+            Assert.IsTrue(sim.Combat.TryGetCombatant(c1Id, out CombatantState client));
+
+            // 1. Voluntary leave via production handler in FinalDuel eliminates client once, ends match, and blocks disconnect Bot revival.
+            Assert.IsTrue(LanNetworkRuntime.ProcessHostVoluntaryLeave(session, sim, c1Id));
+            Assert.IsFalse(LanNetworkRuntime.ProcessHostVoluntaryLeave(session, sim, c1Id), "Duplicate voluntary leave must be ignored.");
+            Assert.AreEqual(ConnectionState.Disconnected, session.FindSlot(c1Id).ConnectionState);
+            Assert.AreEqual(LifeState.Eliminated, client.LifeState);
+            Assert.AreEqual(RoomState.Results, session.State);
+            Assert.IsTrue(sim.Combat.IsMatchLocked);
+            Assert.AreEqual(hostId, sim.Combat.LastRankings[0].PlayerId);
+
+            // Subsequent transport disconnect callback must NOT flip voluntary leaver back to ReconnectingBot.
+            session.HandleClientDisconnected(c1Id);
+            Assert.AreEqual(ConnectionState.Disconnected, session.FindSlot(c1Id).ConnectionState);
+
+            // 2. Expiring even the winner in Results must NOT mutate HP, LifeState, or rankings.
+            float winnerHp = host.CurrentHp;
+            sim.HandleExpiredSlots(session, new[] { hostId });
+            Assert.AreEqual(winnerHp, host.CurrentHp, 0.001f);
+            Assert.AreEqual(LifeState.Alive, host.LifeState);
+            Assert.AreEqual(hostId, sim.Combat.LastRankings[0].PlayerId);
+
+            // 3. Host disconnect still closes room.
+            session.HandleClientDisconnected(hostId);
+            Assert.AreEqual(RoomState.Offline, session.State);
         }
 
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
