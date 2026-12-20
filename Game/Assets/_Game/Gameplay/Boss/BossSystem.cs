@@ -7,10 +7,21 @@ namespace Arena.Gameplay
     public sealed class BossSystem
     {
         private const string BossId = "BOSS_CORE_GUARDIAN";
+        private const float BossCollisionRadius = 1.0f;
+        private const float PathReplanIntervalSeconds = 0.45f;
+        private const float TargetDriftReplanThresholdSq = 6.25f;
+        private const float WaypointReachDistanceSq = 0.81f;
 
         private readonly GameConfig _config;
         private readonly ArenaMap _map;
         private readonly DeterministicRng _rng;
+        private readonly ArenaGridPathfinder _pathfinder;
+        private readonly List<(float x, float z)> _waypoints = new List<(float x, float z)>(32);
+        private int _waypointIndex;
+        private float _replanCooldown;
+        private PlayerId _lastPathTargetId;
+        private float _lastPathTargetX;
+        private float _lastPathTargetZ;
         private float _scheduledSpawnSeconds;
         private float _matchElapsedSeconds;
         private bool _rewardGranted;
@@ -21,12 +32,14 @@ namespace Arena.Gameplay
         public bool IsAlive => _hasSpawned && State != null && State.IsAlive;
         public float ScheduledSpawnSeconds => _scheduledSpawnSeconds;
         public bool ExpRefilledByBoss { get; private set; }
+        public int PathReplanCount { get; private set; }
 
         public BossSystem(GameConfig config, ArenaMap map, GameRandom random)
         {
             _config = config ?? throw new ArgumentNullException(nameof(config));
             _map = map ?? throw new ArgumentNullException(nameof(map));
             _rng = (random ?? new GameRandom(1L)).GetStream(RandomStream.Boss);
+            _pathfinder = new ArenaGridPathfinder(_map, BossCollisionRadius + 0.05f);
         }
 
         public void InitializeForMatch()
@@ -43,6 +56,11 @@ namespace Arena.Gameplay
             _rewardGranted = false;
             _matchElapsedSeconds = 0f;
             ExpRefilledByBoss = false;
+            _waypoints.Clear();
+            _waypointIndex = 0;
+            _replanCooldown = 0f;
+            _lastPathTargetId = PlayerId.Empty;
+            PathReplanCount = 0;
         }
 
         public bool Step(
@@ -116,10 +134,60 @@ namespace Arena.Gameplay
 
             if (dist > _config.BossAttackRange * 0.85f && !State.Status.IsMovementBlocked)
             {
-                float nx = dx / dist;
-                float nz = dz / dist;
+                if (_replanCooldown > 0f)
+                {
+                    _replanCooldown = Math.Max(0f, _replanCooldown - dt);
+                }
+
+                float moveDirX = dx / dist;
+                float moveDirZ = dz / dist;
+
+                if (_pathfinder.HasDirectClearPath(State.PosX, State.PosZ, target.PosX, target.PosZ))
+                {
+                    _waypoints.Clear();
+                    _waypointIndex = 0;
+                }
+                else
+                {
+                    float targetDriftX = target.PosX - _lastPathTargetX;
+                    float targetDriftZ = target.PosZ - _lastPathTargetZ;
+                    bool targetMovedSignificantly = ((targetDriftX * targetDriftX) + (targetDriftZ * targetDriftZ)) > TargetDriftReplanThresholdSq;
+                    bool needsReplan = _waypointIndex >= _waypoints.Count ||
+                                       target.PlayerId != _lastPathTargetId ||
+                                       (_replanCooldown <= 0f && targetMovedSignificantly);
+
+                    if (needsReplan && _replanCooldown <= 0f)
+                    {
+                        _replanCooldown = PathReplanIntervalSeconds;
+                        _lastPathTargetId = target.PlayerId;
+                        _lastPathTargetX = target.PosX;
+                        _lastPathTargetZ = target.PosZ;
+                        _waypointIndex = 0;
+                        _pathfinder.TryFindPath(State.PosX, State.PosZ, target.PosX, target.PosZ, _waypoints);
+                        PathReplanCount++;
+                    }
+
+                    while (_waypointIndex < _waypoints.Count)
+                    {
+                        (float wx, float wz) = _waypoints[_waypointIndex];
+                        float wdx = wx - State.PosX;
+                        float wdz = wz - State.PosZ;
+                        if ((wdx * wdx) + (wdz * wdz) <= WaypointReachDistanceSq)
+                        {
+                            _waypointIndex++;
+                        }
+                        else
+                        {
+                            float wDist = MathF.Sqrt((wdx * wdx) + (wdz * wdz));
+                            moveDirX = wdx / wDist;
+                            moveDirZ = wdz / wDist;
+                            break;
+                        }
+                    }
+                }
+
                 float step = _config.BossMoveSpeed * State.Status.MoveSpeedMultiplier * dt;
-                (float px, float pz) = _map.MoveWithSweptCollision(State.PosX, State.PosZ, nx * step, nz * step, 1.0f, ignoreWalls: false);
+                (float px, float pz) = _map.MoveWithSweptCollision(State.PosX, State.PosZ, moveDirX * step, moveDirZ * step, BossCollisionRadius, ignoreWalls: false);
                 State.SetPosition(px, pz);
             }
             else if (State.AttackCooldownRemaining <= 0f)

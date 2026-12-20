@@ -20,7 +20,14 @@ namespace Arena.Editor
         private const string RelativePlaytestMeleeExe = "../Builds/Windows/PlaytestMelee/ArenaPcTest.exe";
         private const string RelativePlaytestVfxExe = "../Builds/Windows/PlaytestVfx/ArenaPcTest.exe";
         private const string RelativePlaytestResultsExe = "../Builds/Windows/PlaytestResults/ArenaPcTest.exe";
+        private const string RelativePlaytestBossNavExe = "../Builds/Windows/PlaytestBossNav/ArenaPcTest.exe";
         private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PlaytestBossNav PC Player (Windows Mono)")]
+        public static void BuildPlaytestBossNavPlayer()
+        {
+            BuildPcPlayerToPath(RelativePlaytestBossNavExe, writeStamp: false);
+        }
 
         [MenuItem("Arena/Test/Build PlaytestResults PC Player (Windows Mono)")]
         public static void BuildPlaytestResultsPlayer()

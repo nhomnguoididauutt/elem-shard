@@ -1122,6 +1122,64 @@ namespace Arena.Tests.EditMode
             Assert.Greater(client.CurrentHp, 0f);
         }
 
+        [Test]
+        public void BossNavigation_NavigatesAroundStraightLAndUWalls_WithoutClippingOrPerTickReplan()
+        {
+            void AssertBossReachesTarget(string label, float bossStartX, float bossStartZ, float targetX, float targetZ, bool expectOpenLane)
+            {
+                var bossSys = new BossSystem(_config, _map, _random);
+                bossSys.InitializeForMatch();
+                Assert.AreEqual(string.Empty, bossSys.TryForceSpawn(_combat.ExpOrbs, participantCount: 2));
+                CombatantState boss = bossSys.State;
+                boss.SetPosition(bossStartX, bossStartZ);
+
+                var targetId = PlayerId.NewId();
+                var targetDef = CharacterCatalog.GetOrDefault("NV01", null, out _);
+                var target = new CombatantState(new Arena.Core.EntityId(101u), targetId, 0, "Target", targetDef, targetX, targetZ, isBoss: false);
+                target.CurrentHp = 10000f;
+                var players = new List<CombatantState> { target };
+
+                bool reachedAttackRange = false;
+                const int maxTicks = 400; // 20s at 0.05s/tick
+                for (int t = 0; t < maxTicks; t++)
+                {
+                    bossSys.Step(0.05f, _combat.ExpOrbs, players, _clock, null, participantCount: 2);
+                    Assert.IsFalse(_map.OverlapsAnyWall(boss.PosX, boss.PosZ, 0.95f),
+                        $"{label}: Boss clipped into wall at ({boss.PosX:F2}, {boss.PosZ:F2}) on tick {t}.");
+
+                    float dx = target.PosX - boss.PosX;
+                    float dz = target.PosZ - boss.PosZ;
+                    if (MathF.Sqrt((dx * dx) + (dz * dz)) <= _config.BossAttackRange)
+                    {
+                        reachedAttackRange = true;
+                        break;
+                    }
+                }
+
+                Assert.IsTrue(reachedAttackRange,
+                    $"{label}: Boss failed to reach target ({targetX},{targetZ}) from ({bossStartX},{bossStartZ}); ended at ({boss.PosX:F2},{boss.PosZ:F2}).");
+
+                if (expectOpenLane)
+                {
+                    Assert.AreEqual(0, bossSys.PathReplanCount, $"{label}: Open lane should not trigger A* pathfinding.");
+                }
+                else
+                {
+                    Assert.Greater(bossSys.PathReplanCount, 0, $"{label}: Blocked lane must trigger obstacle pathfinding.");
+                    Assert.LessOrEqual(bossSys.PathReplanCount, 12, $"{label}: Pathfinding must be throttled, not recomputed every tick.");
+                }
+            }
+
+            // 1. Open-lane control: straight unobstructed path inside central arena (clear of z=10 wall).
+            AssertBossReachesTarget("OpenLane", 0f, 0f, 0f, 7f, expectOpenLane: true);
+            // 2. Straight flank wall (32,-5)-(32,9).
+            AssertBossReachesTarget("StraightWall", 26f, 2f, 36f, 2f, expectOpenLane: false);
+            // 3. L-wall (9,13)-(20,13)-(20,6) — exact DSH observation case.
+            AssertBossReachesTarget("LWall", 0f, 0f, 25f, 10f, expectOpenLane: false);
+            // 4. U-wall (22,21)-(22,28)-(32,28)-(32,21) — target inside U pocket, Boss outside top.
+            AssertBossReachesTarget("UWall", 27f, 34f, 27f, 24f, expectOpenLane: false);
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)
