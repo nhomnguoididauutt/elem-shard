@@ -134,7 +134,7 @@ namespace Arena.Networking
                 return K2CastResult.Reject(dto.K2CommandSeq, GameplayErrorCode.ActionForbiddenInState);
             }
 
-            return _combat.TriggerK2(slot, slot.PlayerId, dto.K2CommandSeq, dto.AimX, dto.AimY, roomState);
+            return _combat.TriggerK2(slot, slot.PlayerId, dto.K2CommandSeq, dto.AimX, dto.AimY, roomState, dto.TargetDistanceRatio);
         }
 
         public void Step(float deltaSeconds)

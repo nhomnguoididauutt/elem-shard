@@ -489,6 +489,7 @@ namespace Arena.Networking
             writer.Write(dto.K2CommandSeq);
             writer.Write(dto.AimX);
             writer.Write(dto.AimY);
+            writer.Write(dto.TargetDistanceRatio);
             writer.Flush();
             return stream.ToArray();
         }
@@ -502,7 +503,11 @@ namespace Arena.Networking
             {
                 using var stream = new MemoryStream(payload, writable: false);
                 using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
-                dto = new K2CastDto(reader.ReadUInt32(), reader.ReadSingle(), reader.ReadSingle());
+                uint seq = reader.ReadUInt32();
+                float aimX = reader.ReadSingle();
+                float aimY = reader.ReadSingle();
+                float distRatio = payload.Length >= 16 ? reader.ReadSingle() : -1f;
+                dto = new K2CastDto(seq, aimX, aimY, distRatio);
                 return true;
             }
             catch (EndOfStreamException) { return false; }

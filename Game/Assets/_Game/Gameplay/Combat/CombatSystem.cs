@@ -488,7 +488,7 @@ namespace Arena.Gameplay
             return CombatCommandResult.Ok(triggeredAttack, triggeredK1);
         }
 
-        public K2CastResult TriggerK2(PlayerSlot slot, PlayerId playerId, uint k2CommandSeq, float aimX, float aimY, RoomState roomState)
+        public K2CastResult TriggerK2(PlayerSlot slot, PlayerId playerId, uint k2CommandSeq, float aimX, float aimY, RoomState roomState, float targetDistanceRatio = -1f)
         {
             if (roomState != RoomState.Playing && roomState != RoomState.FinalDuel)
             {
@@ -505,6 +505,16 @@ namespace Arena.Gameplay
                 actor.SetAim(aimX, aimY);
             }
 
+            int primarySkillIndex = actor.K2Chain.Entries.Count - 1;
+            for (int i = actor.K2Chain.Entries.Count - 1; i >= 0; i--)
+            {
+                if (actor.K2Chain.Entries[i].IsPlayerChosen)
+                {
+                    primarySkillIndex = i;
+                    break;
+                }
+            }
+
             K2CastResult result = _cards.K2Manager.TryTriggerCast(slot, actor, k2CommandSeq);
             if (!result.Accepted)
             {
@@ -518,7 +528,7 @@ namespace Arena.Gameplay
             float skillPower = actor.Stats.Get(StatId.SkillDamage);
             for (int i = 0; i < result.CastSkills.Count; i++)
             {
-                ExecuteK2Skill(actor, result.CastSkills[i], skillPower);
+                ExecuteK2Skill(actor, result.CastSkills[i], skillPower, targetDistanceRatio, isPrimarySkill: i == primarySkillIndex);
             }
 
             int aftershockStacks = actor.CountPassive("P_AFTERSHOCK");
@@ -709,7 +719,7 @@ namespace Arena.Gameplay
             return true;
         }
 
-        private void ExecuteK2Skill(CombatantState actor, CardDefinition skill, float skillPower)
+        private void ExecuteK2Skill(CombatantState actor, CardDefinition skill, float skillPower, float targetDistanceRatio, bool isPrimarySkill)
         {
             float baseDmg = skillPower * skill.PowerRatio;
             float areaScale = actor.Stats.Get(StatId.AreaSize);
@@ -752,7 +762,7 @@ namespace Arena.Gameplay
                 case K2DeliveryKind.GroundVortex:
                 case K2DeliveryKind.GroundDarkDebuff:
                 case K2DeliveryKind.DelayedRootArea:
-                    SpawnGroundZone(actor, skill, baseDmg, scaledRadius);
+                    SpawnGroundZone(actor, skill, baseDmg, scaledRadius, targetDistanceRatio, isPrimarySkill);
                     break;
             }
         }
@@ -786,9 +796,20 @@ namespace Arena.Gameplay
             _projectiles.Add(proj);
         }
 
-        private void SpawnGroundZone(CombatantState actor, CardDefinition skill, float totalDmg, float scaledRadius)
+        public static float ResolveGroundZoneDistance(CardDefinition skill, float targetDistanceRatio, bool isPrimarySkill)
         {
-            float dist = skill.DeliveryKind == K2DeliveryKind.GroundLineDot ? skill.Range * 0.5f : Math.Min(skill.Range, 5.5f);
+            float range = skill != null && skill.Range > 0.1f ? skill.Range : 6.0f;
+            if (targetDistanceRatio >= 0f && !float.IsNaN(targetDistanceRatio) && !float.IsInfinity(targetDistanceRatio))
+            {
+                return isPrimarySkill ? Math.Clamp(targetDistanceRatio, 0f, 1f) * range : range;
+            }
+
+            return skill != null && skill.DeliveryKind == K2DeliveryKind.GroundLineDot ? range * 0.5f : Math.Min(range, 5.5f);
+        }
+
+        private void SpawnGroundZone(CombatantState actor, CardDefinition skill, float totalDmg, float scaledRadius, float targetDistanceRatio, bool isPrimarySkill)
+        {
+            float dist = ResolveGroundZoneDistance(skill, targetDistanceRatio, isPrimarySkill);
             float cx = Math.Clamp(actor.PosX + (actor.AimX * dist), -_map.HalfWidth + 0.5f, _map.HalfWidth - 0.5f);
             float cz = Math.Clamp(actor.PosZ + (actor.AimZ * dist), -_map.HalfHeight + 0.5f, _map.HalfHeight - 0.5f);
 

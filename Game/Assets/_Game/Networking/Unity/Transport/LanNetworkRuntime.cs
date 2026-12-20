@@ -412,7 +412,7 @@ namespace Arena.Networking.Unity
             return true;
         }
 
-        public uint TriggerLocalK2(uint? explicitSeq = null, float? aimX = null, float? aimZ = null)
+        public uint TriggerLocalK2(uint? explicitSeq = null, float? aimX = null, float? aimZ = null, float targetDistanceRatio = -1f)
         {
             uint seq = explicitSeq.HasValue ? explicitSeq.Value : (++_localK2Seq);
             if (explicitSeq.HasValue && explicitSeq.Value > _localK2Seq)
@@ -426,7 +426,7 @@ namespace Arena.Networking.Unity
             if (Role == LanRuntimeRole.Host && _hostSession != null)
             {
                 PlayerSlot slot = _hostSession.FindSlot(LocalPlayerId);
-                K2CastResult res = _simulation.TriggerK2(slot, new K2CastDto(seq, castAimX, castAimZ), _hostSession.State);
+                K2CastResult res = _simulation.TriggerK2(slot, new K2CastDto(seq, castAimX, castAimZ, targetDistanceRatio), _hostSession.State);
                 if (!res.Accepted)
                 {
                     LastErrorCode = res.ErrorCode;
@@ -439,7 +439,7 @@ namespace Arena.Networking.Unity
             }
             else if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
             {
-                byte[] payload = K2CastCodec.Encode(new K2CastDto(seq, castAimX, castAimZ));
+                byte[] payload = K2CastCodec.Encode(new K2CastDto(seq, castAimX, castAimZ, targetDistanceRatio));
                 using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
                 writer.WriteBytesSafe(payload);
                 _networkManager.CustomMessagingManager.SendNamedMessage(

@@ -33,12 +33,14 @@ namespace Arena.Networking
         public uint K2CommandSeq { get; }
         public float AimX { get; }
         public float AimY { get; }
+        public float TargetDistanceRatio { get; }
 
-        public K2CastDto(uint k2CommandSeq, float aimX, float aimY)
+        public K2CastDto(uint k2CommandSeq, float aimX, float aimY, float targetDistanceRatio = -1f)
         {
             K2CommandSeq = k2CommandSeq;
             AimX = aimX;
             AimY = aimY;
+            TargetDistanceRatio = targetDistanceRatio;
         }
     }
 

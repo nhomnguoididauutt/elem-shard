@@ -99,6 +99,16 @@ namespace Arena.Presentation
             return new K2AimPreviewSpec(skill.Id, skill.DeliveryKind, skill.Element, range, radius, coneDeg);
         }
 
+        public static bool IsSelfCenteredDelivery(K2DeliveryKind kind) =>
+            kind == K2DeliveryKind.SelfAuraFreeze || kind == K2DeliveryKind.SelfShield;
+
+        public static bool IsGroundAreaDelivery(K2DeliveryKind kind) =>
+            kind == K2DeliveryKind.GroundVortex ||
+            kind == K2DeliveryKind.DelayedRootArea ||
+            kind == K2DeliveryKind.GroundLineDot ||
+            kind == K2DeliveryKind.GroundDarkDebuff ||
+            IsSelfCenteredDelivery(kind);
+
         public static bool ShouldSuppressBasicAttack(bool isK2Aiming) => isK2Aiming;
     }
 }

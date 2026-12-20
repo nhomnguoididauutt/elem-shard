@@ -1230,6 +1230,73 @@ namespace Arena.Tests.EditMode
             Assert.IsFalse(ctrl.IsAiming);
         }
 
+        [Test]
+        public void Ux004Fix_SuppressBasicAttackWithTargetInRange_GroundDarkZoneRing_AndSharedPlacementDistance()
+        {
+            // 1. Basic attack suppression with enemy in melee range: sending (0,0,aimTap=false) while aiming K2
+            // produces ZERO melee events / ZERO damage while movement still works, and basic attack resumes after exit.
+            var hostId = PlayerId.NewId();
+            var enemyId = PlayerId.NewId();
+            var hostSlot = new PlayerSlot(hostId, "Host", 0, isHost: true, isBot: false, "NV01");
+            CombatantState host = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Lobby);
+            CombatantState enemy = _combat.AddOrUpdateCombatant(enemyId, 1, "Enemy", "NV04", RoomState.Lobby);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+            host.SetPosition(0f, 0f);
+            enemy.SetPosition(1.5f, 0f);
+            float enemyStartHp = enemy.CurrentHp;
+
+            // Simulate 20 ticks of moving while aiming K2 (suppressed aim = 0,0, aimTap = false).
+            var visualEvents = new List<CombatVisualEvent>();
+            for (int i = 0; i < 20; i++)
+            {
+                CombatCommandResult cmd = _combat.ApplyCommand(hostId, moveX: 0f, moveY: 1f, aimX: 0f, aimY: 0f, aimTap: false, RoomState.Playing, pressK1: false);
+                Assert.IsFalse(cmd.TriggeredAttack, "Must NOT trigger basic attack while K2 aim suppresses aim input.");
+                _combat.Step(0.05f);
+            }
+            _combat.DrainVisualEvents(visualEvents);
+            Assert.IsFalse(visualEvents.Any(e => e.Kind == CombatVisualEventKind.MeleeSlash), "Zero MeleeSlash events allowed while aiming K2.");
+            Assert.AreEqual(enemyStartHp, enemy.CurrentHp, 0.001f, "Zero basic attack damage allowed while aiming K2.");
+            Assert.Greater(host.PosZ, 0.5f, "Movement must still work while aiming K2.");
+
+            // Exit K2 aim and attack enemy in range -> resumes normally.
+            host.SetPosition(0f, 0f);
+            CombatCommandResult resumed = _combat.ApplyCommand(hostId, 0f, 0f, 1f, 0f, aimTap: true, RoomState.Playing, pressK1: false);
+            Assert.IsTrue(resumed.TriggeredAttack, "Basic attack must resume after exiting K2 aim.");
+            Assert.Less(enemy.CurrentHp, enemyStartHp, "Basic attack must deal damage after exiting K2 aim.");
+
+            // 2. GroundDarkDebuff (K2_DARK_ZONE) must be recognized as ground AoE with exact radius 2.5m.
+            CardDefinition darkZone = CardCatalog.GetById("K2_DARK_ZONE");
+            CardDefinition fireTrail = CardCatalog.GetById("K2_FIRE_TRAIL");
+            Assert.IsTrue(K2AimPreviewModel.IsGroundAreaDelivery(darkZone.DeliveryKind), "GroundDarkDebuff must show preview ring.");
+            Assert.IsTrue(K2AimPreviewModel.IsGroundAreaDelivery(fireTrail.DeliveryKind), "GroundLineDot must show preview ring.");
+            Assert.AreEqual(2.5f, K2AimPreviewModel.BuildPreview(darkZone).Radius, 0.01f);
+
+            // 3. Shared placement distance: near (0.25), far (1.0), and clamped out-of-range (1.8 -> 1.0)
+            // match Host SpawnGroundZone center & radius for BOTH FireTrail and DarkZone, and K2CastCodec round-trips it.
+            var encoded = K2CastCodec.Encode(new K2CastDto(7u, 1f, 0f, 0.75f));
+            Assert.IsTrue(K2CastCodec.TryDecode(encoded, out K2CastDto decoded));
+            Assert.AreEqual(0.75f, decoded.TargetDistanceRatio, 0.001f);
+
+            _combat.DevCooldownScale = 0f;
+            host.SetPosition(0f, 0f);
+            _combat.K2Manager.AddSkill(host.K2Chain, darkZone);
+            _combat.K2Manager.AddSkill(host.K2Chain, fireTrail); // Last player-chosen = FireTrail (primary), DarkZone = secondary.
+
+            K2CastResult castNear = _combat.TriggerK2(hostSlot, hostId, 1u, 1f, 0f, RoomState.Playing, targetDistanceRatio: 0.25f);
+            Assert.IsTrue(castNear.Accepted);
+            _combat.DrainVisualEvents(visualEvents);
+            CombatVisualEvent fireEv = visualEvents.First(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)ElementType.Fire);
+            CombatVisualEvent darkEv = visualEvents.First(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)ElementType.Dark);
+            Assert.AreEqual(fireTrail.Range * 0.25f, fireEv.X, 0.05f, "Primary FireTrail must land at aimed near distance (0.25 * range).");
+            Assert.AreEqual(fireTrail.Radius, fireEv.Radius, 0.05f);
+            Assert.AreEqual(darkZone.Range, darkEv.X, 0.05f, "Secondary DarkZone must fire along same direction at its own max range.");
+            Assert.AreEqual(darkZone.Radius, darkEv.Radius, 0.05f);
+
+            // Out-of-range ratio (1.8f) must clamp to 1.0 * range.
+            Assert.AreEqual(fireTrail.Range, CombatSystem.ResolveGroundZoneDistance(fireTrail, 1.8f, isPrimarySkill: true), 0.001f);
+            Assert.AreEqual(darkZone.Range * 0.5f, CombatSystem.ResolveGroundZoneDistance(darkZone, 0.5f, isPrimarySkill: true), 0.001f);
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

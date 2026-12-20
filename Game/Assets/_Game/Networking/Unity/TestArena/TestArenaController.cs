@@ -1835,7 +1835,10 @@ namespace Arena.Networking.Unity
 
                 if (shouldCast)
                 {
-                    _runtime.TriggerLocalK2(aimX: _k2AimController.AimDirX, aimZ: _k2AimController.AimDirZ);
+                    _runtime.TriggerLocalK2(
+                        aimX: _k2AimController.AimDirX,
+                        aimZ: _k2AimController.AimDirZ,
+                        targetDistanceRatio: _k2AimController.TargetDistanceRatio);
                 }
             }
 
@@ -1844,9 +1847,10 @@ namespace Arena.Networking.Unity
 
             if (K2AimPreviewModel.ShouldSuppressBasicAttack(_k2AimController.IsAiming))
             {
+                // UX-004: Zero out basic-attack aim vector & tap so Host never interprets K2 preview direction as basic attack intent.
                 aimTap = false;
                 _pendingAimTap = false;
-                aim = new Vector2(_k2AimController.AimDirX, _k2AimController.AimDirZ);
+                aim = Vector2.zero;
             }
             else if (_pendingAimTap)
             {
@@ -1919,11 +1923,8 @@ namespace Arena.Networking.Unity
 
             Transform lineTf = _k2PreviewRig.transform.Find("PreviewLine");
             Transform ringTf = _k2PreviewRig.transform.Find("PreviewRing");
-            bool isSelfCentered = spec.DeliveryKind == K2DeliveryKind.SelfAuraFreeze || spec.DeliveryKind == K2DeliveryKind.SelfShield;
-            bool isGroundAoE = spec.DeliveryKind == K2DeliveryKind.GroundVortex ||
-                               spec.DeliveryKind == K2DeliveryKind.DelayedRootArea ||
-                               spec.DeliveryKind == K2DeliveryKind.GroundLineDot ||
-                               isSelfCentered;
+            bool isSelfCentered = K2AimPreviewModel.IsSelfCenteredDelivery(spec.DeliveryKind);
+            bool isGroundAoE = K2AimPreviewModel.IsGroundAreaDelivery(spec.DeliveryKind);
             float targetDist = isSelfCentered ? 0f : Mathf.Clamp(spec.Range * _k2AimController.TargetDistanceRatio, 0f, spec.Range);
             Color elemColor = ElementVfxPalette.GetColor(spec.Element);
             Color previewTint = new Color(elemColor.r, elemColor.g, elemColor.b, 0.52f);
