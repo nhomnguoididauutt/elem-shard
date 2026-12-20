@@ -114,6 +114,7 @@ namespace Arena.Networking.Unity
         public string ActiveEndpointDisplay => _lastEndpoint.Port > 0 ? $"{_lastEndpoint.IpAddress}:{_lastEndpoint.Port}" : string.Empty;
         public string SavedReconnectToken => _reconnectController != null ? _reconnectController.SavedReconnectToken : string.Empty;
         public RoomSession HostSession => _hostSession;
+        public double ClockElapsedSeconds => _clock != null ? _clock.ElapsedSeconds : 0.0;
         public LanArenaSimulation Simulation => _simulation;
         public LanRoomRegistry RoomRegistry => _roomRegistry;
         public RoomSnapshotMessage LatestSnapshot { get; private set; }
@@ -345,7 +346,8 @@ namespace Arena.Networking.Unity
                 _networkManager.Shutdown();
             }
 
-            LastStatusMessage = "Disconnected — auto-reconnecting...";
+            LastErrorCode = string.Empty;
+            LastStatusMessage = "Mất kết nối tạm — đang tự nối lại...";
         }
 
         public void SetMoveInput(float moveX, float moveY)
@@ -1026,7 +1028,7 @@ namespace Arena.Networking.Unity
                             _networkManager.Shutdown();
                         }
 
-                        LastStatusMessage = $"Reconnect attempt timed out — retrying...";
+                        LastStatusMessage = "Thử nối lại quá hạn — đang thử lại...";
                     }
                 }
 
@@ -1043,7 +1045,7 @@ namespace Arena.Networking.Unity
                 else if (expired)
                 {
                     LastErrorCode = SessionErrorCode.SessionExpired.ToCodeString();
-                    LastStatusMessage = "Reconnect window (30s) expired";
+                    LastStatusMessage = "Hết hạn giữ chỗ (30s) — không thể nối lại";
                 }
             }
             else
@@ -1932,15 +1934,35 @@ namespace Arena.Networking.Unity
             _clientCallbacksAttached = false;
         }
 
+        public static string SanitizeDisconnectReason(string rawReason)
+        {
+            if (string.IsNullOrWhiteSpace(rawReason))
+            {
+                return string.Empty;
+            }
+
+            if (rawReason.IndexOf("TransportClientId", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                rawReason.IndexOf("Disconnected Event", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                rawReason.IndexOf('[') >= 0)
+            {
+                return string.Empty;
+            }
+
+            return rawReason.Trim();
+        }
+
         private void HandleClientConnected(ulong clientId)
         {
             if (_networkManager != null && clientId == _networkManager.LocalClientId)
             {
                 _isConnectingAttempt = false;
                 _connectAttemptElapsed = 0.0;
+                bool wasReconnecting = _reconnectController.IsReconnecting;
                 _reconnectController.MarkConnected();
                 LastErrorCode = string.Empty;
-                LastStatusMessage = $"Connected to {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}";
+                LastStatusMessage = wasReconnecting
+                    ? "Đã nối lại trận đấu thành công"
+                    : $"Đã kết nối {_lastEndpoint.IpAddress}:{_lastEndpoint.Port}";
             }
         }
 
@@ -1954,31 +1976,31 @@ namespace Arena.Networking.Unity
             _isConnectingAttempt = false;
             _connectAttemptElapsed = 0.0;
 
-            string reason = _networkManager.DisconnectReason ?? string.Empty;
-            if (!string.IsNullOrEmpty(reason))
-            {
-                LastErrorCode = reason;
-            }
+            string cleanReason = SanitizeDisconnectReason(_networkManager.DisconnectReason);
 
             if (!_isManualDisconnect && string.IsNullOrEmpty(_reconnectController.SavedReconnectToken))
             {
                 _reconnectController.Cancel();
                 CleanupNetworkForRestart();
                 Role = LanRuntimeRole.None;
-                LastErrorCode = string.IsNullOrEmpty(reason) ? ErrorConnectFailed : reason;
-                LastStatusMessage = $"Connect failed ({_lastEndpoint.IpAddress}:{_lastEndpoint.Port}): {LastErrorCode}";
+                LastErrorCode = string.IsNullOrEmpty(cleanReason) ? ErrorConnectFailed : cleanReason;
+                LastStatusMessage = $"Kết nối thất bại ({_lastEndpoint.IpAddress}:{_lastEndpoint.Port}): {LastErrorCode}";
                 return;
             }
 
-            if (_isManualDisconnect || LanClientReconnectController.IsTerminalReason(reason))
+            if (_isManualDisconnect || LanClientReconnectController.IsTerminalReason(cleanReason))
             {
                 _reconnectController.Cancel();
-                LastStatusMessage = string.IsNullOrEmpty(reason) ? "Disconnected" : $"Disconnected: {reason}";
+                LastErrorCode = _isManualDisconnect ? string.Empty : cleanReason;
+                LastStatusMessage = _isManualDisconnect
+                    ? "Đã rời phòng"
+                    : string.IsNullOrEmpty(cleanReason) ? "Đã ngắt kết nối" : $"Ngắt kết nối: {cleanReason}";
                 return;
             }
 
             _reconnectController.BeginReconnect();
-            LastStatusMessage = "Connection lost — reconnecting...";
+            LastErrorCode = string.Empty;
+            LastStatusMessage = "Mất kết nối tạm — đang tự nối lại...";
         }
 
         private void CleanupNetworkForRestart()

@@ -791,9 +791,13 @@ namespace Arena.Networking.Unity
                 DrawBar(GUILayoutUtility.GetRect(10f, 8f, GUILayout.ExpandWidth(true)), localSlot.CurrentExp / Mathf.Max(1f, localSlot.ExpToNextLevel), ExpCrystalColor);
             }
 
-            if (!string.IsNullOrEmpty(_runtime.LastErrorCode))
+            if (_runtime.IsReconnecting)
             {
-                GUILayout.Label($"Err: {_runtime.LastErrorCode}", _errorStyle);
+                GUILayout.Label(_runtime.LastStatusMessage, _smallLabelStyle);
+            }
+            else if (!string.IsNullOrEmpty(_runtime.LastErrorCode))
+            {
+                GUILayout.Label($"Lỗi: {_runtime.LastErrorCode}", _errorStyle);
             }
             else
             {
@@ -3329,10 +3333,13 @@ namespace Arena.Networking.Unity
                 int slotCount = _runtime.HasSnapshot ? _runtime.LatestSnapshot.Slots.Count : 0;
                 int maxPlayers = _runtime.HasSnapshot ? _runtime.LatestSnapshot.MaxPlayers : _config.MaxRoomPlayers;
                 float hp = 0f, maxHp = 0f, px = 0f, pz = 0f, dmg = 0f;
-                int kills = 0;
+                int kills = 0, slotIndex = -1, level = 1, k2Count = 0;
                 string charId = _runtime.LocalCharacterId;
                 if (TryFindLocalSlot(out SyncedSlotState localSlot))
                 {
+                    slotIndex = localSlot.SlotIndex;
+                    level = localSlot.Level;
+                    k2Count = localSlot.K2SkillCount;
                     hp = localSlot.CurrentHp;
                     maxHp = localSlot.MaxHp;
                     px = localSlot.PosX;
@@ -3342,17 +3349,45 @@ namespace Arena.Networking.Unity
                     charId = localSlot.CharacterId;
                 }
 
+                var slotsSb = new System.Text.StringBuilder("[");
+                if (_runtime.Role == LanRuntimeRole.Host && _runtime.HostSession != null)
+                {
+                    double nowSec = _runtime.ClockElapsedSeconds;
+                    for (int i = 0; i < _runtime.HostSession.Slots.Count; i++)
+                    {
+                        PlayerSlot ps = _runtime.HostSession.Slots[i];
+                        double graceRem = ps.ReconnectDeadlineSeconds > nowSec ? ps.ReconnectDeadlineSeconds - nowSec : 0.0;
+                        if (i > 0) slotsSb.Append(',');
+                        slotsSb.AppendFormat(
+                            CultureInfo.InvariantCulture,
+                            "{{\"slotIndex\":{0},\"connectionState\":\"{1}\",\"graceRemainingSec\":{2:F2}}}",
+                            ps.SlotIndex,
+                            ps.ConnectionState,
+                            graceRem);
+                    }
+                }
+                slotsSb.Append(']');
+
+                string statusSafe = (_runtime.LastStatusMessage ?? string.Empty).Replace("\"", string.Empty);
+                string errSafe = (_runtime.LastErrorCode ?? string.Empty).Replace("\"", string.Empty);
+
                 string json = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"roomState\":\"{4}\",\"slotCount\":{5},\"maxPlayers\":{6},\"characterId\":\"{7}\",\"hp\":{8:F2},\"maxHp\":{9:F2},\"posX\":{10:F2},\"posZ\":{11:F2},\"kills\":{12},\"dmgDealt\":{13:F2},\"fps\":{14},\"pingMs\":{15}}}",
+                    "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"isReconnecting\":{4},\"statusMessage\":\"{5}\",\"errorCode\":\"{6}\",\"roomState\":\"{7}\",\"slotIndex\":{8},\"slotCount\":{9},\"maxPlayers\":{10},\"characterId\":\"{11}\",\"level\":{12},\"k2SkillCount\":{13},\"hp\":{14:F2},\"maxHp\":{15:F2},\"posX\":{16:F2},\"posZ\":{17:F2},\"kills\":{18},\"dmgDealt\":{19:F2},\"fps\":{20},\"pingMs\":{21},\"slots\":{22}}}",
                     _runtime.Role,
                     _localPlayerId,
                     _displayName.Replace("\"", string.Empty),
                     _runtime.IsConnected ? "true" : "false",
+                    _runtime.IsReconnecting ? "true" : "false",
+                    statusSafe,
+                    errSafe,
                     stateName,
+                    slotIndex,
                     slotCount,
                     maxPlayers,
                     charId,
+                    level,
+                    k2Count,
                     hp,
                     maxHp,
                     px,
@@ -3360,7 +3395,8 @@ namespace Arena.Networking.Unity
                     kills,
                     dmg,
                     _frameTimeTracker.CurrentFps,
-                    _runtime.PingMs
+                    _runtime.PingMs,
+                    slotsSb.ToString()
                 );
                 File.WriteAllText(path, json);
             }

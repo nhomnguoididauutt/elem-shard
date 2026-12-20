@@ -25,7 +25,14 @@ namespace Arena.Editor
         private const string RelativePlaytestK2AimFixExe = "../Builds/Windows/PlaytestK2AimFix/ArenaPcTest.exe";
         private const string RelativePlaytestGroundVfxExe = "../Builds/Windows/PlaytestGroundVfx/ArenaPcTest.exe";
         private const string RelativePlaytestK2ConfirmExe = "../Builds/Windows/PlaytestK2Confirm/ArenaPcTest.exe";
+        private const string RelativePlaytestReconnectExe = "../Builds/Windows/PlaytestReconnect/ArenaPcTest.exe";
         private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PlaytestReconnect PC Player (Windows Mono)")]
+        public static void BuildPlaytestReconnectPlayer()
+        {
+            BuildPcPlayerToPath(RelativePlaytestReconnectExe, writeStamp: false);
+        }
 
         [MenuItem("Arena/Test/Build PlaytestK2Confirm PC Player (Windows Mono)")]
         public static void BuildPlaytestK2ConfirmPlayer()

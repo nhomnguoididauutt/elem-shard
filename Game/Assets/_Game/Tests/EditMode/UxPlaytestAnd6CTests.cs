@@ -1390,6 +1390,75 @@ namespace Arena.Tests.EditMode
             Assert.Less(client.CurrentHp, clientStartHp, "Fresh attack after mouse release must deal normal damage.");
         }
 
+        [Test]
+        public void ReconnectGrace30s_SameSessionToken_BeforeEdgeAndAfterDeadline_BotHandoverNoReplayAndNoRawTransportError()
+        {
+            // 1. Raw transport IDs must be stripped; real protocol error codes preserved.
+            Assert.AreEqual(string.Empty, LanNetworkRuntime.SanitizeDisconnectReason("Disconnected Event[Client-1][TransportClientId-42]"));
+            Assert.AreEqual("ERR_MATCH_IN_PROGRESS", LanNetworkRuntime.SanitizeDisconnectReason("ERR_MATCH_IN_PROGRESS"));
+            Assert.AreEqual("ERR_SESSION_EXPIRED", LanNetworkRuntime.SanitizeDisconnectReason("ERR_SESSION_EXPIRED"));
+
+            // 2. Host session + Client with saved reconnect token in Playing state.
+            const string version = "0.1.0";
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "ReconnectRoom", 2, string.Empty, version, _config, _clock);
+            var joinRes = session.EvaluateJoin(new JoinRequest(clientId, "Client", version, string.Empty));
+            Assert.IsTrue(joinRes.Approved);
+            PlayerSlot clientSlot = session.FindSlot(clientId);
+            string savedToken = clientSlot.ReconnectToken;
+            Assert.IsFalse(string.IsNullOrEmpty(savedToken));
+
+            Assert.IsTrue(session.SetReady(clientId, true).Success);
+            Assert.IsTrue(session.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session.Tick(0.1f); }
+            session.ReportLoadingCompleted(hostId);
+            session.ReportLoadingCompleted(clientId);
+            _clock.Advance(0.05f);
+            session.Tick(0.05f);
+            Assert.AreEqual(RoomState.Playing, session.State);
+
+            CombatantState clientState = _combat.AddOrUpdateCombatant(clientId, clientSlot.SlotIndex, "Client", "NV04", RoomState.Playing);
+            _combat.K2Manager.AddSkill(clientState.K2Chain, CardCatalog.GetById("K2_FIRE_TRAIL"));
+            K2CastResult firstCast = _combat.TriggerK2(clientSlot, clientId, 1u, 1f, 0f, RoomState.Playing, 0.5f);
+            Assert.IsTrue(firstCast.Accepted);
+
+            // Disconnect client -> transitions to ReconnectingBot with 30s deadline from Host disconnect time.
+            session.HandleClientDisconnected(clientId);
+            Assert.AreEqual(ConnectionState.ReconnectingBot, clientSlot.ConnectionState);
+
+            // 2a. Reconnect at +29.5s (just before 30s edge) with exact saved token -> succeeds, restores slot & stops Bot takeover.
+            _clock.AdvanceFastForward(29.5, 0.1f);
+            session.Tick(0.1f);
+            Assert.AreEqual(ConnectionState.ReconnectingBot, clientSlot.ConnectionState);
+
+            var reconnectOk = session.EvaluateJoin(new JoinRequest(clientId, "Client", version, string.Empty, savedToken));
+            Assert.IsTrue(reconnectOk.Approved);
+            Assert.IsTrue(reconnectOk.IsReconnect);
+            Assert.AreEqual(clientSlot.SlotIndex, reconnectOk.SlotIndex);
+            Assert.AreEqual(ConnectionState.Connected, clientSlot.ConnectionState, "Bot takeover must stop on reconnect.");
+            Assert.AreEqual(2, session.Slots.Count, "Reconnect must not create duplicate slot.");
+
+            // Replaying old K2CommandSeq=1 must be rejected.
+            K2CastResult replay = _combat.TriggerK2(clientSlot, clientId, 1u, 1f, 0f, RoomState.Playing, 0.5f);
+            Assert.IsFalse(replay.Accepted);
+            Assert.IsFalse(string.IsNullOrEmpty(replay.ErrorCode));
+
+            // 2b. Disconnect again and advance past 30s deadline (+30.5s) -> Bot stops, same token is rejected as expired.
+            session.HandleClientDisconnected(clientId);
+            Assert.AreEqual(ConnectionState.ReconnectingBot, clientSlot.ConnectionState);
+            _clock.AdvanceFastForward(30.5, 0.1f);
+            session.Tick(0.1f);
+            Assert.AreEqual(ConnectionState.Disconnected, clientSlot.ConnectionState, "After 30s deadline, slot must leave ReconnectingBot.");
+
+            var reconnectExpired = session.EvaluateJoin(new JoinRequest(clientId, "Client", version, string.Empty, savedToken));
+            Assert.IsFalse(reconnectExpired.Approved);
+            Assert.AreEqual(SessionErrorCode.SessionExpired.ToCodeString(), reconnectExpired.ErrorCode);
+
+            // Ensure reconnect token was never logged in plain text.
+            Assert.IsFalse(_logger.Entries.Any(e => e.Message.Contains(savedToken)), "Reconnect token must NEVER be logged.");
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)
