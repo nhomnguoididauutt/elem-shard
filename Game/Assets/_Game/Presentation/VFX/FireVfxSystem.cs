@@ -120,6 +120,7 @@ namespace Arena.Presentation
 
         private readonly Transform _parent;
         private readonly Material _sharedMat;
+        private readonly Material _transparentMat;
         private readonly Action<Renderer, Color> _applyColor;
         private readonly List<FireTrailInstance> _activeTrails = new List<FireTrailInstance>(16);
         private readonly Stack<FireTrailInstance> _freeTrails = new Stack<FireTrailInstance>(16);
@@ -137,7 +138,20 @@ namespace Arena.Presentation
         {
             _parent = parent;
             _sharedMat = sharedMat;
+            _transparentMat = CreateTransparentFireMaterial(sharedMat);
             _applyColor = applyColor;
+        }
+
+        private static Material CreateTransparentFireMaterial(Material fallback)
+        {
+            Shader s = Shader.Find("Sprites/Default");
+            if (s != null)
+            {
+                var mat = new Material(s) { name = "FireVfxTransparentMat" };
+                mat.color = Color.white;
+                return mat;
+            }
+            return fallback;
         }
 
         public void SpawnFireTrail(Vector3 center, float radius, float duration, int qualityLevel, uint seedId)
@@ -159,8 +173,8 @@ namespace Arena.Presentation
             inst.Root.transform.position = new Vector3(center.x, 0.06f, center.z);
             float diam = inst.Radius * 2f;
             inst.Root.transform.localScale = Vector3.one;
-            inst.BedRenderer.transform.localScale = new Vector3(diam * 0.94f, 0.02f, diam * 0.94f);
-            inst.RimRenderer.transform.localScale = new Vector3(diam, 0.03f, diam);
+            inst.BedRenderer.transform.localScale = new Vector3(diam * 0.94f, diam * 0.94f, 1f);
+            inst.RimRenderer.transform.localScale = new Vector3(diam, diam, 1f);
 
             for (int i = 0; i < inst.Tongues.Length; i++)
             {
@@ -350,7 +364,7 @@ namespace Arena.Presentation
 
             // Step 1: Hot flash core (fast expand & fade).
             float flashScale = inst.Radius * (0.7f + (0.9f * Mathf.Min(1f, t * 3f)));
-            inst.FlashCore.localScale = new Vector3(flashScale, 0.08f, flashScale);
+            inst.FlashCore.localScale = new Vector3(flashScale, flashScale, 1f);
             Color fc = Color.Lerp(FireVfxMotion.HotCoreColor, FireVfxMotion.MidFlameColor, t);
             fc.a = Mathf.Clamp01(1f - (t * 1.4f));
             _applyColor?.Invoke(inst.FlashRenderer, fc);
@@ -359,7 +373,7 @@ namespace Arena.Presentation
             if (inst.ActiveLayers >= 2)
             {
                 float ringDiam = inst.Radius * 2f * (0.35f + (0.65f * easeOut));
-                inst.ShockRing.localScale = new Vector3(ringDiam, 0.04f, ringDiam);
+                inst.ShockRing.localScale = new Vector3(ringDiam, ringDiam, 1f);
                 Color rc = Color.Lerp(FireVfxMotion.MidFlameColor, FireVfxMotion.OuterTailColor, t);
                 rc.a = 0.72f * fade;
                 _applyColor?.Invoke(inst.RingRenderer, rc);
@@ -408,15 +422,15 @@ namespace Arena.Presentation
             var root = new GameObject("PooledFireTrail");
             if (_parent != null) root.transform.SetParent(_parent, false);
 
-            Renderer bed = CreatePart(PrimitiveType.Cylinder, "FireBed", root.transform);
-            Renderer rim = CreatePart(PrimitiveType.Cylinder, "FireRim", root.transform);
+            Renderer bed = CreateQuadPart("FireBed", root.transform, Quaternion.Euler(90f, 0f, 0f));
+            Renderer rim = CreateQuadPart("FireRim", root.transform, Quaternion.Euler(90f, 0f, 0f));
             rim.transform.localPosition = new Vector3(0f, -0.01f, 0f);
 
             var tongues = new Transform[6];
             var tongueRenderers = new Renderer[6];
             for (int i = 0; i < tongues.Length; i++)
             {
-                Renderer r = CreatePart(PrimitiveType.Capsule, $"FlameTongue_{i}", root.transform);
+                Renderer r = CreateQuadPart($"FlameTongue_{i}", root.transform, Quaternion.Euler(45f, i * 60f, 0f));
                 tongues[i] = r.transform;
                 tongueRenderers[i] = r;
             }
@@ -425,7 +439,7 @@ namespace Arena.Presentation
             var emberRenderers = new Renderer[3];
             for (int i = 0; i < embers.Length; i++)
             {
-                Renderer r = CreatePart(PrimitiveType.Sphere, $"FireEmber_{i}", root.transform);
+                Renderer r = CreateQuadPart($"FireEmber_{i}", root.transform, Quaternion.Euler(45f, i * 120f, 0f));
                 embers[i] = r.transform;
                 emberRenderers[i] = r;
             }
@@ -448,15 +462,15 @@ namespace Arena.Presentation
             var root = new GameObject("PooledFireExplosion");
             if (_parent != null) root.transform.SetParent(_parent, false);
 
-            Renderer flash = CreatePart(PrimitiveType.Cylinder, "FireFlashCore", root.transform);
-            Renderer ring = CreatePart(PrimitiveType.Cylinder, "FireShockRing", root.transform);
+            Renderer flash = CreateQuadPart("FireFlashCore", root.transform, Quaternion.Euler(90f, 0f, 0f));
+            Renderer ring = CreateQuadPart("FireShockRing", root.transform, Quaternion.Euler(90f, 0f, 0f));
             ring.transform.localPosition = new Vector3(0f, -0.02f, 0f);
 
             var embers = new Transform[3];
             var emberRenderers = new Renderer[3];
             for (int i = 0; i < embers.Length; i++)
             {
-                Renderer r = CreatePart(PrimitiveType.Sphere, $"BlastEmber_{i}", root.transform);
+                Renderer r = CreateQuadPart($"BlastEmber_{i}", root.transform, Quaternion.Euler(45f, i * 120f, 0f));
                 embers[i] = r.transform;
                 emberRenderers[i] = r;
             }
@@ -474,11 +488,12 @@ namespace Arena.Presentation
             };
         }
 
-        private Renderer CreatePart(PrimitiveType type, string name, Transform parent)
+        private Renderer CreateQuadPart(string name, Transform parent, Quaternion localRot)
         {
-            GameObject go = GameObject.CreatePrimitive(type);
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Quad);
             go.name = name;
             go.transform.SetParent(parent, false);
+            go.transform.localRotation = localRot;
             Collider col = go.GetComponent<Collider>();
             if (col != null) UnityEngine.Object.DestroyImmediate(col);
             Renderer r = go.GetComponent<Renderer>();
@@ -486,7 +501,8 @@ namespace Arena.Presentation
             {
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
-                if (_sharedMat != null) r.sharedMaterial = _sharedMat;
+                Material mat = _transparentMat != null ? _transparentMat : _sharedMat;
+                if (mat != null) r.sharedMaterial = mat;
             }
             return r;
         }

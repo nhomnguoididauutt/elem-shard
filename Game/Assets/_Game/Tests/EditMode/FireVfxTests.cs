@@ -59,6 +59,14 @@ namespace Arena.Tests.EditMode
                 {
                     Assert.AreEqual(ShadowCastingMode.Off, r.shadowCastingMode);
                 }
+                foreach (MeshFilter mf in root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    Assert.IsNotNull(mf.sharedMesh);
+                    Assert.AreEqual(6, mf.sharedMesh.triangles.Length, "FireVfxPool parts must use lightweight 2-triangle Quads (no heavy spheres/capsules).");
+                }
+                Shader fireFlightShader = Resources.Load<Shader>("FireFlight");
+                Assert.IsNotNull(fireFlightShader, "Resources/FireFlight.shader must load.");
+                Assert.IsTrue(fireFlightShader.isSupported, "FireFlight.shader must compile cleanly.");
 
                 Transform rim = root.transform.Find("PooledFireTrail/FireRim");
                 Assert.IsNotNull(rim);

@@ -21,6 +21,69 @@ namespace Arena.Tests.EditMode
         private GameRandom _random;
         private ArenaMap _map;
 
+        [Test]
+        public void FireFlight_SeventyShotsShareOneMesh_AndClearWhenEmpty()
+        {
+            var root = new UnityEngine.GameObject("FlightTest");
+            var batch = new FireFlightBatch(root.transform);
+            try
+            {
+                Assert.IsTrue(batch.Available);
+                var mesh = root.GetComponentInChildren<UnityEngine.MeshFilter>().sharedMesh;
+                foreach (int level in new[] { 0, 1, 2, 0 })
+                {
+                    batch.Begin(level);
+                    for (uint i = 0; i < 70; i++) batch.Add(2, 3, 1, 0, 0.4f, i);
+                    batch.Flush();
+                    Assert.AreEqual(1, root.transform.childCount);
+                    var mat = root.GetComponentInChildren<UnityEngine.MeshRenderer>().sharedMaterial;
+                    Assert.AreEqual(level == 1, mat.IsKeywordEnabled("FIRE_MEDIUM"));
+                    Assert.AreEqual(level == 2, mat.IsKeywordEnabled("FIRE_HIGH"));
+                    if (UnityEngine.SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+                    {
+                        UnityEditor.ShaderUtil.CompilePass(mat, 0, true);
+                        Assert.IsFalse(UnityEditor.ShaderUtil.ShaderHasError(mat.shader));
+                    }
+                    Assert.AreEqual(280, mesh.vertexCount);
+                    Assert.AreEqual(420, mesh.GetIndexCount(0));
+                    Assert.Greater(mesh.vertices[0].x, 2f);
+                    Assert.Less(mesh.vertices[2].x, 2f);
+                    Assert.IsTrue(root.GetComponentInChildren<UnityEngine.MeshRenderer>().enabled);
+                    batch.Begin(level);
+                    batch.Flush();
+                    Assert.IsFalse(root.GetComponentInChildren<UnityEngine.MeshRenderer>().enabled);
+                }
+            }
+            finally
+            {
+                batch.Dispose();
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [TestCase(false, 0.75f, 0.90f)]
+        [TestCase(true, 0.65f, 0.80f)]
+        public void RenderProfile_HighLowMediumHigh_RestoresQualityWithoutEditingAssets(
+            bool mobile, float low, float medium)
+        {
+            var source = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset>(
+                mobile ? "Assets/Settings/Mobile_RPAsset.asset" : "Assets/Settings/PC_RPAsset.asset");
+            Assert.IsNotNull(source);
+            var copy = UnityEngine.Object.Instantiate(source);
+            try
+            {
+                foreach (int level in new[] { 2, 0, 1, 2 })
+                {
+                    SaveSettingsService.ConfigureScenePipeline(copy, level, mobile);
+                    Assert.AreEqual(level == 0 ? low : level == 1 ? medium : 1f, copy.renderScale, 0.001f);
+                    Assert.AreEqual(level == 2, copy.supportsHDR);
+                    Assert.AreEqual(!mobile && level == 2, copy.supportsCameraDepthTexture);
+                    Assert.AreEqual(!mobile && level == 2, copy.supportsCameraOpaqueTexture);
+                }
+            }
+            finally { UnityEngine.Object.DestroyImmediate(copy); }
+        }
+
         [SetUp]
         public void SetUp()
         {

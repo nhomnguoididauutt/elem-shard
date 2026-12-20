@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using Arena.Core;
 using UnityEngine;
+using UniversalRenderPipelineAsset = UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
 
 namespace Arena.Presentation
 {
@@ -150,11 +151,39 @@ namespace Arena.Presentation
             }
         }
 
+        // Scale only the 3D render target. IMGUI stays at display resolution.
+        public static float SceneScale(int level, bool mobile) => level switch
+        {
+            0 => mobile ? 0.65f : 0.75f,
+            1 => mobile ? 0.80f : 0.90f,
+            _ => 1f
+        };
+
+        public static void ConfigureScenePipeline(UniversalRenderPipelineAsset pipeline, int level, bool mobile)
+        {
+            if (pipeline == null) return;
+            pipeline.renderScale = SceneScale(level, mobile);
+            pipeline.supportsHDR = level == 2;
+            pipeline.supportsCameraOpaqueTexture = !mobile && level == 2;
+            pipeline.supportsCameraDepthTexture = !mobile && level == 2;
+        }
+
         public static void ApplyRuntimeSettings(UserSettingsData settings)
         {
             if (settings == null) return;
             UserSettingsData clean = settings.CloneNormalized();
             Current = clean;
+#if !UNITY_EDITOR
+            // Both profiles are shipped on desktop. Only High needs the PC renderer's SSAO.
+            // Never mutate the serialized project assets while running in the editor.
+            bool mobile = Application.isMobilePlatform;
+            string profile = mobile || clean.QualityLevel < 2 ? "Mobile" : "PC";
+            int index = Array.IndexOf(QualitySettings.names, profile);
+            if (index >= 0 && index != QualitySettings.GetQualityLevel())
+                QualitySettings.SetQualityLevel(index, true);
+            ConfigureScenePipeline(QualitySettings.renderPipeline as UniversalRenderPipelineAsset,
+                clean.QualityLevel, mobile);
+#endif
             Application.targetFrameRate = clean.FpsCap;
             QualitySettings.vSyncCount = 0;
 
