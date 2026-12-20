@@ -81,6 +81,8 @@ namespace Arena.Networking.Unity
         private readonly List<GameObject> _wallObjects = new List<GameObject>();
         private readonly List<GameObject> _projectilePool = new List<GameObject>();
         private readonly List<GameObject> _expOrbPool = new List<GameObject>();
+        // Orb positions are immutable. A null binding means this pooled crystal is hidden.
+        private readonly List<ExpOrbRecord> _visibleOrbBindings = new List<ExpOrbRecord>(164);
         private readonly List<GameObject> _heartPool = new List<GameObject>();
         private readonly List<GameObject> _altarPool = new List<GameObject>();
         private GameObject _bossObject;
@@ -89,6 +91,10 @@ namespace Arena.Networking.Unity
         private readonly List<ActiveVfxInstance> _reusableVfx = new List<ActiveVfxInstance>();
         private readonly List<ActiveVfxInstance> _reusableSlashVfx = new List<ActiveVfxInstance>();
         private VfxRingPool<ActiveVfxInstance> _vfxRingPool;
+        private FireVfxPool _fireVfxPool;
+        private FireFlightBatch _flightBatch;
+        private int _usedProjectileRigs;
+        private uint _fireVfxSeed;
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
         private readonly FrameTimeTracker _frameTimeTracker = new FrameTimeTracker(1.0f, 34.0f);
 
@@ -246,8 +252,10 @@ namespace Arena.Networking.Unity
             ConfigureCamera();
             BuildArenaGeometry();
             _projectilesRoot = new GameObject("ProjectilesRoot");
+            _flightBatch = new FireFlightBatch(_projectilesRoot.transform);
             _expOrbsRoot = new GameObject("ExpOrbsRoot");
             _vfxRoot = new GameObject("VfxRoot");
+            _fireVfxPool = new FireVfxPool(_vfxRoot.transform, ResolveAvatarMaterial(), SetRendererColor);
 
             _permissionStatus = AndroidLanPermissionHelper.CheckStatus();
             if (_permissionStatus != LanPermissionStatus.Granted)
@@ -415,6 +423,8 @@ namespace Arena.Networking.Unity
 
         private void OnDestroy()
         {
+            _flightBatch?.Dispose();
+            _flightBatch = null;
             UnregisterActiveInstance();
             if (_runtime != null)
             {
@@ -2464,22 +2474,34 @@ namespace Arena.Networking.Unity
         private void SyncHostProjectileVisuals(IReadOnlyList<ActiveProjectile> projectiles)
         {
             int count = projectiles != null ? projectiles.Count : 0;
-            EnsureProjectilePoolSize(count);
-
-            for (int i = 0; i < _projectilePool.Count; i++)
+            _flightBatch.Begin(GetSettings().QualityLevel);
+            int used = 0;
+            for (int i = 0; i < count; i++)
             {
-                GameObject go = _projectilePool[i];
-                if (i < count)
-                {
-                    ActiveProjectile p = projectiles[i];
-                    go.SetActive(true);
-                    ApplyProjectileVisual(go, CombatSystem.EncodeProjectileVisualKind(p), p.X, p.Z, p.DirX, p.DirZ, p.Radius);
-                }
-                else
-                {
-                    go.SetActive(false);
-                }
+                var p = projectiles[i];
+                DrawProjectile(ref used, CombatSystem.EncodeProjectileVisualKind(p), p.X, p.Z, p.DirX, p.DirZ, p.Radius, p.Id);
             }
+            EndProjectileFrame(used);
+        }
+
+        private void DrawProjectile(ref int used, byte kind, float x, float z, float dx, float dz, float radius, uint id)
+        {
+            if (_flightBatch.Available && kind == (byte)(10 + (byte)K2DeliveryKind.ProjectileExplosive))
+            {
+                _flightBatch.Add(x, z, dx, dz, radius, id);
+                return;
+            }
+            if (used == _projectilePool.Count) EnsureProjectilePoolSize(used + 1);
+            GameObject go = _projectilePool[used++];
+            if (!go.activeSelf) go.SetActive(true);
+            ApplyProjectileVisual(go, kind, x, z, dx, dz, radius, id);
+        }
+
+        private void EndProjectileFrame(int used)
+        {
+            for (int i = used; i < _usedProjectileRigs; i++) _projectilePool[i].SetActive(false);
+            _usedProjectileRigs = used;
+            _flightBatch.Flush();
         }
 
         private void EnsureProjectilePoolSize(int required)
@@ -2635,27 +2657,52 @@ namespace Arena.Networking.Unity
 
                     case CombatVisualEventKind.GroundZone:
                         AudioManager.Play(SfxGroup.K2Cast, 0.65f);
-                        Color zoneColor = ElementVfxPalette.GetColor((ElementType)Mathf.Clamp(ev.Value, 0, 8));
+                        ElementType zoneElem = (ElementType)Mathf.Clamp(ev.Value, 0, 8);
                         float zoneDuration = Mathf.Clamp(ev.AngleDeg, 0.25f, 15f);
-                        SpawnVfxDisc(
-                            new Vector3(ev.X, 0.12f, ev.Z),
-                            new Vector3(ev.Radius * 2f, 0.05f, ev.Radius * 2f),
-                            Quaternion.identity,
-                            zoneColor,
-                            zoneDuration
-                        );
+                        if (zoneElem == ElementType.Fire && _fireVfxPool != null)
+                        {
+                            _fireVfxPool.SpawnFireTrail(
+                                new Vector3(ev.X, 0f, ev.Z),
+                                ev.Radius,
+                                zoneDuration,
+                                GetSettings().QualityLevel,
+                                ++_fireVfxSeed);
+                        }
+                        else
+                        {
+                            Color zoneColor = ElementVfxPalette.GetColor(zoneElem);
+                            SpawnVfxDisc(
+                                new Vector3(ev.X, 0.12f, ev.Z),
+                                new Vector3(ev.Radius * 2f, 0.05f, ev.Radius * 2f),
+                                Quaternion.identity,
+                                zoneColor,
+                                zoneDuration
+                            );
+                        }
                         break;
 
                     case CombatVisualEventKind.Explosion:
                         AudioManager.Play(SfxGroup.K2Cast, 0.7f);
-                        Color blastColor = ElementVfxPalette.GetColor((ElementType)Mathf.Clamp(ev.Value, 0, 8));
-                        SpawnVfxDisc(
-                            new Vector3(ev.X, 0.16f, ev.Z),
-                            new Vector3(ev.Radius * 2f, 0.10f, ev.Radius * 2f),
-                            Quaternion.identity,
-                            blastColor,
-                            0.30f
-                        );
+                        ElementType blastElem = (ElementType)Mathf.Clamp(ev.Value, 0, 8);
+                        if (blastElem == ElementType.Fire && _fireVfxPool != null)
+                        {
+                            _fireVfxPool.SpawnFireExplosion(
+                                new Vector3(ev.X, 0f, ev.Z),
+                                ev.Radius,
+                                GetSettings().QualityLevel,
+                                ++_fireVfxSeed);
+                        }
+                        else
+                        {
+                            Color blastColor = ElementVfxPalette.GetColor(blastElem);
+                            SpawnVfxDisc(
+                                new Vector3(ev.X, 0.16f, ev.Z),
+                                new Vector3(ev.Radius * 2f, 0.10f, ev.Radius * 2f),
+                                Quaternion.identity,
+                                blastColor,
+                                0.30f
+                            );
+                        }
                         break;
 
                     case CombatVisualEventKind.DamageHit:
@@ -2683,25 +2730,17 @@ namespace Arena.Networking.Unity
         private void SyncProjectileVisuals(IReadOnlyList<SyncedProjectileState> projectiles)
         {
             int count = projectiles != null ? projectiles.Count : 0;
-            EnsureProjectilePoolSize(count);
-
-            for (int i = 0; i < _projectilePool.Count; i++)
+            _flightBatch.Begin(GetSettings().QualityLevel);
+            int used = 0;
+            for (int i = 0; i < count; i++)
             {
-                GameObject go = _projectilePool[i];
-                if (i < count)
-                {
-                    SyncedProjectileState p = projectiles[i];
-                    go.SetActive(true);
-                    ApplyProjectileVisual(go, p.Kind, p.X, p.Z, p.DirX, p.DirZ, p.Radius);
-                }
-                else
-                {
-                    go.SetActive(false);
-                }
+                var p = projectiles[i];
+                DrawProjectile(ref used, p.Kind, p.X, p.Z, p.DirX, p.DirZ, p.Radius, p.Id);
             }
+            EndProjectileFrame(used);
         }
 
-        private void ApplyProjectileVisual(GameObject go, byte encodedKind, float x, float z, float dirX, float dirZ, float radius)
+        private void ApplyProjectileVisual(GameObject go, byte encodedKind, float x, float z, float dirX, float dirZ, float radius, uint projectileId = 0u)
         {
             float baseDiam = Mathf.Max(0.32f, radius * 2f);
             float yaw = Mathf.Atan2(dirX, dirZ) * Mathf.Rad2Deg;
@@ -2738,8 +2777,16 @@ namespace Arena.Networking.Unity
             go.transform.localScale = scale;
             Transform headTf = go.transform.Find("ProjHead");
             Transform tailTf = go.transform.Find("ProjTail");
-            if (headTf != null && tailTf != null)
+            if (encodedKind == (byte)(10 + (byte)K2DeliveryKind.ProjectileExplosive))
             {
+                FireVfxPool.ApplyFireballVisual(go, projectileId, Time.unscaledTime, radius, GetSettings().QualityLevel, SetRendererColor);
+            }
+            else if (headTf != null && tailTf != null)
+            {
+                // Reset local transforms in case this pooled projectile was previously used as a Fireball.
+                headTf.localScale = Vector3.one;
+                tailTf.localPosition = new Vector3(0f, 0f, -0.45f);
+                tailTf.localScale = Vector3.one;
                 // UX-016: Bright white-tinted leading core + saturated element tail for clear flight direction.
                 SetRendererColor(headTf.GetComponent<Renderer>(), Color.Lerp(color, Color.white, 0.45f));
                 SetRendererColor(tailTf.GetComponent<Renderer>(), new Color(color.r, color.g, color.b, 0.72f));
@@ -2835,6 +2882,7 @@ namespace Arena.Networking.Unity
 
         private void UpdateActiveVfx(float dt)
         {
+            _fireVfxPool?.Step(dt);
             for (int i = _activeVfx.Count - 1; i >= 0; i--)
             {
                 ActiveVfxInstance inst = _activeVfx[i];
@@ -2862,6 +2910,7 @@ namespace Arena.Networking.Unity
 
             _activeVfx.Clear();
             _vfxRingPool?.Clear();
+            _fireVfxPool?.ClearAll();
         }
 
         private AvatarView GetOrCreateAvatar(SyncedSlotState slot)
@@ -3106,6 +3155,9 @@ namespace Arena.Networking.Unity
             }
 
             _projectilePool.Clear();
+            _usedProjectileRigs = 0;
+            _flightBatch?.Begin(GetSettings().QualityLevel);
+            _flightBatch?.Flush();
         }
 
         private void SyncExpOrbVisuals(IReadOnlyList<ExpOrbRecord> orbs)
@@ -3120,20 +3172,20 @@ namespace Arena.Networking.Unity
                     ResolveAvatarMaterial(),
                     SetRendererColor);
                 _expOrbPool.Add(crystal);
+                crystal.SetActive(false);
+                _visibleOrbBindings.Add(null);
             }
 
             for (int i = 0; i < _expOrbPool.Count; i++)
             {
+                ExpOrbRecord next = i < count && !orbs[i].IsCollected ? orbs[i] : null;
+                ExpOrbRecord previous = _visibleOrbBindings[i];
+                if (ReferenceEquals(previous, next)) continue;
+                _visibleOrbBindings[i] = next;
                 GameObject go = _expOrbPool[i];
-                if (i < count && !orbs[i].IsCollected)
-                {
-                    go.SetActive(true);
-                    go.transform.position = new Vector3(orbs[i].PosX, 0.25f, orbs[i].PosZ);
-                }
-                else
-                {
-                    go.SetActive(false);
-                }
+                if (next != null)
+                    go.transform.position = new Vector3(next.PosX, 0.25f, next.PosZ);
+                if ((previous == null) != (next == null)) go.SetActive(next != null);
             }
         }
 
@@ -3145,6 +3197,7 @@ namespace Arena.Networking.Unity
             }
 
             _expOrbPool.Clear();
+            _visibleOrbBindings.Clear();
         }
 
         private void ClearVfx()
