@@ -24,6 +24,32 @@ namespace Arena.Tests.EditMode
             _map = ArenaMap.CreateDefault(_config);
         }
 
+        [TestCase("NV01")]
+        [TestCase("NV02")]
+        [TestCase("NV03")]
+        [TestCase("NV04")]
+        public void BasicAttack_BlockedByThinWall_ButHitsInOpenLane(string character)
+        {
+            var map = new ArenaMap(80f, 80f, new[] { new ArenaWallRect(0f, 0f, 0.6f, 8f) });
+            var combat = new CombatSystem(_config, map, _clock, _random, _logger);
+            var actor = combat.AddOrUpdateCombatant(PlayerId.NewId(), 0, "A", character, RoomState.Playing);
+            var target = combat.AddOrUpdateCombatant(PlayerId.NewId(), 1, "B", "NV01", RoomState.Playing);
+            foreach (float lane in new[] { 0f, 6f })
+            {
+                actor.SetPosition(-0.86f, lane);
+                target.SetPosition(0.86f, lane);
+                Assert.IsTrue(combat.ApplyCommand(actor.PlayerId, moveX: 0f, moveY: 0f,
+                    aimX: 1f, aimY: 0f, aimTap: false, roomState: RoomState.Playing).TriggeredAttack);
+                for (int i = 0; i < 100; i++)
+                {
+                    _clock.Advance(0.02f);
+                    combat.Step(0.02f);
+                }
+                if (lane == 0f) Assert.AreEqual(target.MaxHp, target.CurrentHp);
+                else Assert.Less(target.CurrentHp, target.MaxHp);
+            }
+        }
+
         [Test]
         public void HappyPath_CharacterCatalog_HasFourMvpCharacters_AndInvalidIdFallsBackToNV01()
         {

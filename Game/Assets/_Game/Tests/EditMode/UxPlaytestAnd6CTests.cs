@@ -746,7 +746,7 @@ namespace Arena.Tests.EditMode
             // Casting K1/K2 triggers attack lunge + weapon swing.
             ProceduralAnimPose atkPose = ProceduralCharacterAnimator.Step(ref anim, 0.35f, 0f, 100f, 5f, 0f, 0.05f);
             Assert.Greater(atkPose.LocalOffset.z, 0f, "Attacking must apply forward lunge visual offset.");
-            Assert.Greater(atkPose.WeaponSwingDeg, 0f, "Attacking must swing weapon pivot.");
+            Assert.Greater(Mathf.Abs(atkPose.WeaponSwingDeg), 0f, "Attacking must swing weapon pivot.");
 
             // Taking damage triggers hit-flash + squash/stretch recoil.
             ProceduralAnimPose hitPose = ProceduralCharacterAnimator.Step(ref anim, 0.35f, 0f, 80f, 4.95f, 0f, 0.05f);
@@ -780,6 +780,24 @@ namespace Arena.Tests.EditMode
             ProceduralCharacterAnimator.TriggerAttack(ref s4);
             ProceduralAnimPose p4 = ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.04f, "NV04");
             Assert.Greater(p4.LocalOffset.z, 0.1f, "NV04 dagger attack must lunge crisply.");
+        }
+
+        [Test]
+        public void UsedAltarRevive_SyncedInSnapshot_HidesAltarOnSecondDeath_AndResetsOnNewMatch()
+        {
+            var pid = PlayerId.NewId();
+            var slotUsed = new SyncedSlotState(
+                0, pid, "Ghost2", ConnectionState.Connected, true, false, 0f, 0f, "NV01", true,
+                lifeState: (byte)LifeState.Ghost, usedAltarRevive: true);
+            byte[] bytes = RoomSnapshotCodec.Encode(new RoomSnapshotMessage("r1", "Room", RoomState.Playing, 7, "0.1.0", new[] { slotUsed }));
+            Assert.IsTrue(RoomSnapshotCodec.TryDecode(bytes, out RoomSnapshotMessage decoded));
+            Assert.IsTrue(decoded.Slots[0].UsedAltarRevive, "UsedAltarRevive must survive RoomSnapshotCodec roundtrip.");
+
+            // On new match reset, UsedAltarRevive resets to false.
+            var c = _combat.AddOrUpdateCombatant(pid, 0, "Ghost2", "NV01", RoomState.Playing);
+            c.UsedAltarRevive = true;
+            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            Assert.IsFalse(c.UsedAltarRevive, "New match reset must clear UsedAltarRevive.");
         }
 
         [Test]

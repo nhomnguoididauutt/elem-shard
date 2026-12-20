@@ -308,7 +308,8 @@ namespace Arena.Networking
                     c.Status.IsStealthed,
                     c.RerollCharges,
                     c.HeartsCollected,
-                    c.AltarProgressSeconds
+                    c.AltarProgressSeconds,
+                    c.UsedAltarRevive
                 ));
             }
 

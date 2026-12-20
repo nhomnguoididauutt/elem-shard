@@ -947,7 +947,7 @@ namespace Arena.Networking.Unity
 
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
-                    bool canUseAltar = activeSlot.RevivesRemaining > 0 && (!_runtime.HasWorldProps || !_runtime.LatestWorldProps.RevivesLocked);
+                    bool canUseAltar = !activeSlot.UsedAltarRevive && (!_runtime.HasWorldProps || !_runtime.LatestWorldProps.RevivesLocked);
                     string ghostText = canUseAltar
                         ? $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}  |  Bàn thờ: {activeSlot.AltarProgressSeconds:F1}/{_config.AltarDurationSeconds:F1}s"
                         : $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}";
@@ -1420,9 +1420,8 @@ namespace Arena.Networking.Unity
             }
 
             Material mat = ResolveAvatarMaterial();
-            bool showLocalHearts = !wp.RevivesLocked &&
-                                   TryFindLocalSlot(out SyncedSlotState localHeartSlot) &&
-                                   localHeartSlot.LifeState == (byte)LifeState.Ghost;
+            bool hasLocalSlot = TryFindLocalSlot(out SyncedSlotState localHeartSlot);
+            bool showLocalHearts = !wp.RevivesLocked && hasLocalSlot && localHeartSlot.LifeState == (byte)LifeState.Ghost;
             IReadOnlyList<SyncedHeartState> privateHearts = showLocalHearts ? _runtime.LocalPrivateHearts : Array.Empty<SyncedHeartState>();
             int activeHearts = 0;
             for (int i = 0; i < privateHearts.Count; i++)
@@ -1449,7 +1448,7 @@ namespace Arena.Networking.Unity
                 _heartPool[i].SetActive(false);
             }
 
-            bool showLocalAltars = showLocalHearts && localHeartSlot.RevivesRemaining > 0;
+            bool showLocalAltars = showLocalHearts && !localHeartSlot.UsedAltarRevive;
             int activeAltars = 0;
             for (int i = 0; showLocalAltars && i < wp.Altars.Count; i++)
             {

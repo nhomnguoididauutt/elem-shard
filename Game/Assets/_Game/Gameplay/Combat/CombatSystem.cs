@@ -467,7 +467,7 @@ namespace Arena.Gameplay
             {
                 if (aimTap)
                 {
-                    CombatantState nearest = FindNearestLivingEnemy(actor, actor.Stats.Get(StatId.AttackRange));
+                    CombatantState nearest = FindNearestLivingEnemy(actor, actor.Stats.Get(StatId.AttackRange), requireSight: true);
                     if (nearest != null)
                     {
                         actor.SetAim(nearest.PosX - actor.PosX, nearest.PosZ - actor.PosZ);
@@ -1102,6 +1102,7 @@ namespace Arena.Gameplay
                 float dz = target.PosZ - cz;
                 if ((dx * dx) + (dz * dz) > maxDistSq) continue;
 
+                if (isBasicAttack && _map.SegmentHitsWall(cx, cz, target.PosX, target.PosZ, out _, out _)) continue;
                 DamageResult res = ApplyDamageWithDiagnostics(attacker, target, dmg, isBasicAttack: isBasicAttack);
                 if (res.Applied)
                 {
@@ -1122,6 +1123,7 @@ namespace Arena.Gameplay
                 float dz = boss.PosZ - cz;
                 if ((dx * dx) + (dz * dz) <= bossMaxDist * bossMaxDist)
                 {
+                    if (isBasicAttack && _map.SegmentHitsWall(cx, cz, boss.PosX, boss.PosZ, out _, out _)) return;
                     DamageResult res = ApplyDamageWithDiagnostics(attacker, boss, dmg, isBasicAttack: isBasicAttack);
                     if (res.Applied)
                     {
@@ -1253,6 +1255,12 @@ namespace Arena.Gameplay
                 proj.IsBasicAttack = true;
                 proj.X = actor.PosX + (dx * (_config.DefaultCharacterRadius + 0.15f));
                 proj.Z = actor.PosZ + (dz * (_config.DefaultCharacterRadius + 0.15f));
+                // A muzzle against cover must start its sweep on the shooter's side.
+                if (_map.SegmentHitsWall(actor.PosX, actor.PosZ, proj.X, proj.Z, out _, out _))
+                {
+                    proj.X = actor.PosX;
+                    proj.Z = actor.PosZ;
+                }
                 proj.DirX = dx;
                 proj.DirZ = dz;
                 proj.Speed = speed;
@@ -1284,8 +1292,10 @@ namespace Arena.Gameplay
                 bool hitWall = _map.SegmentHitsWall(proj.X, proj.Z, nextX, nextZ, out float wallX, out float wallZ);
                 if (hitWall)
                 {
-                    proj.X = wallX;
-                    proj.Z = wallZ;
+                    // Keep splash origins just outside the closed wall rectangle.
+                    float backoff = proj.IsBasicAttack ? 0.001f : 0f;
+                    proj.X = wallX - proj.DirX * backoff;
+                    proj.Z = wallZ - proj.DirZ * backoff;
                     remove = true;
                 }
                 else
@@ -1404,7 +1414,8 @@ namespace Arena.Gameplay
 
                 float dx = target.PosX - proj.X;
                 float dz = target.PosZ - proj.Z;
-                if ((dx * dx) + (dz * dz) <= hitRadiusSq) return target;
+                if ((dx * dx) + (dz * dz) <= hitRadiusSq &&
+                    (!proj.IsBasicAttack || !_map.SegmentHitsWall(proj.X, proj.Z, target.PosX, target.PosZ, out _, out _))) return target;
             }
 
             if (_boss.IsAlive && _boss.State != null && _boss.State.PlayerId != proj.OwnerId && !proj.HitTargets.Contains(_boss.State.PlayerId))
@@ -1412,13 +1423,14 @@ namespace Arena.Gameplay
                 float bRad = proj.Radius + BossHitRadius;
                 float dx = _boss.State.PosX - proj.X;
                 float dz = _boss.State.PosZ - proj.Z;
-                if ((dx * dx) + (dz * dz) <= bRad * bRad) return _boss.State;
+                if ((dx * dx) + (dz * dz) <= bRad * bRad &&
+                    (!proj.IsBasicAttack || !_map.SegmentHitsWall(proj.X, proj.Z, _boss.State.PosX, _boss.State.PosZ, out _, out _))) return _boss.State;
             }
 
             return null;
         }
 
-        private CombatantState FindNearestLivingEnemy(CombatantState actor, float maxRange)
+        private CombatantState FindNearestLivingEnemy(CombatantState actor, float maxRange, bool requireSight = false)
         {
             float bestDistSq = maxRange * maxRange;
             CombatantState best = null;
@@ -1430,7 +1442,7 @@ namespace Arena.Gameplay
                 float dx = candidate.PosX - actor.PosX;
                 float dz = candidate.PosZ - actor.PosZ;
                 float distSq = (dx * dx) + (dz * dz);
-                if (distSq <= bestDistSq)
+                if (distSq <= bestDistSq && (!requireSight || !_map.SegmentHitsWall(actor.PosX, actor.PosZ, candidate.PosX, candidate.PosZ, out _, out _)))
                 {
                     bestDistSq = distSq;
                     best = candidate;
@@ -1442,7 +1454,7 @@ namespace Arena.Gameplay
                 float dx = _boss.State.PosX - actor.PosX;
                 float dz = _boss.State.PosZ - actor.PosZ;
                 float distSq = (dx * dx) + (dz * dz);
-                if (distSq <= bestDistSq)
+                if (distSq <= bestDistSq && (!requireSight || !_map.SegmentHitsWall(actor.PosX, actor.PosZ, _boss.State.PosX, _boss.State.PosZ, out _, out _)))
                 {
                     best = _boss.State;
                 }

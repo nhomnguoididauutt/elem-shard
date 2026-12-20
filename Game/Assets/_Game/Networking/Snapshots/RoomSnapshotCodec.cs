@@ -66,6 +66,7 @@ namespace Arena.Networking
         public int RerollCharges { get; }
         public int HeartsCollected { get; }
         public float AltarProgressSeconds { get; }
+        public bool UsedAltarRevive { get; }
 
         public SyncedSlotState(
             int slotIndex,
@@ -98,7 +99,8 @@ namespace Arena.Networking
             bool isStealthed = false,
             int rerollCharges = 0,
             int heartsCollected = 0,
-            float altarProgressSeconds = 0f)
+            float altarProgressSeconds = 0f,
+            bool usedAltarRevive = false)
         {
             SlotIndex = slotIndex;
             PlayerId = playerId;
@@ -131,6 +133,7 @@ namespace Arena.Networking
             RerollCharges = Math.Max(0, rerollCharges);
             HeartsCollected = Math.Max(0, heartsCollected);
             AltarProgressSeconds = Math.Max(0f, altarProgressSeconds);
+            UsedAltarRevive = usedAltarRevive;
         }
     }
 
@@ -266,6 +269,7 @@ namespace Arena.Networking
                 writer.Write((byte)Math.Clamp(slot.RerollCharges, 0, 255));
                 writer.Write((byte)Math.Clamp(slot.HeartsCollected, 0, 255));
                 writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.AltarProgressSeconds * 100f), 0, ushort.MaxValue));
+                writer.Write(slot.UsedAltarRevive);
             }
 
             writer.Flush();
@@ -355,12 +359,13 @@ namespace Arena.Networking
                     int rerolls = reader.ReadByte();
                     int hearts = reader.ReadByte();
                     float altarProgress = reader.ReadUInt16() / 100f;
+                    bool usedAltarRevive = reader.ReadBoolean();
 
                     slots.Add(new SyncedSlotState(
                         slotIndex, pid, displayName, (ConnectionState)rawConn, isHost, isBot, posX, posZ,
                         characterId, isReady, aimX, aimZ, currentHp, maxHp, lifeState, isInvuln, kills, dmgDealt,
                         level, currentExp, expToNext, pendingUpgrades, k1Cd, k2Cd, k2Count, k2Dom, shield, stealthed,
-                        rerolls, hearts, altarProgress));
+                        rerolls, hearts, altarProgress, usedAltarRevive));
                 }
 
                 var projectiles = new List<SyncedProjectileState>();
