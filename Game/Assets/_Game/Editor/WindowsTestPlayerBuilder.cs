@@ -16,7 +16,14 @@ namespace Arena.Editor
         private const string RelativePlaytestUxExe = "../Builds/Windows/PlaytestUX/ArenaPcTest.exe";
         private const string RelativePlaytestSkillsExe = "../Builds/Windows/PlaytestSkills/ArenaPcTest.exe";
         private const string RelativePlaytestArenaExe = "../Builds/Windows/PlaytestArena/ArenaPcTest.exe";
+        private const string RelativePlaytestCombatExe = "../Builds/Windows/PlaytestCombat/ArenaPcTest.exe";
         private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PlaytestCombat PC Player (Windows Mono)")]
+        public static void BuildPlaytestCombatPlayer()
+        {
+            BuildPcPlayerToPath(RelativePlaytestCombatExe, writeStamp: false);
+        }
 
         [MenuItem("Arena/Test/Build PlaytestArena PC Player (Windows Mono)")]
         public static void BuildPlaytestArenaPlayer()

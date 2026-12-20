@@ -50,7 +50,7 @@ namespace Arena.Presentation
             state.HitPulse = 1f;
         }
 
-        public static ProceduralAnimPose Step(ref ProceduralAnimState state, float worldX, float worldZ, float currentHp, float k1Cd, float k2Cd, float dt)
+        public static ProceduralAnimPose Step(ref ProceduralAnimState state, float worldX, float worldZ, float currentHp, float k1Cd, float k2Cd, float dt, string characterId = "NV01")
         {
             if (dt <= 0f) dt = 0.016f;
 
@@ -100,9 +100,42 @@ namespace Arena.Presentation
             state.HitPulse = Mathf.Max(0f, state.HitPulse - (dt / HitDurationSeconds));
 
             float bobY = moving ? Mathf.Abs(Mathf.Sin(state.WalkPhase)) * 0.09f : 0f;
-            float lungeZ = state.AttackPulse * 0.16f;
             float pitchTilt = moving ? 7f : 0f;
-            float weaponSwing = Mathf.Sin(state.AttackPulse * Mathf.PI) * 48f;
+            float lungeZ;
+            float weaponSwing;
+            if (state.AttackPulse > 0.001f)
+            {
+                float p = state.AttackPulse;
+                if (characterId == "NV01")
+                {
+                    // Wide unmistakable greatsword cleave sweep (-65 deg to +80 deg).
+                    lungeZ = p * 0.22f;
+                    weaponSwing = Mathf.Lerp(80f, -65f, p);
+                }
+                else if (characterId == "NV02")
+                {
+                    // Crisp bow recoil back then snap forward.
+                    lungeZ = -Mathf.Sin(p * Mathf.PI) * 0.14f;
+                    weaponSwing = Mathf.Sin(p * Mathf.PI) * 14f;
+                }
+                else if (characterId == "NV03")
+                {
+                    // Arcane staff forward thrust & arcane pulse.
+                    lungeZ = Mathf.Sin(p * Mathf.PI) * 0.20f;
+                    weaponSwing = Mathf.Sin(p * Mathf.PI) * 24f;
+                }
+                else
+                {
+                    // NV04 fast twin-dagger snappy slash.
+                    lungeZ = p * 0.24f;
+                    weaponSwing = Mathf.Sin(p * Mathf.PI * 2f) * 52f;
+                }
+            }
+            else
+            {
+                lungeZ = 0f;
+                weaponSwing = 0f;
+            }
 
             float hitSquash = state.HitPulse * 0.14f;
             Vector3 scale = new Vector3(1f + hitSquash, 1f - (hitSquash * 0.8f), 1f + hitSquash);

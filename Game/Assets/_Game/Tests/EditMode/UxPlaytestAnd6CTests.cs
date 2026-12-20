@@ -755,6 +755,34 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
+        public void VisualUpgrade_BasicAttackAnimations_DifferentiateAllFourCharacters_WithWideSwordSwingForNV01()
+        {
+            var s1 = new ProceduralAnimState();
+            ProceduralCharacterAnimator.Step(ref s1, 0f, 0f, 100f, 0f, 0f, 0.05f, "NV01");
+            ProceduralCharacterAnimator.TriggerAttack(ref s1);
+            ProceduralAnimPose p1 = ProceduralCharacterAnimator.Step(ref s1, 0f, 0f, 100f, 0f, 0f, 0.04f, "NV01");
+            Assert.Greater(Mathf.Abs(p1.WeaponSwingDeg), 30f, "NV01 greatsword must have wide visible cleave swing.");
+
+            var s2 = new ProceduralAnimState();
+            ProceduralCharacterAnimator.Step(ref s2, 0f, 0f, 100f, 0f, 0f, 0.05f, "NV02");
+            ProceduralCharacterAnimator.TriggerAttack(ref s2);
+            ProceduralAnimPose p2 = ProceduralCharacterAnimator.Step(ref s2, 0f, 0f, 100f, 0f, 0f, 0.04f, "NV02");
+            Assert.Less(p2.LocalOffset.z, 0f, "NV02 bow attack must show recoil pull-back.");
+
+            var s3 = new ProceduralAnimState();
+            ProceduralCharacterAnimator.Step(ref s3, 0f, 0f, 100f, 0f, 0f, 0.05f, "NV03");
+            ProceduralCharacterAnimator.TriggerAttack(ref s3);
+            ProceduralAnimPose p3 = ProceduralCharacterAnimator.Step(ref s3, 0f, 0f, 100f, 0f, 0f, 0.04f, "NV03");
+            Assert.Greater(p3.LocalOffset.z, 0f, "NV03 staff attack must thrust forward.");
+
+            var s4 = new ProceduralAnimState();
+            ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.05f, "NV04");
+            ProceduralCharacterAnimator.TriggerAttack(ref s4);
+            ProceduralAnimPose p4 = ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.04f, "NV04");
+            Assert.Greater(p4.LocalOffset.z, 0.1f, "NV04 dagger attack must lunge crisply.");
+        }
+
+        [Test]
         public void Ux011_BossSpawnsOnlyWhenGroundExpAtOrBelow20Percent_NeverBy120sTimer()
         {
             var p1 = PlayerId.NewId();

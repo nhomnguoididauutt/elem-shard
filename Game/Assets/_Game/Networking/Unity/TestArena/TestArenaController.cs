@@ -896,7 +896,21 @@ namespace Arena.Networking.Unity
 
             if (!inLobby && !inResults && TryFindLocalSlot(out SyncedSlotState activeSlot))
             {
-                if (snap.State == RoomState.FinalDuel)
+                if (localSlot.LifeState == (byte)LifeState.Ghost && _runtime.HasWorldProps && !_runtime.LatestWorldProps.RevivesLocked)
+            {
+                IReadOnlyList<SyncedHeartState> hearts = _runtime.LocalPrivateHearts;
+                int shown = 0;
+                for (int i = 0; i < hearts.Count; i++)
+                {
+                    SyncedHeartState h = hearts[i];
+                    if (h.IsCollected) continue;
+                    DrawSingleEdgeIndicator(virtualWidth, virtualHeight, localSlot.PosX, localSlot.PosZ,
+                        h.PosX, h.PosZ, "TIM", HeartColor, (shown - 2) * 34f);
+                    shown++;
+                }
+            }
+
+            if (snap.State == RoomState.FinalDuel)
                 {
                     GUIContent duelContent = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconBoss, "FINAL DUEL — NO REVIVE");
                     GUI.Box(new Rect((virtualWidth - 290f) * 0.5f, 14f, 290f, 34f), duelContent, _panelStyle);
@@ -933,10 +947,12 @@ namespace Arena.Networking.Unity
 
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
-                    GUIContent ghostContent = ArenaIconRegistry.BuildContent(
-                        ArenaIconRegistry.IconHeart,
-                        $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}  |  Bàn thờ: {activeSlot.AltarProgressSeconds:F1}/{_config.AltarDurationSeconds:F1}s");
-                    GUI.Box(new Rect((virtualWidth - 340f) * 0.5f, virtualHeight - 170f, 340f, 56f), ghostContent, _panelStyle);
+                    bool canUseAltar = activeSlot.RevivesRemaining > 0 && (!_runtime.HasWorldProps || !_runtime.LatestWorldProps.RevivesLocked);
+                    string ghostText = canUseAltar
+                        ? $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}  |  Bàn thờ: {activeSlot.AltarProgressSeconds:F1}/{_config.AltarDurationSeconds:F1}s"
+                        : $"HỒN MA — Tim: {activeSlot.HeartsCollected}/{_config.HeartsRequired}";
+                    GUIContent ghostContent = ArenaIconRegistry.BuildContent(ArenaIconRegistry.IconHeart, ghostText);
+                    GUI.Box(new Rect((virtualWidth - 360f) * 0.5f, virtualHeight - 170f, 360f, 56f), ghostContent, _panelStyle);
                 }
 
                 if (activeSlot.ShieldAmount > 0.1f)
@@ -1145,6 +1161,20 @@ namespace Arena.Networking.Unity
             {
                 DrawSingleEdgeIndicator(virtualWidth, virtualHeight, localSlot.PosX, localSlot.PosZ,
                     _runtime.LatestWorldProps.Boss.PosX, _runtime.LatestWorldProps.Boss.PosZ, "BOSS", BossColor, 0f);
+            }
+
+            if (localSlot.LifeState == (byte)LifeState.Ghost && _runtime.HasWorldProps && !_runtime.LatestWorldProps.RevivesLocked)
+            {
+                IReadOnlyList<SyncedHeartState> hearts = _runtime.LocalPrivateHearts;
+                int shown = 0;
+                for (int i = 0; i < hearts.Count; i++)
+                {
+                    SyncedHeartState h = hearts[i];
+                    if (h.IsCollected) continue;
+                    DrawSingleEdgeIndicator(virtualWidth, virtualHeight, localSlot.PosX, localSlot.PosZ,
+                        h.PosX, h.PosZ, "TIM", HeartColor, (shown - 2) * 34f);
+                    shown++;
+                }
             }
 
             if (snap.State == RoomState.FinalDuel)
@@ -1419,8 +1449,9 @@ namespace Arena.Networking.Unity
                 _heartPool[i].SetActive(false);
             }
 
+            bool showLocalAltars = showLocalHearts && localHeartSlot.RevivesRemaining > 0;
             int activeAltars = 0;
-            for (int i = 0; i < wp.Altars.Count; i++)
+            for (int i = 0; showLocalAltars && i < wp.Altars.Count; i++)
             {
                 SyncedAltarState a = wp.Altars[i];
                 if (!a.IsActive) continue;
@@ -1922,7 +1953,8 @@ namespace Arena.Networking.Unity
                     slot.CurrentHp,
                     slot.K1Cooldown,
                     slot.K2Cooldown,
-                    Time.deltaTime);
+                    Time.deltaTime,
+                    view.CharacterId);
 
                 if (view.VisualRig != null)
                 {
@@ -2063,10 +2095,27 @@ namespace Arena.Networking.Unity
 
                 view.Root.transform.position = new Vector3(pose.PosX, 0.5f, pose.PosZ);
 
+                ProceduralAnimPose hostAnimPose = ProceduralCharacterAnimator.Step(
+                    ref view.AnimState,
+                    pose.PosX,
+                    pose.PosZ,
+                    view.AnimState.PrevHp,
+                    view.AnimState.PrevK1Cd,
+                    view.AnimState.PrevK2Cd,
+                    Time.deltaTime,
+                    view.CharacterId);
+
+                if (view.VisualRig != null)
+                {
+                    view.VisualRig.localPosition = hostAnimPose.LocalOffset;
+                    view.VisualRig.localScale = hostAnimPose.LocalScale;
+                    view.VisualRig.localRotation = Quaternion.Euler(hostAnimPose.PitchTiltDeg, 0f, 0f);
+                }
+
                 if (view.FacingPivot != null && ((pose.AimX * pose.AimX) + (pose.AimZ * pose.AimZ)) > 0.01f)
                 {
                     float yawDeg = Mathf.Atan2(pose.AimX, pose.AimZ) * Mathf.Rad2Deg;
-                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg + hostAnimPose.WeaponSwingDeg, 0f);
                 }
 
                 ApplyLifeStateVisuals(view, pose.PlayerId, pose.LifeState, view.PrevShieldAmount);
@@ -2173,6 +2222,31 @@ namespace Arena.Networking.Unity
             }
         }
 
+        private void TriggerNearestAvatarAttackAnim(float eventX, float eventZ)
+        {
+            AvatarView nearest = null;
+            float bestDistSq = 4.0f;
+            foreach (KeyValuePair<PlayerId, AvatarView> kv in _avatars)
+            {
+                AvatarView v = kv.Value;
+                if (v == null || v.Root == null || !v.Root.activeSelf) continue;
+                Vector3 pos = v.Root.transform.position;
+                float dx = pos.x - eventX;
+                float dz = pos.z - eventZ;
+                float dSq = (dx * dx) + (dz * dz);
+                if (dSq < bestDistSq)
+                {
+                    bestDistSq = dSq;
+                    nearest = v;
+                }
+            }
+
+            if (nearest != null)
+            {
+                ProceduralCharacterAnimator.TriggerAttack(ref nearest.AnimState);
+            }
+        }
+
         private void HandleCombatEventsReceived(List<CombatVisualEvent> events)
         {
             int localSlotIndex = _runtime != null ? _runtime.LocalSlotIndex : -1;
@@ -2182,6 +2256,7 @@ namespace Arena.Networking.Unity
                 switch (ev.Kind)
                 {
                     case CombatVisualEventKind.MeleeSlash:
+                        TriggerNearestAvatarAttackAnim(ev.X, ev.Z);
                         AudioManager.Play(SfxGroup.BasicMelee, 0.55f);
                         float slashYaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
                         SpawnVfxDisc(
@@ -2194,6 +2269,7 @@ namespace Arena.Networking.Unity
                         break;
 
                     case CombatVisualEventKind.RangedShot:
+                        TriggerNearestAvatarAttackAnim(ev.X, ev.Z);
                         AudioManager.Play(SfxGroup.BasicRanged, 0.42f);
                         SpawnVfxDisc(
                             new Vector3(ev.X + ev.DirX * 0.7f, 0.55f, ev.Z + ev.DirZ * 0.7f),
