@@ -20,6 +20,7 @@ namespace Arena.Networking
         public float MaxHp { get; }
         public byte LifeState { get; }
         public bool IsInvulnerable { get; }
+        public bool IsStealthed { get; }
 
         public HostAvatarPose(
             PlayerId playerId,
@@ -33,7 +34,8 @@ namespace Arena.Networking
             float currentHp,
             float maxHp,
             byte lifeState,
-            bool isInvulnerable)
+            bool isInvulnerable,
+            bool isStealthed = false)
         {
             PlayerId = playerId;
             SlotIndex = slotIndex;
@@ -47,6 +49,7 @@ namespace Arena.Networking
             MaxHp = maxHp;
             LifeState = lifeState;
             IsInvulnerable = isInvulnerable;
+            IsStealthed = isStealthed;
         }
     }
 
@@ -137,6 +140,42 @@ namespace Arena.Networking
             return _combat.TriggerK2(slot, slot.PlayerId, dto.K2CommandSeq, dto.AimX, dto.AimY, roomState, dto.TargetDistanceRatio);
         }
 
+        public int PruneCombatantsNotInSession(RoomSession session)
+        {
+            if (session == null || session.State == RoomState.Results)
+            {
+                return 0;
+            }
+
+            var toRemove = new List<PlayerId>();
+            IReadOnlyList<PlayerId> keys = _combat.CombatantKeys;
+            for (int i = 0; i < keys.Count; i++)
+            {
+                if (session.FindSlot(keys[i]) == null)
+                {
+                    toRemove.Add(keys[i]);
+                }
+            }
+
+            for (int i = 0; i < toRemove.Count; i++)
+            {
+                _combat.RemoveCombatant(toRemove[i]);
+            }
+
+            return toRemove.Count;
+        }
+
+        public void PrepareMatchStart(RoomSession session, bool spawnExpOrbs = true)
+        {
+            if (session == null)
+            {
+                return;
+            }
+
+            PruneCombatantsNotInSession(session);
+            ResetForMatch(spawnExpOrbs, session.Slots.Count);
+        }
+
         public EndOfTickOutcome HandleExpiredSlots(RoomSession session, IReadOnlyList<PlayerId> expiredPlayers)
         {
             if (session == null || expiredPlayers == null || expiredPlayers.Count == 0)
@@ -222,7 +261,8 @@ namespace Arena.Networking
                     c.CurrentHp,
                     c.MaxHp,
                     (byte)c.LifeState,
-                    c.IsInvulnerable(now)
+                    c.IsInvulnerable(now),
+                    c.Status.IsStealthed
                 );
                 return true;
             }
@@ -265,7 +305,8 @@ namespace Arena.Networking
                     c.CurrentHp,
                     c.MaxHp,
                     (byte)c.LifeState,
-                    c.IsInvulnerable(now)
+                    c.IsInvulnerable(now),
+                    c.Status.IsStealthed
                 ));
             }
 
@@ -301,7 +342,8 @@ namespace Arena.Networking
                     c.CurrentHp,
                     c.MaxHp,
                     (byte)c.LifeState,
-                    c.IsInvulnerable(now)
+                    c.IsInvulnerable(now),
+                    c.Status.IsStealthed
                 ));
             }
 
@@ -310,6 +352,11 @@ namespace Arena.Networking
 
         public RoomSnapshotMessage BuildSnapshot(RoomSession session)
         {
+            if (session.State == RoomState.Lobby || session.State == RoomState.Countdown || session.State == RoomState.Loading)
+            {
+                PruneCombatantsNotInSession(session);
+            }
+
             _snapshotSlotsBuffer.Clear();
             double now = _clock.ElapsedSeconds;
             for (int i = 0; i < session.Slots.Count; i++)

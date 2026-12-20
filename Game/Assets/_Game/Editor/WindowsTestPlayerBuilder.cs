@@ -30,7 +30,14 @@ namespace Arena.Editor
         private const string RelativePlaytestFireFixExe = "../Builds/Windows/PlaytestFireFix/ArenaPcTest.exe";
         private const string RelativePlaytestHudExe = "../Builds/Windows/PlaytestHUD/ArenaPcTest.exe";
         private const string RelativePlaytestHudFixExe = "../Builds/Windows/PlaytestHUDFix/ArenaPcTest.exe";
+        private const string RelativePlaytestHudReviewExe = "../Builds/Windows/PlaytestHUDReview/ArenaPcTest.exe";
         private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PlaytestHUDReview PC Player (Windows Mono)")]
+        public static void BuildPlaytestHudReviewPlayer()
+        {
+            BuildPcPlayerToPath(RelativePlaytestHudReviewExe, writeStamp: false);
+        }
 
         [MenuItem("Arena/Test/Build PlaytestHUDFix PC Player (Windows Mono)")]
         public static void BuildPlaytestHudFixPlayer()

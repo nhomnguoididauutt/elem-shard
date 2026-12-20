@@ -599,7 +599,7 @@ namespace Arena.Networking.Unity
 
             EnsureGuiStyles();
 
-            float scale = Mathf.Clamp(Screen.height / VirtualReferenceHeight, 0.85f, 2.2f);
+            float scale = ComputeHudGuiScale(Screen.height);
             float virtualWidth = Screen.width / scale;
             float virtualHeight = Screen.height / scale;
 
@@ -1805,6 +1805,11 @@ namespace Arena.Networking.Unity
             DrawJoystickVisual(center, outerSize, knobSize, _aimVector, _aimTouchId == -1 ? "NGẮM\n(Chạm/Giữ)" : string.Empty);
         }
 
+        public static float ComputeHudGuiScale(float screenHeight)
+        {
+            return Mathf.Clamp(screenHeight / VirtualReferenceHeight, 0.85f, 2.2f);
+        }
+
         public static Rect ComputeArenaMenuButtonRect(float virtualWidth, float margin = 12f)
         {
             return new Rect(virtualWidth - 110f - margin, margin, 110f, 38f);
@@ -2228,7 +2233,7 @@ namespace Arena.Networking.Unity
                 EnhancedTouch touch = touches[i];
                 if (touch.phase == InputTouchPhase.Began)
                 {
-                    float guiScale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 720f), 0.72f, 1.35f);
+                    float guiScale = ComputeHudGuiScale(Screen.height);
                     if (IsScreenPointOverArenaMenu(touch.screenPosition, Screen.width, Screen.height, guiScale, _arenaMenuExpanded))
                     {
                         continue;
@@ -2544,6 +2549,8 @@ namespace Arena.Networking.Unity
                 }
 
                 view.Root.transform.position = new Vector3(pose.PosX, 0.5f, pose.PosZ);
+                view.LastLifeState = pose.LifeState;
+                view.LastIsStealthed = pose.IsStealthed;
 
                 ProceduralAnimPose hostAnimPose = ProceduralCharacterAnimator.Step(
                     ref view.AnimState,
