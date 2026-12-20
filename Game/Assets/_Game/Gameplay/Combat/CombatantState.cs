@@ -188,8 +188,13 @@ namespace Arena.Gameplay
 
         public void SetAim(float x, float z)
         {
+            if (float.IsNaN(x) || float.IsInfinity(x) || float.IsNaN(z) || float.IsInfinity(z))
+            {
+                return;
+            }
+
             float magSq = (x * x) + (z * z);
-            if (magSq < 0.0001f)
+            if (float.IsNaN(magSq) || float.IsInfinity(magSq) || magSq < 0.0001f)
             {
                 return;
             }

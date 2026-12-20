@@ -1914,6 +1914,148 @@ namespace Arena.Tests.EditMode
             }
         }
 
+        [Test]
+        public void K2AimValidation_NonFiniteAimRejectedInCodecAndHost_WithoutCorruptingAimOrConsumingChain()
+        {
+            float[] badValues = { float.NaN, float.PositiveInfinity, float.NegativeInfinity };
+            for (int i = 0; i < badValues.Length; i++)
+            {
+                float bad = badValues[i];
+
+                // Legacy 12-byte packet with bad AimX or AimY -> rejected.
+                byte[] legX = new byte[12];
+                BitConverter.GetBytes(1u).CopyTo(legX, 0);
+                BitConverter.GetBytes(bad).CopyTo(legX, 4);
+                BitConverter.GetBytes(0f).CopyTo(legX, 8);
+                Assert.IsFalse(K2CastCodec.TryDecode(legX, out _), $"Legacy 12B packet with AimX={bad} must be rejected.");
+
+                byte[] legY = new byte[12];
+                BitConverter.GetBytes(1u).CopyTo(legY, 0);
+                BitConverter.GetBytes(1f).CopyTo(legY, 4);
+                BitConverter.GetBytes(bad).CopyTo(legY, 8);
+                Assert.IsFalse(K2CastCodec.TryDecode(legY, out _), $"Legacy 12B packet with AimY={bad} must be rejected.");
+
+                // New 16-byte packet with bad AimX or AimY -> rejected.
+                byte[] newX = K2CastCodec.Encode(new K2CastDto(2u, bad, 0f, 0.5f));
+                byte[] newY = K2CastCodec.Encode(new K2CastDto(2u, 1f, bad, 0.5f));
+                Assert.IsFalse(K2CastCodec.TryDecode(newX, out _), $"New 16B packet with AimX={bad} must be rejected.");
+                Assert.IsFalse(K2CastCodec.TryDecode(newY, out _), $"New 16B packet with AimY={bad} must be rejected.");
+            }
+
+            // Internal Host path + SetAim guard: never corrupts aim, never consumes chain/CD/seq.
+            var hostId = PlayerId.NewId();
+            var hostSlot = new PlayerSlot(hostId, "Host", 0, isHost: true, isBot: false, "NV01");
+            CombatantState actor = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            _combat.K2Manager.AddSkill(actor.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
+            actor.SetAim(1f, 0f);
+
+            actor.SetAim(float.NaN, 0f);
+            actor.SetAim(0f, float.PositiveInfinity);
+            Assert.AreEqual(1f, actor.AimX, 0.0001f);
+            Assert.AreEqual(0f, actor.AimZ, 0.0001f);
+
+            K2CastResult r1 = _combat.TriggerK2(hostSlot, hostId, 1u, float.NaN, 0f, RoomState.Playing, 0.5f);
+            K2CastResult r2 = _combat.TriggerK2(hostSlot, hostId, 2u, 0f, float.NegativeInfinity, RoomState.Playing, 0.5f);
+            Assert.IsFalse(r1.Accepted);
+            Assert.IsFalse(r2.Accepted);
+            Assert.AreEqual(1f, actor.AimX, 0.0001f);
+            Assert.AreEqual(0f, actor.AimZ, 0.0001f);
+            Assert.AreEqual(1, actor.K2Chain.Entries.Count, "Invalid AimX/Y must not consume K2 chain.");
+            Assert.AreEqual(0f, actor.K2Chain.CooldownRemaining, 0.0001f, "Invalid AimX/Y must not trigger K2 cooldown.");
+            Assert.AreEqual(0u, hostSlot.LastProcessedK2Seq, "Invalid AimX/Y must not advance LastProcessedK2Seq.");
+        }
+
+        [Test]
+        public void Ux004_DualGroundZonesAndActualPreviewTransform_IndependentExpectedMath_EdgeAndAreaSize()
+        {
+            CardDefinition darkZone = CardCatalog.GetById("K2_DARK_ZONE");
+            CardDefinition fireTrail = CardCatalog.GetById("K2_FIRE_TRAIL");
+            Assert.IsNotNull(darkZone);
+            Assert.IsNotNull(fireTrail);
+
+            var hostId = PlayerId.NewId();
+            var hostSlot = new PlayerSlot(hostId, "Host", 0, isHost: true, isBot: false, "NV01");
+            CombatantState actor = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Playing);
+            const float areaBonus = 0.40f; // Lan rộng +40% -> AreaSize = 1.40
+            const float expectedArea = 1.40f;
+            float maxX = _map.HalfWidth - 0.5f;
+
+            CardDefinition[][] orders =
+            {
+                new[] { fireTrail, darkZone }, // secondary=FireTrail, primary=DarkZone
+                new[] { darkZone, fireTrail }  // secondary=DarkZone, primary=FireTrail
+            };
+
+            var visualEvents = new List<CombatVisualEvent>();
+            var rigRoot = new GameObject("PreviewTransformFixtureRoot");
+            uint seq = 1u;
+            try
+            {
+                GameObject previewRig = LowPolyVisualFactory.CreateK2PreviewRig(rigRoot.transform, null, null);
+                Transform ringTf = previewRig.transform.Find("PreviewRing");
+                Assert.IsNotNull(ringTf);
+
+                for (int o = 0; o < orders.Length; o++)
+                {
+                    CardDefinition secondary = orders[o][0];
+                    CardDefinition primary = orders[o][1];
+
+                    (float px, float ratio)[] positions =
+                    {
+                        (0f, 0.30f),                  // open field, near aim
+                        (_map.HalfWidth - 1.0f, 1.0f) // arena edge, clamped
+                    };
+
+                    for (int p = 0; p < positions.Length; p++)
+                    {
+                        _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+                        _combat.DevCooldownScale = 0f;
+                        _combat.K2Manager.AddSkill(actor.K2Chain, secondary);
+                        _combat.K2Manager.AddSkill(actor.K2Chain, primary);
+                        actor.Stats.AddModifier(new StatModifier("LAN_RONG", StatId.AreaSize, StatModifierLayer.Percent, areaBonus));
+
+                        float startX = positions[p].px;
+                        float ratio = positions[p].ratio;
+                        actor.SetPosition(startX, 0f);
+                        _combat.DrainVisualEvents(visualEvents);
+
+                        K2CastResult res = _combat.TriggerK2(hostSlot, hostId, seq++, 1f, 0f, RoomState.Playing, targetDistanceRatio: ratio);
+                        Assert.IsTrue(res.Accepted);
+                        _combat.DrainVisualEvents(visualEvents);
+
+                        // Independent expected math (no calls to ResolveGroundZoneCenter/Radius).
+                        float expPrimaryX = Math.Clamp(startX + (primary.Range * ratio), -maxX, maxX);
+                        float expPrimaryRadius = Math.Max(0.8f, primary.Radius * expectedArea);
+                        float expSecondaryX = Math.Clamp(startX + secondary.Range, -maxX, maxX);
+                        float expSecondaryRadius = Math.Max(0.8f, secondary.Radius * expectedArea);
+
+                        CombatVisualEvent primEv = visualEvents.First(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)primary.Element);
+                        CombatVisualEvent secEv = visualEvents.First(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)secondary.Element);
+
+                        Assert.AreEqual(expPrimaryX, primEv.X, 0.01f, $"Order={o} Pos={p}: primary X mismatch.");
+                        Assert.AreEqual(0f, primEv.Z, 0.01f);
+                        Assert.AreEqual(expPrimaryRadius, primEv.Radius, 0.01f, $"Order={o} Pos={p}: primary radius mismatch.");
+
+                        Assert.AreEqual(expSecondaryX, secEv.X, 0.01f, $"Order={o} Pos={p}: secondary must land at max range (clamped).");
+                        Assert.AreEqual(0f, secEv.Z, 0.01f);
+                        Assert.AreEqual(expSecondaryRadius, secEv.Radius, 0.01f, $"Order={o} Pos={p}: secondary radius mismatch.");
+
+                        // Verify actual PreviewRing Unity Transform matches independent expected primary zone.
+                        K2AimPreviewSpec spec = K2AimPreviewModel.BuildPreview(primary, expectedArea);
+                        TestArenaController.ApplyK2PreviewTransform(previewRig, new Vector3(startX, 0f, 0f), 1f, 0f, ratio, spec, _map.HalfWidth, _map.HalfHeight);
+                        Assert.AreEqual(expPrimaryX, ringTf.position.x, 0.01f, $"Order={o} Pos={p}: PreviewRing.position.x mismatch.");
+                        Assert.AreEqual(0f, ringTf.position.z, 0.01f);
+                        Assert.AreEqual(expPrimaryRadius * 2f, ringTf.localScale.x, 0.01f, $"Order={o} Pos={p}: PreviewRing diameter mismatch.");
+                    }
+                }
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(rigRoot);
+            }
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

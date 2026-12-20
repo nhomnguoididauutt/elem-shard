@@ -490,6 +490,11 @@ namespace Arena.Gameplay
 
         public K2CastResult TriggerK2(PlayerSlot slot, PlayerId playerId, uint k2CommandSeq, float aimX, float aimY, RoomState roomState, float targetDistanceRatio = -1f)
         {
+            if (float.IsNaN(aimX) || float.IsInfinity(aimX) || float.IsNaN(aimY) || float.IsInfinity(aimY))
+            {
+                return K2CastResult.Reject(k2CommandSeq, GameplayErrorCode.ActionForbiddenInState);
+            }
+
             if (roomState != RoomState.Playing && roomState != RoomState.FinalDuel)
             {
                 return K2CastResult.Reject(k2CommandSeq, GameplayErrorCode.ActionForbiddenInState);

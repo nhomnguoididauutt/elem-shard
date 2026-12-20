@@ -1942,16 +1942,52 @@ namespace Arena.Networking.Unity
             }
 
             Vector3 origin = localView.Root.transform.position;
-            float yaw = Mathf.Atan2(_k2AimController.AimDirX, _k2AimController.AimDirZ) * Mathf.Rad2Deg;
             _k2PreviewRig.SetActive(true);
-            _k2PreviewRig.transform.position = new Vector3(origin.x, 0f, origin.z);
-            _k2PreviewRig.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            ApplyK2PreviewTransform(
+                _k2PreviewRig,
+                origin,
+                _k2AimController.AimDirX,
+                _k2AimController.AimDirZ,
+                _k2AimController.TargetDistanceRatio,
+                spec,
+                _arenaMap.HalfWidth,
+                _arenaMap.HalfHeight);
 
+            Color elemColor = ElementVfxPalette.GetColor(spec.Element);
+            Color previewTint = new Color(elemColor.r, elemColor.g, elemColor.b, 0.52f);
             Transform lineTf = _k2PreviewRig.transform.Find("PreviewLine");
+            if (lineTf != null && lineTf.gameObject.activeSelf)
+            {
+                SetRendererColor(lineTf.GetComponent<Renderer>(), previewTint);
+            }
             Transform ringTf = _k2PreviewRig.transform.Find("PreviewRing");
+            if (ringTf != null && ringTf.gameObject.activeSelf)
+            {
+                SetRendererColor(ringTf.GetComponent<Renderer>(), previewTint);
+            }
+        }
+
+        public static void ApplyK2PreviewTransform(
+            GameObject previewRig,
+            Vector3 origin,
+            float aimDirX,
+            float aimDirZ,
+            float targetDistanceRatio,
+            K2AimPreviewSpec spec,
+            float arenaHalfWidth,
+            float arenaHalfHeight)
+        {
+            if (previewRig == null) return;
+
+            float yaw = Mathf.Atan2(aimDirX, aimDirZ) * Mathf.Rad2Deg;
+            previewRig.transform.position = new Vector3(origin.x, 0f, origin.z);
+            previewRig.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+            Transform lineTf = previewRig.transform.Find("PreviewLine");
+            Transform ringTf = previewRig.transform.Find("PreviewRing");
             bool isSelfCentered = K2AimPreviewModel.IsSelfCenteredDelivery(spec.DeliveryKind);
             bool isGroundAoE = K2AimPreviewModel.IsGroundAreaDelivery(spec.DeliveryKind);
-            float targetDist = isSelfCentered ? 0f : Mathf.Clamp(spec.Range * _k2AimController.TargetDistanceRatio, 0f, spec.Range);
+            float targetDist = isSelfCentered ? 0f : Mathf.Clamp(spec.Range * targetDistanceRatio, 0f, spec.Range);
             float clampedCx = origin.x;
             float clampedCz = origin.z;
             float clampedDist = targetDist;
@@ -1960,11 +1996,11 @@ namespace Arena.Networking.Unity
                 CombatSystem.ResolveGroundZoneCenter(
                     origin.x,
                     origin.z,
-                    _k2AimController.AimDirX,
-                    _k2AimController.AimDirZ,
+                    aimDirX,
+                    aimDirZ,
                     targetDist,
-                    _arenaMap.HalfWidth,
-                    _arenaMap.HalfHeight,
+                    arenaHalfWidth,
+                    arenaHalfHeight,
                     out clampedCx,
                     out clampedCz);
                 float dx = clampedCx - origin.x;
@@ -1973,12 +2009,9 @@ namespace Arena.Networking.Unity
                 if (clampedDist > 0.001f)
                 {
                     float clampedYaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
-                    _k2PreviewRig.transform.rotation = Quaternion.Euler(0f, clampedYaw, 0f);
+                    previewRig.transform.rotation = Quaternion.Euler(0f, clampedYaw, 0f);
                 }
             }
-
-            Color elemColor = ElementVfxPalette.GetColor(spec.Element);
-            Color previewTint = new Color(elemColor.r, elemColor.g, elemColor.b, 0.52f);
 
             if (lineTf != null)
             {
@@ -1990,7 +2023,6 @@ namespace Arena.Networking.Unity
                     float width = isGroundAoE ? 0.20f : Mathf.Max(0.35f, spec.Radius * 0.7f);
                     lineTf.localPosition = new Vector3(0f, 0.08f, len * 0.5f);
                     lineTf.localScale = new Vector3(width, 0.03f, len);
-                    SetRendererColor(lineTf.GetComponent<Renderer>(), previewTint);
                 }
             }
 
@@ -2009,7 +2041,6 @@ namespace Arena.Networking.Unity
                         ringTf.position = new Vector3(clampedCx, 0.09f, clampedCz);
                     }
                     ringTf.localScale = new Vector3(diam, 0.03f, diam);
-                    SetRendererColor(ringTf.GetComponent<Renderer>(), previewTint);
                 }
             }
         }

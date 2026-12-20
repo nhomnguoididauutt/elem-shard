@@ -521,6 +521,11 @@ namespace Arena.Networking
                 uint seq = reader.ReadUInt32();
                 float aimX = reader.ReadSingle();
                 float aimY = reader.ReadSingle();
+                if (float.IsNaN(aimX) || float.IsInfinity(aimX) || float.IsNaN(aimY) || float.IsInfinity(aimY))
+                {
+                    return false;
+                }
+
                 if (payload.Length < 16)
                 {
                     dto = new K2CastDto(seq, aimX, aimY, K2CastDto.UnspecifiedDistanceRatio, hasTargetDistanceRatio: false);
