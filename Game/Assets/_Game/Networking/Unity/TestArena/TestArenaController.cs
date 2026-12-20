@@ -330,7 +330,8 @@ namespace Arena.Networking.Unity
             }
             else if (mode == PendingArenaLaunchMode.HostLanRoom)
             {
-                _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)ParsePortOrDefault(), enableBroadcast: true);
+                ResolveUiHostOptions(_launchArgs, out bool enableBroadcast, out bool loopbackOnly);
+                _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)ParsePortOrDefault(), enableBroadcast: enableBroadcast, loopbackOnly: loopbackOnly);
                 _localLanIp = !string.IsNullOrEmpty(_runtime.HostLanIpAddress) ? _runtime.HostLanIpAddress : _localLanIp;
             }
             else if (mode == PendingArenaLaunchMode.JoinLanDirect && !string.IsNullOrEmpty(joinIp))
@@ -690,7 +691,8 @@ namespace Arena.Networking.Unity
             if (_runtime != null && GUILayout.Button("TẠO PHÒNG", _buttonStyle, GUILayout.Height(52f)))
             {
                 _uiValidationError = string.Empty;
-                _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)parsedPort);
+                ResolveUiHostOptions(_launchArgs, out bool enableBroadcast, out bool loopbackOnly);
+                _runtime.StartHost(_localPlayerId, _displayName, _roomName, _config.MaxRoomPlayers, _passwordInput, (ushort)parsedPort, enableBroadcast: enableBroadcast, loopbackOnly: loopbackOnly);
                 _localLanIp = !string.IsNullOrEmpty(_runtime.HostLanIpAddress) ? _runtime.HostLanIpAddress : _localLanIp;
             }
 
@@ -708,15 +710,26 @@ namespace Arena.Networking.Unity
             GUILayout.Label("Danh sách phòng LAN", _titleStyle);
             if (GUILayout.Button("Làm mới", _buttonStyle, GUILayout.Width(114f), GUILayout.Height(40f)))
             {
-                _localLanIp = LanNetworkAddressHelper.GetPrimaryLanIpv4();
                 _uiValidationError = string.Empty;
-                if (_permissionStatus != LanPermissionStatus.Granted)
+                if (_launchArgs != null && _launchArgs.LoopbackOnly)
                 {
-                    RequestLanPermission();
+                    _localLanIp = "127.0.0.1";
                 }
                 else
                 {
-                    _runtime?.StartDiscoveryListener();
+                    _localLanIp = LanNetworkAddressHelper.GetPrimaryLanIpv4();
+                }
+
+                if (ShouldStartDiscoveryOnRefresh(_launchArgs))
+                {
+                    if (_permissionStatus != LanPermissionStatus.Granted)
+                    {
+                        RequestLanPermission();
+                    }
+                    else
+                    {
+                        _runtime?.StartDiscoveryListener();
+                    }
                 }
             }
             GUILayout.EndHorizontal();
@@ -3132,6 +3145,11 @@ namespace Arena.Networking.Unity
 
         private void EnsureDiscoveryStartedIfPermitted()
         {
+            if (!ShouldStartDiscoveryOnRefresh(_launchArgs))
+            {
+                return;
+            }
+
             if (_runtime == null || _runtime.Role != LanRuntimeRole.None || _permissionStatus != LanPermissionStatus.Granted)
             {
                 return;
@@ -3354,19 +3372,14 @@ namespace Arena.Networking.Unity
                     ? SerializeHostSlotsJson(_runtime.HostSession.Slots, _runtime.ClockElapsedSeconds)
                     : "[]";
 
-                string statusSafe = (_runtime.LastStatusMessage ?? string.Empty).Replace("\"", string.Empty);
-                string errSafe = (_runtime.LastErrorCode ?? string.Empty).Replace("\"", string.Empty);
-
-                string json = string.Format(
-                    CultureInfo.InvariantCulture,
-                    "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"isReconnecting\":{4},\"statusMessage\":\"{5}\",\"errorCode\":\"{6}\",\"roomState\":\"{7}\",\"slotIndex\":{8},\"slotCount\":{9},\"maxPlayers\":{10},\"characterId\":\"{11}\",\"level\":{12},\"k2SkillCount\":{13},\"hp\":{14},\"maxHp\":{15},\"posX\":{16},\"posZ\":{17},\"kills\":{18},\"dmgDealt\":{19},\"fps\":{20},\"pingMs\":{21},\"slots\":{22}}}",
-                    _runtime.Role,
-                    _localPlayerId,
-                    _displayName.Replace("\"", string.Empty),
-                    _runtime.IsConnected ? "true" : "false",
-                    _runtime.IsReconnecting ? "true" : "false",
-                    statusSafe,
-                    errSafe,
+                string json = BuildStateFileJson(
+                    _runtime.Role.ToString(),
+                    _localPlayerId.ToString(),
+                    _displayName,
+                    _runtime.IsConnected,
+                    _runtime.IsReconnecting,
+                    _runtime.LastStatusMessage,
+                    _runtime.LastErrorCode,
                     stateName,
                     slotIndex,
                     slotCount,
@@ -3374,12 +3387,12 @@ namespace Arena.Networking.Unity
                     charId,
                     level,
                     k2Count,
-                    hp.ToString("F2", CultureInfo.InvariantCulture),
-                    maxHp.ToString("F2", CultureInfo.InvariantCulture),
-                    px.ToString("F2", CultureInfo.InvariantCulture),
-                    pz.ToString("F2", CultureInfo.InvariantCulture),
+                    hp,
+                    maxHp,
+                    px,
+                    pz,
                     kills,
-                    dmg.ToString("F2", CultureInfo.InvariantCulture),
+                    dmg,
                     _frameTimeTracker.CurrentFps,
                     _runtime.PingMs,
                     slotsJson
@@ -3389,6 +3402,107 @@ namespace Arena.Networking.Unity
             catch (Exception)
             {
             }
+        }
+
+        public static void ResolveUiHostOptions(LanLaunchArgs args, out bool enableBroadcast, out bool loopbackOnly)
+        {
+            loopbackOnly = args != null && args.LoopbackOnly;
+            enableBroadcast = args == null || (!args.DisableDiscovery && !args.LoopbackOnly);
+        }
+
+        public static bool ShouldStartDiscoveryOnRefresh(LanLaunchArgs args)
+        {
+            return args == null || (!args.DisableDiscovery && !args.LoopbackOnly);
+        }
+
+        public static string EscapeJsonString(string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return string.Empty;
+            }
+
+            var sb = new System.Text.StringBuilder(value.Length + 8);
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                switch (c)
+                {
+                    case '\\': sb.Append("\\\\"); break;
+                    case '"': sb.Append("\\\""); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    default:
+                        if (c < 0x20)
+                        {
+                            sb.Append("\\u");
+                            sb.Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
+                        }
+                        else
+                        {
+                            sb.Append(c);
+                        }
+                        break;
+                }
+            }
+            return sb.ToString();
+        }
+
+        public static string BuildStateFileJson(
+            string role,
+            string playerId,
+            string displayName,
+            bool connected,
+            bool isReconnecting,
+            string statusMessage,
+            string errorCode,
+            string roomState,
+            int slotIndex,
+            int slotCount,
+            int maxPlayers,
+            string characterId,
+            int level,
+            int k2SkillCount,
+            float hp,
+            float maxHp,
+            float posX,
+            float posZ,
+            int kills,
+            float dmgDealt,
+            int fps,
+            ulong pingMs,
+            string slotsJson)
+        {
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"isReconnecting\":{4},\"statusMessage\":\"{5}\",\"errorCode\":\"{6}\",\"roomState\":\"{7}\",\"slotIndex\":{8},\"slotCount\":{9},\"maxPlayers\":{10},\"characterId\":\"{11}\",\"level\":{12},\"k2SkillCount\":{13},\"hp\":{14},\"maxHp\":{15},\"posX\":{16},\"posZ\":{17},\"kills\":{18},\"dmgDealt\":{19},\"fps\":{20},\"pingMs\":{21},\"slots\":{22}}}",
+                EscapeJsonString(role),
+                EscapeJsonString(playerId),
+                EscapeJsonString(displayName),
+                connected ? "true" : "false",
+                isReconnecting ? "true" : "false",
+                EscapeJsonString(statusMessage),
+                EscapeJsonString(errorCode),
+                EscapeJsonString(roomState),
+                slotIndex,
+                slotCount,
+                maxPlayers,
+                EscapeJsonString(characterId),
+                level,
+                k2SkillCount,
+                hp.ToString("F2", CultureInfo.InvariantCulture),
+                maxHp.ToString("F2", CultureInfo.InvariantCulture),
+                posX.ToString("F2", CultureInfo.InvariantCulture),
+                posZ.ToString("F2", CultureInfo.InvariantCulture),
+                kills,
+                dmgDealt.ToString("F2", CultureInfo.InvariantCulture),
+                fps,
+                pingMs,
+                string.IsNullOrEmpty(slotsJson) ? "[]" : slotsJson
+            );
         }
 
         public static string SerializeHostSlotsJson(IReadOnlyList<PlayerSlot> slots, double nowSec)

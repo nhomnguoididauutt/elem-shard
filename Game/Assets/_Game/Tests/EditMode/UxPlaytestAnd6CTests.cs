@@ -1572,6 +1572,133 @@ namespace Arena.Tests.EditMode
             }
         }
 
+        [Serializable]
+        private sealed class FullStateJsonDto
+        {
+            public string role;
+            public string playerId;
+            public string displayName;
+            public bool connected;
+            public bool isReconnecting;
+            public string statusMessage;
+            public string errorCode;
+            public string roomState;
+            public int slotIndex;
+            public int slotCount;
+            public int maxPlayers;
+            public string characterId;
+            public int level;
+            public int k2SkillCount;
+            public float hp;
+            public float maxHp;
+            public float posX;
+            public float posZ;
+            public int kills;
+            public float dmgDealt;
+            public int fps;
+            public int pingMs;
+            public SlotJsonDto[] slots;
+        }
+
+        [Test]
+        public void StateFileJson_FullPayload_EscapesQuotesBackslashesControlChars_AndParsesUnderViVn()
+        {
+            var originalCulture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
+                string trickyName = "Host \"Alpha\" \\ C:\\Test\tLine1\r\nLine2\u0007";
+                string trickyStatus = "Mất kết nối \"tạm\" \\ path\nChi tiết:\tOK";
+                string trickyError = "ERR_\"QUOTE\"\\BS\r\nCTRL\u0001";
+                string slotsJson = "[{\"slotIndex\":0,\"connectionState\":\"Connected\",\"graceRemainingSec\":0.00},{\"slotIndex\":1,\"connectionState\":\"ReconnectingBot\",\"graceRemainingSec\":12.35}]";
+
+                string fullJson = TestArenaController.BuildStateFileJson(
+                    role: "Host",
+                    playerId: "p-001",
+                    displayName: trickyName,
+                    connected: true,
+                    isReconnecting: false,
+                    statusMessage: trickyStatus,
+                    errorCode: trickyError,
+                    roomState: "Playing",
+                    slotIndex: 0,
+                    slotCount: 2,
+                    maxPlayers: 7,
+                    characterId: "NV01",
+                    level: 4,
+                    k2SkillCount: 2,
+                    hp: 87.5f,
+                    maxHp: 120.25f,
+                    posX: -14.75f,
+                    posZ: 9.125f,
+                    kills: 3,
+                    dmgDealt: 456.78f,
+                    fps: 60,
+                    pingMs: 12,
+                    slotsJson: slotsJson
+                );
+
+                var parsed = JsonUtility.FromJson<FullStateJsonDto>(fullJson);
+                Assert.IsNotNull(parsed);
+                Assert.AreEqual("Host", parsed.role);
+                Assert.AreEqual("p-001", parsed.playerId);
+                Assert.AreEqual(trickyName, parsed.displayName);
+                Assert.IsTrue(parsed.connected);
+                Assert.IsFalse(parsed.isReconnecting);
+                Assert.AreEqual(trickyStatus, parsed.statusMessage);
+                Assert.AreEqual(trickyError, parsed.errorCode);
+                Assert.AreEqual("Playing", parsed.roomState);
+                Assert.AreEqual(0, parsed.slotIndex);
+                Assert.AreEqual(2, parsed.slotCount);
+                Assert.AreEqual(7, parsed.maxPlayers);
+                Assert.AreEqual("NV01", parsed.characterId);
+                Assert.AreEqual(4, parsed.level);
+                Assert.AreEqual(2, parsed.k2SkillCount);
+                Assert.AreEqual(87.5f, parsed.hp, 0.01f);
+                Assert.AreEqual(120.25f, parsed.maxHp, 0.01f);
+                Assert.AreEqual(-14.75f, parsed.posX, 0.01f);
+                Assert.AreEqual(9.13f, parsed.posZ, 0.02f);
+                Assert.AreEqual(3, parsed.kills);
+                Assert.AreEqual(456.78f, parsed.dmgDealt, 0.01f);
+                Assert.AreEqual(60, parsed.fps);
+                Assert.AreEqual(12, parsed.pingMs);
+                Assert.IsNotNull(parsed.slots);
+                Assert.AreEqual(2, parsed.slots.Length);
+                Assert.AreEqual(12.35f, parsed.slots[1].graceRemainingSec, 0.01f);
+            }
+            finally
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = originalCulture;
+            }
+        }
+
+        [Test]
+        public void UiHostAndRefreshPolicy_RespectsLoopbackOnlyAndDisableDiscovery_WithoutAffectingNormalLan()
+        {
+            TestArenaController.ResolveUiHostOptions(null, out bool bNull, out bool lNull);
+            Assert.IsTrue(bNull);
+            Assert.IsFalse(lNull);
+            Assert.IsTrue(TestArenaController.ShouldStartDiscoveryOnRefresh(null));
+
+            LanLaunchArgs normalLan = LanLaunchArgs.Parse(new[] { "-lanMode", "host", "-lanIp", "192.168.1.50" });
+            TestArenaController.ResolveUiHostOptions(normalLan, out bool bNormal, out bool lNormal);
+            Assert.IsTrue(bNormal);
+            Assert.IsFalse(lNormal);
+            Assert.IsTrue(TestArenaController.ShouldStartDiscoveryOnRefresh(normalLan));
+
+            LanLaunchArgs loopback = LanLaunchArgs.Parse(new[] { "-lanLoopbackOnly" });
+            TestArenaController.ResolveUiHostOptions(loopback, out bool bLoop, out bool lLoop);
+            Assert.IsFalse(bLoop, "UI TẠO PHÒNG under -lanLoopbackOnly must disable broadcast.");
+            Assert.IsTrue(lLoop, "UI TẠO PHÒNG under -lanLoopbackOnly must bind loopback.");
+            Assert.IsFalse(TestArenaController.ShouldStartDiscoveryOnRefresh(loopback), "UI Làm mới under -lanLoopbackOnly must not start discovery.");
+
+            LanLaunchArgs noDisc = LanLaunchArgs.Parse(new[] { "-lanNoDiscovery" });
+            TestArenaController.ResolveUiHostOptions(noDisc, out bool bNoDisc, out bool lNoDisc);
+            Assert.IsFalse(bNoDisc);
+            Assert.IsFalse(lNoDisc);
+            Assert.IsFalse(TestArenaController.ShouldStartDiscoveryOnRefresh(noDisc));
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)
