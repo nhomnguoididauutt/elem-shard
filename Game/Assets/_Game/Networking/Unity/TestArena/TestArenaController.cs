@@ -3201,7 +3201,8 @@ namespace Arena.Networking.Unity
                     string.Empty,
                     (ushort)args.GamePort,
                     args.BroadcastPort,
-                    enableBroadcast: !args.DisableDiscovery
+                    enableBroadcast: !args.DisableDiscovery,
+                    loopbackOnly: args.LoopbackOnly
                 );
             }
             else if (args.Mode == LanLaunchMode.Client &&

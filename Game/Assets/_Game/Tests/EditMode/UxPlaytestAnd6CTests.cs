@@ -1542,6 +1542,36 @@ namespace Arena.Tests.EditMode
             }
         }
 
+        [Test]
+        public void PcLoopbackOnlyFlag_ForcesLoopbackIpAndDisablesDiscovery_WithoutAffectingNormalLan()
+        {
+            LanLaunchArgs loopback = LanLaunchArgs.Parse(new[] { "-lanMode", "host", "-lanIp", "192.168.1.50", "-lanLoopbackOnly" });
+            Assert.IsTrue(loopback.LoopbackOnly);
+            Assert.IsTrue(loopback.DisableDiscovery, "-lanLoopbackOnly must disable discovery/broadcast.");
+            Assert.AreEqual("127.0.0.1", loopback.IpAddress, "-lanLoopbackOnly must force 127.0.0.1.");
+
+            LanLaunchArgs normalLan = LanLaunchArgs.Parse(new[] { "-lanMode", "client", "-lanIp", "192.168.1.50" });
+            Assert.IsFalse(normalLan.LoopbackOnly);
+            Assert.IsFalse(normalLan.DisableDiscovery, "Normal LAN must keep discovery enabled by default.");
+            Assert.AreEqual("192.168.1.50", normalLan.IpAddress, "Normal LAN must keep target LAN IP.");
+
+            var go = new GameObject("LoopbackTransportTest");
+            try
+            {
+                var utp = go.AddComponent<Unity.Netcode.Transports.UTP.UnityTransport>();
+                LanTransportConfigurator.ConfigureHost(utp, 7799, loopbackOnly: true);
+                Assert.AreEqual("127.0.0.1", utp.ConnectionData.ServerListenAddress, "LoopbackOnly host must bind 127.0.0.1.");
+                Assert.AreEqual((ushort)7799, utp.ConnectionData.Port);
+
+                LanTransportConfigurator.ConfigureHost(utp, 7799, loopbackOnly: false);
+                Assert.AreEqual("0.0.0.0", utp.ConnectionData.ServerListenAddress, "Normal LAN host must bind 0.0.0.0.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

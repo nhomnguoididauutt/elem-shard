@@ -25,6 +25,7 @@ namespace Arena.Networking
         public int MaxPlayers { get; }
         public string CharacterId { get; }
         public bool DisableDiscovery { get; }
+        public bool LoopbackOnly { get; }
         public bool AutoReady { get; }
         public bool AutoStart { get; }
         public string StateFilePath { get; }
@@ -39,6 +40,7 @@ namespace Arena.Networking
             int maxPlayers,
             string characterId,
             bool disableDiscovery,
+            bool loopbackOnly,
             bool autoReady,
             bool autoStart,
             string stateFilePath)
@@ -46,12 +48,13 @@ namespace Arena.Networking
             Mode = mode;
             DisplayName = displayName ?? string.Empty;
             RoomName = roomName ?? string.Empty;
-            IpAddress = string.IsNullOrWhiteSpace(ipAddress) ? DefaultIp : ipAddress.Trim();
+            LoopbackOnly = loopbackOnly;
+            IpAddress = loopbackOnly || string.IsNullOrWhiteSpace(ipAddress) ? DefaultIp : ipAddress.Trim();
             GamePort = gamePort;
             BroadcastPort = broadcastPort;
             MaxPlayers = maxPlayers;
             CharacterId = characterId ?? string.Empty;
-            DisableDiscovery = disableDiscovery;
+            DisableDiscovery = disableDiscovery || loopbackOnly;
             AutoReady = autoReady;
             AutoStart = autoStart;
             StateFilePath = stateFilePath ?? string.Empty;
@@ -61,7 +64,7 @@ namespace Arena.Networking
         {
             if (args == null || args.Length == 0)
             {
-                return new LanLaunchArgs(LanLaunchMode.None, string.Empty, string.Empty, DefaultIp, DefaultGamePort, DefaultBroadcastPort, DefaultMaxPlayers, string.Empty, false, false, false, string.Empty);
+                return new LanLaunchArgs(LanLaunchMode.None, string.Empty, string.Empty, DefaultIp, DefaultGamePort, DefaultBroadcastPort, DefaultMaxPlayers, string.Empty, false, false, false, false, string.Empty);
             }
 
             string rawMode = ReadValue(args, "-lanMode");
@@ -91,6 +94,7 @@ namespace Arena.Networking
                 maxPlayers: maxPlayers,
                 characterId: ReadValue(args, "-lanChar"),
                 disableDiscovery: HasFlag(args, "-lanNoDiscovery"),
+                loopbackOnly: HasFlag(args, "-lanLoopbackOnly"),
                 autoReady: HasFlag(args, "-lanAutoReady"),
                 autoStart: HasFlag(args, "-lanAutoStart"),
                 stateFilePath: ReadValue(args, "-lanStateFile")

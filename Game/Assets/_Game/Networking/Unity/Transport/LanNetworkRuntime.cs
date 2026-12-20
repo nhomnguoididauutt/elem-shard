@@ -228,10 +228,15 @@ namespace Arena.Networking.Unity
             string passwordPlain = "",
             ushort gamePort = LanTransportConfigurator.DefaultGamePort,
             int broadcastPort = UdpLanDiscoveryService.DefaultBroadcastPort,
-            bool enableBroadcast = true)
+            bool enableBroadcast = true,
+            bool loopbackOnly = false)
         {
             EnsureInitialized();
             StopSession();
+            if (loopbackOnly)
+            {
+                enableBroadcast = false;
+            }
 
             Role = LanRuntimeRole.Host;
             LocalPlayerId = hostId;
@@ -243,7 +248,7 @@ namespace Arena.Networking.Unity
             _isManualDisconnect = false;
             _isConnectingAttempt = false;
             _connectAttemptElapsed = 0.0;
-            HostLanIpAddress = LanNetworkAddressHelper.GetPrimaryLanIpv4();
+            HostLanIpAddress = loopbackOnly ? LanTransportConfigurator.LoopbackAddress : LanNetworkAddressHelper.GetPrimaryLanIpv4();
             LastErrorCode = string.Empty;
 
             _hostSession = RoomSession.CreateHostRoom(hostId, hostName, roomName, maxPlayers, passwordPlain, ProtocolVersion, _config, _clock);
@@ -260,7 +265,7 @@ namespace Arena.Networking.Unity
             _networkManager.OnClientDisconnectCallback += HandleHostClientDisconnected;
             _clientCallbacksAttached = true;
 
-            LanTransportConfigurator.ConfigureHost(_transport, gamePort);
+            LanTransportConfigurator.ConfigureHost(_transport, gamePort, loopbackOnly);
             _networkManager.NetworkConfig.NetworkTransport = _transport;
             _networkManager.NetworkConfig.ConnectionApproval = true;
             _networkManager.NetworkConfig.EnableSceneManagement = false;
