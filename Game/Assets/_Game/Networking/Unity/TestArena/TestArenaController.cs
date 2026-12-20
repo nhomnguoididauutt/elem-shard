@@ -745,16 +745,23 @@ namespace Arena.Networking.Unity
                     string label = $"{entry.Info.RoomName}{lockTag}  ({entry.Info.CurrentCount}/{entry.Info.MaxPlayers})\n{entry.HostIp}:{entry.Info.GamePort}  -  Chạm để tham gia";
                     if (GUILayout.Button(label, _roomButtonStyle, GUILayout.Height(64f)))
                     {
-                        _ipInput = entry.HostIp;
-                        _portInput = entry.Info.GamePort.ToString();
-                        _selectedRoomId = entry.Info.RoomId;
-                        if (entry.Info.HasPassword && string.IsNullOrEmpty(_passwordInput))
+                        if (!string.Equals(entry.Info.ProtocolVersion, LanNetworkRuntime.ProtocolVersion, StringComparison.Ordinal))
                         {
-                            _uiValidationError = "Phòng có mật khẩu. Nhập Mật khẩu rồi bấm VÀO BẰNG IP.";
+                            _uiValidationError = $"{SessionErrorCode.VersionMismatch.ToCodeString()}: Phiên bản phòng ({entry.Info.ProtocolVersion}) không khớp ({LanNetworkRuntime.ProtocolVersion}).";
                         }
                         else
                         {
-                            TryJoinEndpoint(entry.HostIp, entry.Info.GamePort, entry.Info.RoomId, requirePasswordPrompt: true);
+                            _ipInput = entry.HostIp;
+                            _portInput = entry.Info.GamePort.ToString();
+                            _selectedRoomId = entry.Info.RoomId;
+                            if (entry.Info.HasPassword && string.IsNullOrEmpty(_passwordInput))
+                            {
+                                _uiValidationError = "Phòng có mật khẩu. Nhập Mật khẩu rồi bấm VÀO BẰNG IP.";
+                            }
+                            else
+                            {
+                                TryJoinEndpoint(entry.HostIp, entry.Info.GamePort, entry.Info.RoomId, requirePasswordPrompt: true);
+                            }
                         }
                     }
 

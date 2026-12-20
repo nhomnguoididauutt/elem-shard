@@ -1813,12 +1813,104 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(darkZone.Range * 0.35f, CombatSystem.ResolveGroundZoneDistance(darkZone, validDto.TargetDistanceRatio, isPrimarySkill: true), 0.001f);
             Assert.AreEqual(Math.Min(darkZone.Range, 5.5f), CombatSystem.ResolveGroundZoneDistance(darkZone, legacyDto.TargetDistanceRatio, isPrimarySkill: true), 0.001f);
 
+            // 2b. Finite out-of-range ratio (> 1f) in 16-byte packet decodes and clamps to 1.0 * Range on Host.
+            byte[] overRange16 = K2CastCodec.Encode(new K2CastDto(10u, 1f, 0f, 1.8f));
+            Assert.IsTrue(K2CastCodec.TryDecode(overRange16, out K2CastDto overDto));
+            Assert.IsTrue(overDto.HasTargetDistanceRatio);
+            Assert.AreEqual(darkZone.Range, CombatSystem.ResolveGroundZoneDistance(darkZone, overDto.TargetDistanceRatio, isPrimarySkill: true), 0.001f);
+
+            // 2c. Explicit -1f sentinel in 16-byte packet decodes as unspecified (HasTargetDistanceRatio=false).
+            byte[] sentinel16 = K2CastCodec.Encode(new K2CastDto(11u, 1f, 0f, K2CastDto.UnspecifiedDistanceRatio));
+            Assert.IsTrue(K2CastCodec.TryDecode(sentinel16, out K2CastDto sentinelDto));
+            Assert.IsFalse(sentinelDto.HasTargetDistanceRatio);
+
             // 3. New 16-byte payload with invalid numbers (NaN, +Inf, -Inf, -0.5f) -> rejected by TryDecode.
             float[] invalidRatios = { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0.5f, -0.01f };
             for (int i = 0; i < invalidRatios.Length; i++)
             {
-                byte[] bad16 = K2CastCodec.Encode(new K2CastDto(9u + (uint)i, 1f, 0f, invalidRatios[i]));
+                byte[] bad16 = K2CastCodec.Encode(new K2CastDto(12u + (uint)i, 1f, 0f, invalidRatios[i]));
                 Assert.IsFalse(K2CastCodec.TryDecode(bad16, out _), $"16-byte packet with invalid ratio {invalidRatios[i]} must be rejected.");
+            }
+        }
+
+        [Test]
+        public void ProtocolVersion020_JoinSameAndMismatchedVersion_RejectsBeforeSlotAllocationAndSnapshotRead()
+        {
+            Assert.AreEqual("0.2.0", LanNetworkRuntime.ProtocolVersion);
+
+            var hostId = PlayerId.NewId();
+            var cMatch = PlayerId.NewId();
+            var cOld = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "VerRoom", 7, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.AreEqual(1, session.Slots.Count);
+
+            // Mismatched version (0.1.0) rejected BEFORE allocating a slot.
+            JoinResult oldRes = session.EvaluateJoin(new JoinRequest(cOld, "OldClient", "0.1.0", string.Empty));
+            Assert.IsFalse(oldRes.Approved);
+            Assert.AreEqual("ERR_VERSION_MISMATCH", oldRes.ErrorCode);
+            Assert.AreEqual(1, session.Slots.Count, "Mismatched version must not allocate a slot.");
+
+            // Matching version (0.2.0) approved.
+            JoinResult okRes = session.EvaluateJoin(new JoinRequest(cMatch, "NewClient", "0.2.0", string.Empty));
+            Assert.IsTrue(okRes.Approved);
+            Assert.AreEqual(2, session.Slots.Count);
+
+            // Reconnect with mismatched version (0.1.0) rejected.
+            string token = session.FindSlot(cMatch).ReconnectToken;
+            JoinResult badReconn = session.EvaluateJoin(new JoinRequest(cMatch, "NewClient", "0.1.0", string.Empty, token));
+            Assert.IsFalse(badReconn.Approved);
+            Assert.AreEqual("ERR_VERSION_MISMATCH", badReconn.ErrorCode);
+
+            // QR with mismatched version (0.1.0) rejected.
+            string oldQr = RoomQrPayloadCodec.Encode(new RoomQrPayload("192.168.1.10", 7777, "VerRoom", "0.1.0", hasPassword: false));
+            RoomQrParseResult qrRes = RoomQrPayloadCodec.TryParse(oldQr, LanNetworkRuntime.ProtocolVersion);
+            Assert.IsFalse(qrRes.Success);
+            Assert.AreEqual("ERR_VERSION_MISMATCH", qrRes.ErrorCode);
+
+            // Snapshot with mismatched version (0.1.0) rejected BEFORE reading slots.
+            var slot = new SyncedSlotState(0, hostId, "Host", ConnectionState.Connected, true, false, 0f, 0f, areaSize: 1.25f);
+            byte[] oldSnap = RoomSnapshotCodec.Encode(new RoomSnapshotMessage("R1", "VerRoom", RoomState.Playing, 7, "0.1.0", new[] { slot }));
+            Assert.IsFalse(RoomSnapshotCodec.TryDecode(oldSnap, out _, LanNetworkRuntime.ProtocolVersion, out string snapErr));
+            Assert.AreEqual("ERR_VERSION_MISMATCH", snapErr);
+        }
+
+        [Test]
+        public void RoomSnapshotCodec_SevenSlotsWithLongDisplayNamesAndAreaSize_StaysWithin1200ByteBudget()
+        {
+            var slots = new List<SyncedSlotState>(7);
+            for (int i = 0; i < 7; i++)
+            {
+                string longName = $"NgườiChơiSiêuDàiSố0{i}_ĐấuTrườngTinhThạch";
+                float area = 1.0f + (i * 0.10f);
+                slots.Add(new SyncedSlotState(
+                    i,
+                    PlayerId.NewId(),
+                    longName,
+                    ConnectionState.Connected,
+                    isHost: i == 0,
+                    isBot: false,
+                    posX: i * 3.5f,
+                    posZ: -i * 2.25f,
+                    characterId: "NV01",
+                    isReady: true,
+                    areaSize: area));
+            }
+
+            byte[] encoded = RoomSnapshotCodec.Encode(new RoomSnapshotMessage(
+                "ROOM-LONG-ID-1234",
+                "Phòng Đấu Trường Tinh Thạch Nguyên Tố 7 Người",
+                RoomState.Playing,
+                7,
+                LanNetworkRuntime.ProtocolVersion,
+                slots));
+
+            Assert.LessOrEqual(encoded.Length, 1200, $"7-slot snapshot with long names + AreaSize must stay <= 1200B (actual={encoded.Length}B).");
+            Assert.IsTrue(RoomSnapshotCodec.TryDecode(encoded, out RoomSnapshotMessage decoded, LanNetworkRuntime.ProtocolVersion, out string err));
+            Assert.IsTrue(string.IsNullOrEmpty(err));
+            Assert.AreEqual(7, decoded.Slots.Count);
+            for (int i = 0; i < 7; i++)
+            {
+                Assert.AreEqual(1.0f + (i * 0.10f), decoded.Slots[i].AreaSize, 0.015f);
             }
         }
 

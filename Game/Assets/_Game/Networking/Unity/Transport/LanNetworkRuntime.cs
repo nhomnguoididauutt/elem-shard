@@ -20,7 +20,7 @@ namespace Arena.Networking.Unity
 
     public sealed class LanNetworkRuntime : MonoBehaviour
     {
-        public const string ProtocolVersion = "0.1.0";
+        public const string ProtocolVersion = "0.2.0";
         public const string MoveInputMessageName = "Arena.MoveInput";
         public const string RoomSnapshotMessageName = "Arena.RoomSnapshot";
         public const string ProjectileBatchMessageName = "Arena.ProjectileBatch";
@@ -1905,8 +1905,13 @@ namespace Arena.Networking.Unity
         private void HandleClientRoomSnapshot(ulong senderClientId, FastBufferReader reader)
         {
             byte[] bytes = ReadAllBytes(reader);
-            if (!RoomSnapshotCodec.TryDecode(bytes, out RoomSnapshotMessage snapshot))
+            if (!RoomSnapshotCodec.TryDecode(bytes, out RoomSnapshotMessage snapshot, ProtocolVersion, out string decodeError))
             {
+                if (decodeError == SessionErrorCode.VersionMismatch.ToCodeString())
+                {
+                    LastErrorCode = decodeError;
+                    LastStatusMessage = "Phiên bản giao thức không khớp (ERR_VERSION_MISMATCH).";
+                }
                 return;
             }
 

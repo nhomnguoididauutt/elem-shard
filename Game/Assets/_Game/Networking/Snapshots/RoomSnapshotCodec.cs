@@ -299,8 +299,12 @@ namespace Arena.Networking
         }
 
         public static bool TryDecode(byte[] payload, out RoomSnapshotMessage message)
+            => TryDecode(payload, out message, expectedProtocolVersion: null, out _);
+
+        public static bool TryDecode(byte[] payload, out RoomSnapshotMessage message, string expectedProtocolVersion, out string errorCode)
         {
             message = default;
+            errorCode = string.Empty;
             if (payload == null || payload.Length == 0)
             {
                 return false;
@@ -317,6 +321,12 @@ namespace Arena.Networking
 
                 int maxPlayers = reader.ReadByte();
                 string version = reader.ReadString();
+                if (!string.IsNullOrEmpty(expectedProtocolVersion) &&
+                    !string.Equals(version, expectedProtocolVersion, StringComparison.Ordinal))
+                {
+                    errorCode = SessionErrorCode.VersionMismatch.ToCodeString();
+                    return false;
+                }
                 int count = reader.ReadByte();
                 if (count < 0 || count > 32) return false;
 

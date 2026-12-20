@@ -376,3 +376,13 @@ stateDiagram-v2
 - **UX-014 (Hiển thị chính xác vùng nhận đòn — Hitbox):** Vẽ viền mảnh tương phản trên mặt đất đúng tâm và bán kính Host dùng xét trúng (tách khỏi vũ khí, vòng chọn, khiên và hoạt ảnh).
 - **UX-015 (Hồn ma có tạo hình riêng & chỉ chủ nhân thấy):** Thay toàn bộ thân/vũ khí bằng linh hồn trắng-xanh lơ lửng; người khác (kể cả ma khác) không thấy mô hình/bóng/tên/HP/chỉ hướng; Bot không nhắm ma; ẩn nút tấn công/nâng cấp khi là ma (tránh phát sinh `ERR_ACTION_FORBIDDEN_IN_STATE`).
 - **UX-016 (VFX 8 hệ rõ hướng đạn, vùng sát thương & điểm trúng):** Đạn có lõi sáng + đầu nhọn/đuôi thuôn rõ hướng bay; vùng AoE có viền rõ + lòng mờ thấy được nền/nhân vật/đạn; phản hồi ngắn tại điểm trúng; tách biệt khỏi vòng nhận diện/khiên/hitbox.
+
+---
+
+## 11. Chốt Kỹ Thuật Giao Thức Mạng `0.2.0` & Hợp Đồng `TargetDistanceRatio` K2 (20/12)
+- **ProtocolVersion mạng (`0.1.0` → `0.2.0`):** Tăng `LanNetworkRuntime.ProtocolVersion` lên `"0.2.0"` do bổ sung trường `AreaSize` (2 byte `ushort` ×100) vào `SyncedSlotState` trong `RoomSnapshotCodec`; **không** thay đổi phiên bản sản phẩm.
+- **Chặn lệch phiên bản (`ERR_VERSION_MISMATCH`):** Chỉ chấp nhận kết nối/gói tin khớp đúng `ProtocolVersion` trên toàn bộ đường vào (IP join, UDP Discovery, QR, Reconnect và `RoomSnapshotCodec.TryDecode`), trả về `ERR_VERSION_MISMATCH` trước khi cấp slot hoặc đọc dữ liệu slot của snapshot.
+- **Hợp đồng `TargetDistanceRatio` cho K2 ground zone (phân biệt ngoài tầm với dữ liệu không hợp lệ):**
+  - **Ngoài tầm hợp lệ (`ratio` hữu hạn `> 1.0`):** Host kẹp (clamp) về `1.0` (`Math.Clamp(ratio, 0f, 1f) * Range`) để khớp tuyệt đối với giới hạn tầm của preview; không thay đổi thao tác tung/hủy K2.
+  - **Dữ liệu không hợp lệ ở gói 16 byte (`NaN`, `±Infinity`, số âm khác sentinel `-1`):** Từ chối (`K2CastCodec.TryDecode` trả về `false`), không cho rơi về nhánh fallback.
+  - **Sentinel chưa chỉ định (`-1` ở gói 16 byte mặc định hoặc gói legacy 12 byte):** Giữ tương thích ngược (`HasTargetDistanceRatio = false`, `TargetDistanceRatio = -1f`), Host dùng khoảng cách mặc định theo loại kỹ năng.
