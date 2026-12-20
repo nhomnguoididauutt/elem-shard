@@ -99,5 +99,68 @@ namespace Arena.Tests.EditMode
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
+
+        [Test]
+        public void FootstepDustTracker_GameplayCallPath_EmitsByQuality_SkipsIdleTeleportStealthGhost_NoBackfillOnUnstealthOrRevive()
+        {
+            var root = new GameObject("DustTrackerTestRoot");
+            try
+            {
+                using var pool = new FootstepDustPool(root.transform, null, null);
+                var tracker = new FootstepDustTracker();
+
+                // Low (0): running 5m emits 0 dust.
+                for (int i = 0; i <= 20; i++)
+                {
+                    tracker.Step(pool, i * 0.25f, 0f, lifeState: 0, isStealthed: false, qualityLevel: 0);
+                }
+                Assert.AreEqual(0, pool.ActiveCount, "Low quality must emit 0 dust puffs.");
+
+                // High (2): running 3m emits multiple puffs; standing still emits 0 more.
+                tracker.Reset();
+                int emittedHigh = 0;
+                for (int i = 0; i <= 12; i++)
+                {
+                    if (tracker.Step(pool, i * 0.25f, 0f, lifeState: 0, isStealthed: false, qualityLevel: 2)) emittedHigh++;
+                }
+                Assert.GreaterOrEqual(emittedHigh, 3);
+                Assert.Greater(pool.ActiveCount, 0);
+
+                // Teleport (10m jump) must NOT emit dust.
+                Assert.IsFalse(tracker.Step(pool, 13f, 0f, lifeState: 0, isStealthed: false, qualityLevel: 2));
+
+                // Stealth & Ghost: 0 dust while hidden, and first frame back visible must NOT backfill.
+                Assert.IsFalse(tracker.Step(pool, 14f, 0f, lifeState: 0, isStealthed: true, qualityLevel: 2));
+                Assert.IsFalse(tracker.Step(pool, 15f, 0f, lifeState: 0, isStealthed: true, qualityLevel: 2));
+                Assert.IsFalse(tracker.Step(pool, 15.2f, 0f, lifeState: 0, isStealthed: false, qualityLevel: 2), "Exiting stealth must not backfill dust.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void ArenaMenuHitTest_SharedRectCoordinates_BlocksTouchOnMenuAndDropdownBottom_AllowsArenaTouchWhenClosed()
+        {
+            const float w = 1280f;
+            const float h = 720f;
+            const float scale = 1f;
+
+            // Top-right MENU button center in GUI coords -> convert to Screen bottom-left coords.
+            Rect btn = Arena.Networking.Unity.TestArenaController.ComputeArenaMenuButtonRect(w);
+            Vector2 btnScreen = new Vector2(btn.center.x, h - btn.center.y);
+            Assert.IsTrue(Arena.Networking.Unity.TestArenaController.IsScreenPointOverArenaMenu(btnScreen, w, h, scale, menuExpanded: false));
+            Assert.IsTrue(Arena.Networking.Unity.TestArenaController.IsScreenPointOverArenaMenu(btnScreen, w, h, scale, menuExpanded: true));
+
+            // Bottom item of expanded dropdown: blocked when expanded, free for arena when closed.
+            Rect drop = Arena.Networking.Unity.TestArenaController.ComputeArenaMenuDropdownRect(w);
+            Vector2 dropBottomScreen = new Vector2(drop.center.x, h - (drop.yMax - 12f));
+            Assert.IsTrue(Arena.Networking.Unity.TestArenaController.IsScreenPointOverArenaMenu(dropBottomScreen, w, h, scale, menuExpanded: true));
+            Assert.IsFalse(Arena.Networking.Unity.TestArenaController.IsScreenPointOverArenaMenu(dropBottomScreen, w, h, scale, menuExpanded: false));
+
+            // Arena center is never blocked by top-right menu.
+            Assert.IsFalse(Arena.Networking.Unity.TestArenaController.IsScreenPointOverArenaMenu(new Vector2(w * 0.5f, h * 0.5f), w, h, scale, menuExpanded: true));
+        }
     }
 }

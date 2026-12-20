@@ -5,6 +5,73 @@ using UnityEngine.Rendering;
 
 namespace Arena.Presentation
 {
+    public struct FootstepDustTracker
+    {
+        public bool HasPrevPos;
+        public float PrevX;
+        public float PrevZ;
+        public float DistanceAccum;
+        public byte LastLifeState;
+        public bool WasStealthed;
+
+        public void Reset()
+        {
+            HasPrevPos = false;
+            DistanceAccum = 0f;
+        }
+
+        public bool Step(FootstepDustPool pool, float x, float z, byte lifeState, bool isStealthed, int qualityLevel)
+        {
+            if (lifeState != 0 || isStealthed)
+            {
+                HasPrevPos = false;
+                DistanceAccum = 0f;
+                LastLifeState = lifeState;
+                WasStealthed = isStealthed;
+                return false;
+            }
+
+            if (!HasPrevPos || LastLifeState != 0 || WasStealthed)
+            {
+                PrevX = x;
+                PrevZ = z;
+                HasPrevPos = true;
+                DistanceAccum = 0f;
+                LastLifeState = lifeState;
+                WasStealthed = isStealthed;
+                return false;
+            }
+
+            float dx = x - PrevX;
+            float dz = z - PrevZ;
+            float dist = Mathf.Sqrt((dx * dx) + (dz * dz));
+            PrevX = x;
+            PrevZ = z;
+
+            if (dist >= 2.5f)
+            {
+                DistanceAccum = 0f;
+                return false;
+            }
+
+            if (!FootstepDustPool.ShouldEmitDust(lifeState, isStealthed, dist, qualityLevel))
+            {
+                return false;
+            }
+
+            DistanceAccum += dist;
+            float interval = FootstepDustPool.GetEmitDistanceInterval(qualityLevel);
+            if (DistanceAccum >= interval)
+            {
+                DistanceAccum -= interval;
+                pool?.SpawnPuff(new Vector3(x, 0f, z), qualityLevel);
+                return true;
+            }
+
+            return false;
+        }
+    }
+
     public sealed class FootstepDustPool : IDisposable
     {
         private sealed class DustPuff

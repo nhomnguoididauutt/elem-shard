@@ -55,6 +55,9 @@ namespace Arena.Networking.Unity
             public float PrevShieldAmount;
             public RemotePoseInterpolator Interpolator;
             public ProceduralAnimState AnimState;
+            public FootstepDustTracker DustTracker;
+            public byte LastLifeState;
+            public bool LastIsStealthed;
         }
 
         private sealed class ActiveVfxInstance
@@ -930,7 +933,7 @@ namespace Arena.Networking.Unity
                 }
                 else
                 {
-                    Rect menuBtnRect = new Rect(virtualWidth - 110f - margin, margin, 110f, 38f);
+                    Rect menuBtnRect = ComputeArenaMenuButtonRect(virtualWidth, margin);
                     if (GUI.Button(menuBtnRect, _arenaMenuExpanded ? "✕ ĐÓNG" : "☰ MENU", _buttonStyle))
                     {
                         _arenaMenuExpanded = !_arenaMenuExpanded;
@@ -939,9 +942,7 @@ namespace Arena.Networking.Unity
 
                     if (_arenaMenuExpanded)
                     {
-                        float dropW = 290f;
-                        float dropH = 236f;
-                        GUILayout.BeginArea(new Rect(virtualWidth - dropW - margin, menuBtnRect.yMax + 6f, dropW, dropH), _panelStyle);
+                        GUILayout.BeginArea(ComputeArenaMenuDropdownRect(virtualWidth, margin), _panelStyle);
                         ulong pingMs = _runtime != null ? _runtime.PingMs : 0ul;
                         GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | Max: {_frameTimeTracker.LastWindowMaxMs:F1}ms | Ping: {pingMs}ms", _smallLabelStyle);
                         string addr = _runtime.Role == LanRuntimeRole.Host
@@ -1804,12 +1805,36 @@ namespace Arena.Networking.Unity
             DrawJoystickVisual(center, outerSize, knobSize, _aimVector, _aimTouchId == -1 ? "NGẮM\n(Chạm/Giữ)" : string.Empty);
         }
 
+        public static Rect ComputeArenaMenuButtonRect(float virtualWidth, float margin = 12f)
+        {
+            return new Rect(virtualWidth - 110f - margin, margin, 110f, 38f);
+        }
+
+        public static Rect ComputeArenaMenuDropdownRect(float virtualWidth, float margin = 12f)
+        {
+            Rect btn = ComputeArenaMenuButtonRect(virtualWidth, margin);
+            return new Rect(virtualWidth - 290f - margin, btn.yMax + 6f, 290f, 236f);
+        }
+
+        public static bool IsScreenPointOverArenaMenu(Vector2 screenPos, float screenWidth, float screenHeight, float guiScale, bool menuExpanded)
+        {
+            if (guiScale <= 0.001f) return false;
+            float virtualWidth = screenWidth / guiScale;
+            Vector2 guiPos = new Vector2(screenPos.x / guiScale, (screenHeight - screenPos.y) / guiScale);
+            if (ComputeArenaMenuButtonRect(virtualWidth).Contains(guiPos))
+            {
+                return true;
+            }
+            return menuExpanded && ComputeArenaMenuDropdownRect(virtualWidth).Contains(guiPos);
+        }
+
         private void ClearHeldInputOnUiToggle()
         {
             _moveTouchId = -1;
             _aimTouchId = -1;
             _moveVector = Vector2.zero;
             _aimVector = Vector2.zero;
+            _pendingAimTap = false;
             _k2AimController.Cancel();
             _k2UiButtonClickedThisFrame = true;
         }
@@ -2201,6 +2226,14 @@ namespace Arena.Networking.Unity
             for (int i = 0; i < touches.Count; i++)
             {
                 EnhancedTouch touch = touches[i];
+                if (touch.phase == InputTouchPhase.Began)
+                {
+                    float guiScale = Mathf.Clamp(Mathf.Min(Screen.width / 1280f, Screen.height / 720f), 0.72f, 1.35f);
+                    if (IsScreenPointOverArenaMenu(touch.screenPosition, Screen.width, Screen.height, guiScale, _arenaMenuExpanded))
+                    {
+                        continue;
+                    }
+                }
                 bool inLowerArea = touch.screenPosition.y <= Screen.height * 0.62f;
 
                 if (_moveTouchId == -1 &&
@@ -2358,6 +2391,8 @@ namespace Arena.Networking.Unity
                     view.Root.transform.position = new Vector3(view.Interpolator.PosX, 0.5f, view.Interpolator.PosZ);
                 }
 
+                view.LastLifeState = slot.LifeState;
+                view.LastIsStealthed = slot.IsStealthed;
                 ProceduralAnimPose animPose = ProceduralCharacterAnimator.Step(
                     ref view.AnimState,
                     slot.PosX,
@@ -3015,7 +3050,18 @@ namespace Arena.Networking.Unity
         private void UpdateActiveVfx(float dt)
         {
             _fireVfxPool?.Step(dt);
-            _footstepDustPool?.Step(dt);
+            if (_footstepDustPool != null)
+            {
+                int q = GetSettings().QualityLevel;
+                foreach (KeyValuePair<PlayerId, AvatarView> kv in _avatars)
+                {
+                    AvatarView av = kv.Value;
+                    if (av == null || av.Root == null || !av.Root.activeSelf) continue;
+                    Vector3 pos = av.Root.transform.position;
+                    av.DustTracker.Step(_footstepDustPool, pos.x, pos.z, av.LastLifeState, av.LastIsStealthed, q);
+                }
+                _footstepDustPool.Step(dt);
+            }
             for (int i = _activeVfx.Count - 1; i >= 0; i--)
             {
                 ActiveVfxInstance inst = _activeVfx[i];
@@ -3045,6 +3091,10 @@ namespace Arena.Networking.Unity
             _vfxRingPool?.Clear();
             _fireVfxPool?.ClearAll();
             _footstepDustPool?.ClearAll();
+            foreach (KeyValuePair<PlayerId, AvatarView> kv in _avatars)
+            {
+                kv.Value?.DustTracker.Reset();
+            }
         }
 
         private AvatarView GetOrCreateAvatar(SyncedSlotState slot)
