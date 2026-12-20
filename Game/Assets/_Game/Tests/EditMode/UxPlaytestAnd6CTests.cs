@@ -660,8 +660,8 @@ namespace Arena.Tests.EditMode
             {
                 floorTex = LowPolyVisualFactory.CreateTiledFloorTexture();
                 Assert.IsNotNull(floorTex);
-                Assert.AreEqual(128, floorTex.width);
-                Assert.AreEqual(128, floorTex.height);
+                Assert.AreEqual(32, floorTex.width);
+                Assert.AreEqual(32, floorTex.height);
 
                 GameObject wall = LowPolyVisualFactory.CreateBeveledWall("Wall_0", Vector3.zero, 4f, 1.5f, 2f, root.transform, null, null);
                 Assert.IsNotNull(wall.transform.Find("WallBase"));
@@ -716,6 +716,92 @@ namespace Arena.Tests.EditMode
             ProceduralAnimPose hitPose = ProceduralCharacterAnimator.Step(ref anim, 0.35f, 0f, 80f, 4.95f, 0f, 0.05f);
             Assert.Greater(hitPose.HitFlashAmount, 0.5f, "Taking damage must trigger hit flash.");
             Assert.Greater(hitPose.LocalScale.x, 1f, "Taking damage must apply squash/stretch recoil.");
+        }
+
+        [Test]
+        public void Ux011_BossSpawnsOnlyWhenGroundExpAtOrBelow20Percent_NeverBy120sTimer()
+        {
+            var p1 = PlayerId.NewId();
+            var p2 = PlayerId.NewId();
+            _combat.AddOrUpdateCombatant(p1, 0, "P1", "NV01", RoomState.Playing);
+            _combat.AddOrUpdateCombatant(p2, 1, "P2", "NV02", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+
+            // Advance 150s with ground EXP > 20% -> Boss must NOT spawn.
+            for (int i = 0; i < 300; i++)
+            {
+                _combat.Step(0.5f);
+            }
+            Assert.IsFalse(_combat.Boss.HasSpawned, "UX-011: Boss must NOT spawn by timer when ground EXP > 20%.");
+
+            // Drain ground EXP to <= 20% -> Boss must spawn once.
+            int cap = _combat.ExpOrbs.ExpCap;
+            int targetRemain = (int)(cap * _config.BossEarlyExpRatio);
+            foreach (ExpOrbRecord orb in _combat.ExpOrbs.GetUncollectedOrbs())
+            {
+                if (_combat.ExpOrbs.RemainingGroundExp <= targetRemain)
+                {
+                    break;
+                }
+
+                orb.IsCollected = true;
+            }
+
+            _combat.Step(0.05f);
+            Assert.IsTrue(_combat.Boss.HasSpawned, "UX-011: Boss must spawn once ground EXP <= 20%.");
+        }
+
+        [Test]
+        public void Ux013_LastSurvivorWinsRank1_IncludingZeroKillBot_OverHigherKillEliminatedPlayers()
+        {
+            var hostId = PlayerId.NewId();
+            var botId = PlayerId.NewId();
+            var p3Id = PlayerId.NewId();
+            CombatantState host = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Playing);
+            CombatantState bot = _combat.AddOrUpdateCombatant(botId, 1, "BotSurvivor", "NV02", RoomState.Playing);
+            CombatantState p3 = _combat.AddOrUpdateCombatant(p3Id, 2, "P3", "NV03", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 3);
+
+            // Host has 5 kills and high damage, Bot has 0 kills. Host and P3 are eliminated; Bot is last survivor.
+            host.Kills = 5;
+            host.TotalPlayerDamageDealt = 900f;
+            host.LifeState = LifeState.Eliminated;
+            host.CurrentHp = 0f;
+            p3.LifeState = LifeState.Eliminated;
+            p3.CurrentHp = 0f;
+            bot.Kills = 0;
+            bot.CurrentHp = 0.4f; // < 1 HP but still alive!
+
+            EndOfTickOutcome outcome = EndOfTickEvaluator.Evaluate(RoomState.FinalDuel, new[] { host, bot, p3 }, _combat.Revival);
+            Assert.IsTrue(outcome.MatchEnded);
+            Assert.AreEqual(botId, outcome.Rankings[0].PlayerId, "UX-013: Last living survivor (even 0-kill Bot with <1 HP) must win #1.");
+            Assert.IsTrue(outcome.Rankings[0].IsSurvivor);
+            Assert.AreEqual(1, outcome.Rankings[0].Rank);
+        }
+
+        [Test]
+        public void Ux012_014_015_ShieldBubble_HitboxRing_AndGhostSilhouette_BuildCleanly()
+        {
+            var root = new GameObject("Ux012_015_Root");
+            try
+            {
+                GameObject shield = LowPolyVisualFactory.CreateShieldBubble(root.transform, null, null);
+                Assert.IsNotNull(shield);
+                Assert.IsFalse(shield.activeSelf);
+
+                GameObject hitbox = LowPolyVisualFactory.CreateHitboxRing(_config.DefaultCharacterRadius, root.transform, null, null);
+                Assert.IsNotNull(hitbox);
+                Assert.AreEqual(_config.DefaultCharacterRadius * 2f, hitbox.transform.localScale.x, 0.01f);
+
+                GameObject ghost = LowPolyVisualFactory.CreateGhostSilhouette(root.transform, null, null);
+                Assert.IsNotNull(ghost.transform.Find("GhostHead"));
+                Assert.IsNotNull(ghost.transform.Find("GhostTail"));
+                Assert.AreEqual(0, root.GetComponentsInChildren<Collider>(true).Length);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         [Test]

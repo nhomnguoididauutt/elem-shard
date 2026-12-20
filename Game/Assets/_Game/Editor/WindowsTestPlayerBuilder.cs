@@ -13,10 +13,22 @@ namespace Arena.Editor
     {
         private const string LanTestScenePath = "Assets/_Game/Scenes/TestArena.unity";
         private const string RelativeOutputExe = "../Builds/Windows/LanPcTest/ArenaPcTest.exe";
+        private const string RelativePlaytestUxExe = "../Builds/Windows/PlaytestUX/ArenaPcTest.exe";
         private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PlaytestUX PC Player (Windows Mono)")]
+        public static void BuildPlaytestUxPlayer()
+        {
+            BuildPcPlayerToPath(RelativePlaytestUxExe, writeStamp: false);
+        }
 
         [MenuItem("Arena/Test/Build PC LAN Test Player (Windows Mono)")]
         public static void BuildPcTestPlayer()
+        {
+            BuildPcPlayerToPath(RelativeOutputExe, writeStamp: true);
+        }
+
+        private static void BuildPcPlayerToPath(string relativeExe, bool writeStamp)
         {
             if (!File.Exists(LanTestScenePath) || !File.Exists(GameSceneFlowBuilder.BootstrapScenePath) || !File.Exists(GameSceneFlowBuilder.MainMenuScenePath))
             {
@@ -29,7 +41,7 @@ namespace Arena.Editor
             PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
             PlayerSettings.resizableWindow = true;
 
-            string exePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeOutputExe));
+            string exePath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", relativeExe));
             string outputDir = Path.GetDirectoryName(exePath);
             if (!string.IsNullOrEmpty(outputDir))
             {
@@ -58,9 +70,12 @@ namespace Arena.Editor
                 throw new InvalidOperationException($"Windows PC test build failed: {summary.result} ({summary.totalErrors} errors).");
             }
 
-            string stampPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeStampFile));
-            string stampJson = $"{{\"builtUtc\":\"{DateTime.UtcNow:O}\",\"exePath\":\"{exePath.Replace("\\", "\\\\")}\",\"durationSec\":{summary.totalTime.TotalSeconds:F2}}}";
-            File.WriteAllText(stampPath, stampJson);
+            if (writeStamp)
+            {
+                string stampPath = Path.GetFullPath(Path.Combine(Application.dataPath, "..", RelativeStampFile));
+                string stampJson = $"{{\"builtUtc\":\"{DateTime.UtcNow:O}\",\"exePath\":\"{exePath.Replace("\\", "\\\\")}\",\"durationSec\":{summary.totalTime.TotalSeconds:F2}}}";
+                File.WriteAllText(stampPath, stampJson);
+            }
         }
 
         [MenuItem("Arena/Test/Launch 2-Instance PC LAN Test")]

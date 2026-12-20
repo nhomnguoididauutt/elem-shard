@@ -63,12 +63,12 @@ namespace Arena.Gameplay
 
             if (!_hasSpawned)
             {
-                bool timeTriggered = _matchElapsedSeconds >= _scheduledSpawnSeconds;
+                // UX-011: Boss spawns ONLY when remaining ground EXP <= 20% of initial ExpCap (no timer trigger).
                 bool lowExpTriggered = expOrbs != null &&
                                        expOrbs.ExpCap > 0 &&
-                                       (expOrbs.RemainingGroundExp / (float)expOrbs.ExpCap) < _config.BossEarlyExpRatio;
+                                       (expOrbs.RemainingGroundExp / (float)expOrbs.ExpCap) <= (_config.BossEarlyExpRatio + 0.0001f);
 
-                if (timeTriggered || lowExpTriggered)
+                if (lowExpTriggered)
                 {
                     SpawnInternal(expOrbs, participantCount);
                     spawnedThisTick = true;

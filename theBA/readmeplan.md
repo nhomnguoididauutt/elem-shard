@@ -363,3 +363,16 @@ stateDiagram-v2
 | R08 | Cân giảm máu Boss cảm tính khi nguyên nhân thật là lỗi đường sát thương hoặc mất đạn (`UX-005`) | H | Bắt buộc ghi log số đạn sinh/trúng/sát thương Host chấp nhận cho kịch bản `Hỏa cầu ×70` trước khi chỉnh bất kỳ thông số nào trong `GameConfig`. |
 | R09 | Bố trí tường nhỏ và nhiều hơn làm cô lập điểm xuất hiện/EXP, kẹt đường Bot hoặc tụt FPS trên Galaxy A12 (`UX-006`, `UX-008`) | M | Xác minh lối đi rộng hơn đường kính nhân vật và độ tiếp cận EXP tự động bằng Unit Test; giới hạn draw call bằng URP Unlit batching không bóng động. |
 | R10 | Rò rỉ vị trí tim riêng sang máy khác hoặc sinh trùng tim sau reconnect (`UX-007`) | M | Gửi `Revival.PrivateHeartsSync` riêng cho đúng `ownerPlayerId`, xác thực chủ sở hữu và trạng thái `GHOST` trên Host (`ERR_HEART_NOT_OWNED`), giữ cờ `isCollected` xuyên reconnect. |
+
+---
+
+## 10. Đợt Duyệt PC 20/12 — UX-009 đến UX-016 & Mở Lại UX-004 (Chỉ Build Windows PlaytestUX)
+- **UX-009 (Đổi nhân vật cập nhật đúng mô hình):** Khi `CharacterId` thay đổi giữa lobby/rematch, `GetOrCreateAvatar` phải tái dựng toàn bộ thân, vũ khí, hoạt ảnh của `NV01–NV04` (không giữ giáp/kiếm cũ, không nhân đôi mô hình, không đổi hitbox, giữ khóa chọn sau khi vào trận).
+- **UX-010 (Sàn be trơn & tường xanh):** Sàn phẳng màu be sáng trơn (bỏ ô lát tối), tường xanh lam/xanh lá vát cạnh rõ, bổ sung vài đoạn mỏng-dài vừa phải giữ lối đi rộng và nổi bật EXP/đạn/nhãn.
+- **UX-011 (Boss chỉ xuất hiện theo EXP ≤ 20%):** Bỏ điều kiện hẹn giờ (120s); Boss chỉ xuất hiện đúng 1 lần khi tổng EXP còn lại trên sân `<= 20%` tổng EXP ban đầu (Host quyết định, không dùng EXP cá nhân, giữ luật bù EXP 1 lần).
+- **UX-004 (Mở lại — Ngắm K2 bằng joystick phải & chọn điểm đặt):** Bấm K2 vào chế độ ngắm (tạm ngừng đánh thường khi đang ngắm), kéo joystick phải chỉnh hướng và khoảng cách đặt vùng, hiện 1 hình ngắm duy nhất theo lá người chơi chọn gần nhất còn trong chuỗi; thao tác xác nhận/hủy & PC cấu hình thử nghiệm PC.
+- **UX-012 (Khiên dễ nhận biết):** Thêm lớp chắn bao quanh thân khi có khiên (tách khỏi vòng chọn bản thân & tàng hình NV04), thanh dung lượng khiên riêng, nháy khi hấp thụ và tan khi hết; kiểm thử sát thương `<`, `=`, `>` khiên.
+- **UX-013 (Người sống sót cuối cùng thắng):** Khi còn đúng 1 người sống (kể cả Bot), người đó chắc chắn hạng #1 bất kể số hạ/cấp/sát thương; tách riêng nhãn `[NGƯỜI SỐNG SÓT]` vs phân hạng khi tất cả cùng chết ở tick cuối.
+- **UX-014 (Hiển thị chính xác vùng nhận đòn — Hitbox):** Vẽ viền mảnh tương phản trên mặt đất đúng tâm và bán kính Host dùng xét trúng (tách khỏi vũ khí, vòng chọn, khiên và hoạt ảnh).
+- **UX-015 (Hồn ma có tạo hình riêng & chỉ chủ nhân thấy):** Thay toàn bộ thân/vũ khí bằng linh hồn trắng-xanh lơ lửng; người khác (kể cả ma khác) không thấy mô hình/bóng/tên/HP/chỉ hướng; Bot không nhắm ma; ẩn nút tấn công/nâng cấp khi là ma (tránh phát sinh `ERR_ACTION_FORBIDDEN_IN_STATE`).
+- **UX-016 (VFX 8 hệ rõ hướng đạn, vùng sát thương & điểm trúng):** Đạn có lõi sáng + đầu nhọn/đuôi thuôn rõ hướng bay; vùng AoE có viền rõ + lòng mờ thấy được nền/nhân vật/đạn; phản hồi ngắn tại điểm trúng; tách biệt khỏi vòng nhận diện/khiên/hitbox.

@@ -237,27 +237,20 @@ namespace Arena.Presentation
 
         public static Texture2D CreateTiledFloorTexture()
         {
-            const int size = 128;
+            // UX-010: Clean flat warm-beige floor (no dark grid tiles) for high readability of EXP, projectiles, and labels.
+            const int size = 32;
             var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: false)
             {
-                name = "ArenaTiledFloorTex",
+                name = "ArenaBeigeFloorTex",
                 wrapMode = TextureWrapMode.Repeat,
                 filterMode = FilterMode.Bilinear
             };
 
-            var baseCol = new Color32(59, 68, 84, 255);
-            var groutCol = new Color32(47, 55, 69, 255);
-            var innerCol = new Color32(65, 75, 92, 255);
+            var beigeCol = new Color32(239, 230, 213, 255);
             var pixels = new Color32[size * size];
-
-            for (int y = 0; y < size; y++)
+            for (int i = 0; i < pixels.Length; i++)
             {
-                for (int x = 0; x < size; x++)
-                {
-                    bool isGrout = x < 3 || y < 3 || x >= size - 2 || y >= size - 2 || (x >= 63 && x <= 65) || (y >= 63 && y <= 65);
-                    bool isHighlight = !isGrout && ((x % 64) > 8 && (x % 64) < 56 && (y % 64) > 8 && (y % 64) < 56);
-                    pixels[(y * size) + x] = isGrout ? groutCol : (isHighlight ? innerCol : baseCol);
-                }
+                pixels[i] = beigeCol;
             }
 
             tex.SetPixels32(pixels);
@@ -279,17 +272,18 @@ namespace Arena.Presentation
             root.transform.SetParent(parent, false);
             root.transform.position = centerPos;
 
+            // UX-010: Blue-teal beveled walls contrasting clearly against the beige floor.
             GameObject baseBlock = CreateNoCollider(PrimitiveType.Cube, "WallBase", root.transform, wallMat);
             baseBlock.transform.localPosition = new Vector3(0f, -height * 0.11f, 0f);
             baseBlock.transform.localScale = new Vector3(width, height * 0.78f, depth);
-            applyColor?.Invoke(baseBlock.GetComponent<Renderer>(), new Color(0.14f, 0.17f, 0.22f, 1f));
+            applyColor?.Invoke(baseBlock.GetComponent<Renderer>(), new Color(0.12f, 0.36f, 0.47f, 1f));
 
             float insetW = Mathf.Max(0.2f, width - 0.24f);
             float insetD = Mathf.Max(0.2f, depth - 0.24f);
             GameObject bevelCap = CreateNoCollider(PrimitiveType.Cube, "WallBevelCap", root.transform, wallMat);
             bevelCap.transform.localPosition = new Vector3(0f, height * 0.38f, 0f);
             bevelCap.transform.localScale = new Vector3(insetW, height * 0.24f, insetD);
-            applyColor?.Invoke(bevelCap.GetComponent<Renderer>(), new Color(0.22f, 0.26f, 0.34f, 1f));
+            applyColor?.Invoke(bevelCap.GetComponent<Renderer>(), new Color(0.18f, 0.53f, 0.65f, 1f));
 
             return root;
         }
@@ -361,6 +355,52 @@ namespace Arena.Presentation
             applyColor?.Invoke(core.GetComponent<Renderer>(), new Color(1.0f, 0.94f, 0.62f, 1f));
 
             return root;
+        }
+
+        public static GameObject CreateShieldBubble(Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            // UX-012: Distinct cyan-gold shield ring surrounding the character (separate from SelfRing & NV04 stealth).
+            GameObject shield = CreateNoCollider(PrimitiveType.Cylinder, "ShieldBubble", parent, mat);
+            shield.transform.localPosition = new Vector3(0f, 0.10f, 0f);
+            shield.transform.localScale = new Vector3(1.38f, 0.55f, 1.38f);
+            applyColor?.Invoke(shield.GetComponent<Renderer>(), new Color(0.32f, 0.88f, 1.0f, 0.42f));
+            shield.SetActive(false);
+            return shield;
+        }
+
+        public static GameObject CreateHitboxRing(float radius, Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            // UX-014: Thin ground ring matching exact Host simulation hitbox radius.
+            float diam = Mathf.Max(0.2f, radius * 2f);
+            GameObject ring = CreateNoCollider(PrimitiveType.Cylinder, "HitboxRing", parent, mat);
+            ring.transform.localPosition = new Vector3(0f, -0.44f, 0f);
+            ring.transform.localScale = new Vector3(diam, 0.02f, diam);
+            applyColor?.Invoke(ring.GetComponent<Renderer>(), new Color(0.95f, 0.26f, 0.22f, 0.85f));
+            return ring;
+        }
+
+        public static GameObject CreateGhostSilhouette(Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            // UX-015: Distinct floating cyan-white spirit silhouette (replaces body & weapons when Ghost).
+            var ghost = new GameObject("GhostRig");
+            ghost.transform.SetParent(parent, false);
+
+            var spiritMain = new Color(0.82f, 0.96f, 1.0f, 0.85f);
+            var spiritTail = new Color(0.45f, 0.86f, 1.0f, 0.65f);
+
+            GameObject head = CreateNoCollider(PrimitiveType.Sphere, "GhostHead", ghost.transform, mat);
+            head.transform.localPosition = new Vector3(0f, 0.42f, 0f);
+            head.transform.localScale = new Vector3(0.68f, 0.68f, 0.68f);
+            applyColor?.Invoke(head.GetComponent<Renderer>(), spiritMain);
+
+            GameObject tail = CreateNoCollider(PrimitiveType.Cylinder, "GhostTail", ghost.transform, mat);
+            tail.transform.localPosition = new Vector3(0f, 0.04f, -0.22f);
+            tail.transform.localRotation = Quaternion.Euler(28f, 0f, 0f);
+            tail.transform.localScale = new Vector3(0.44f, 0.42f, 0.44f);
+            applyColor?.Invoke(tail.GetComponent<Renderer>(), spiritTail);
+
+            ghost.SetActive(false);
+            return ghost;
         }
 
         private static GameObject CreateNoCollider(PrimitiveType primitive, string name, Transform parent, Material mat)

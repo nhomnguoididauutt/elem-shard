@@ -44,11 +44,15 @@ namespace Arena.Networking.Unity
         {
             public GameObject Root;
             public Transform VisualRig;
+            public GameObject GhostRig;
+            public GameObject ShieldBubble;
+            public GameObject HitboxRing;
             public Renderer BodyRenderer;
             public GameObject SelfRing;
             public Transform FacingPivot;
             public string CharacterId;
             public Color BaseColor;
+            public float PrevShieldAmount;
             public RemotePoseInterpolator Interpolator;
             public ProceduralAnimState AnimState;
         }
@@ -883,7 +887,11 @@ namespace Arena.Networking.Unity
             if (!inResults)
             {
                 DrawLeftMoveJoystick(virtualWidth, virtualHeight, scale);
-                DrawRightAimJoystick(virtualWidth, virtualHeight, scale);
+                bool localIsGhost = TryFindLocalSlot(out SyncedSlotState joySlot) && joySlot.LifeState == (byte)LifeState.Ghost;
+                if (!localIsGhost)
+                {
+                    DrawRightAimJoystick(virtualWidth, virtualHeight, scale);
+                }
             }
 
             if (!inLobby && !inResults && TryFindLocalSlot(out SyncedSlotState activeSlot))
@@ -931,11 +939,22 @@ namespace Arena.Networking.Unity
                     GUI.Box(new Rect((virtualWidth - 340f) * 0.5f, virtualHeight - 170f, 340f, 56f), ghostContent, _panelStyle);
                 }
 
-                DrawEdgeDirectionalIndicators(virtualWidth, virtualHeight, snap, activeSlot);
-                DrawSkillAndUpgradeControls(virtualWidth, virtualHeight, activeSlot);
-                if (_runtime.HasActiveLocalCardOffer)
+                if (activeSlot.ShieldAmount > 0.1f)
                 {
-                    DrawCardOfferOverlay(virtualWidth, virtualHeight, activeSlot);
+                    GUI.Box(
+                        new Rect(14f, 152f, 180f, 28f),
+                        $"KHIÊN: {Mathf.CeilToInt(activeSlot.ShieldAmount)}",
+                        _panelStyle);
+                }
+
+                DrawEdgeDirectionalIndicators(virtualWidth, virtualHeight, snap, activeSlot);
+                if (activeSlot.LifeState != (byte)LifeState.Ghost)
+                {
+                    DrawSkillAndUpgradeControls(virtualWidth, virtualHeight, activeSlot);
+                    if (_runtime.HasActiveLocalCardOffer)
+                    {
+                        DrawCardOfferOverlay(virtualWidth, virtualHeight, activeSlot);
+                    }
                 }
             }
 
@@ -1201,12 +1220,13 @@ namespace Arena.Networking.Unity
             {
                 MatchRankingEntry r = ranks[i];
                 string bossTag = r.KilledBoss ? " [HẠ BOSS]" : string.Empty;
+                string survivorTag = r.IsSurvivor ? " [NGƯỜI SỐNG SÓT]" : (r.Rank == 1 ? " [PHÂN HẠNG TICK CUỐI]" : string.Empty);
                 string tieTag = r.IsSharedRank ? "=" : string.Empty;
                 string selfTag = r.PlayerId == _localPlayerId ? " (Bạn)" : string.Empty;
                 Color prev = GUI.color;
                 if (r.Rank == 1) GUI.color = new Color(1f, 0.88f, 0.30f, 1f);
                 else if (r.PlayerId == _localPlayerId) GUI.color = new Color(0.55f, 0.96f, 0.78f, 1f);
-                GUILayout.Label($"#{r.Rank}{tieTag} {r.DisplayName}{selfTag}  |  Hạ: {r.Kills}  |  Cấp {r.Level}  |  ST: {Mathf.RoundToInt(r.TotalPlayerDamageDealt)}{bossTag}", _labelStyle);
+                GUILayout.Label($"#{r.Rank}{tieTag} {r.DisplayName}{selfTag}{survivorTag}  |  Hạ: {r.Kills}  |  Cấp {r.Level}  |  ST: {Mathf.RoundToInt(r.TotalPlayerDamageDealt)}{bossTag}", _labelStyle);
                 GUI.color = prev;
             }
 
@@ -1918,10 +1938,32 @@ namespace Arena.Networking.Unity
                 }
 
                 bool isEliminated = slot.LifeState == (byte)LifeState.Eliminated;
-                view.Root.SetActive(!isEliminated);
+                bool isGhost = slot.LifeState == (byte)LifeState.Ghost;
+                bool isLocal = slot.PlayerId == _localPlayerId;
+                // UX-015: Ghosts are visible ONLY to their owner; other players (including other ghosts) never see them.
+                bool visible = !isEliminated && (!isGhost || isLocal);
+                view.Root.SetActive(visible);
+                if (view.VisualRig != null) view.VisualRig.gameObject.SetActive(!isGhost);
+                if (view.FacingPivot != null) view.FacingPivot.gameObject.SetActive(!isGhost);
+                if (view.GhostRig != null) view.GhostRig.SetActive(isGhost && isLocal);
+                if (view.HitboxRing != null) view.HitboxRing.SetActive(!isGhost && !isEliminated);
+                if (view.ShieldBubble != null)
+                {
+                    bool hasShield = !isGhost && !isEliminated && slot.ShieldAmount > 0.1f;
+                    view.ShieldBubble.SetActive(hasShield);
+                    if (hasShield)
+                    {
+                        Renderer sr = view.ShieldBubble.GetComponent<Renderer>();
+                        Color shieldCol = slot.ShieldAmount < view.PrevShieldAmount - 0.5f
+                            ? Color.white
+                            : new Color(0.32f, 0.88f, 1.0f, 0.42f);
+                        SetRendererColor(sr, shieldCol);
+                    }
+                }
+                view.PrevShieldAmount = slot.ShieldAmount;
                 if (view.SelfRing != null)
                 {
-                    view.SelfRing.SetActive(slot.PlayerId == _localPlayerId && !isEliminated);
+                    view.SelfRing.SetActive(isLocal && !isEliminated);
                 }
 
                 if (!string.Equals(view.CharacterId, slot.CharacterId, StringComparison.OrdinalIgnoreCase))
@@ -2387,7 +2429,17 @@ namespace Arena.Networking.Unity
         {
             if (_avatars.TryGetValue(slot.PlayerId, out AvatarView existing))
             {
-                return existing;
+                // UX-009: Rebuild rig completely when CharacterId changes so body, weapon, and anim match new character.
+                if (string.Equals(existing.CharacterId, slot.CharacterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return existing;
+                }
+
+                if (existing.Root != null)
+                {
+                    Destroy(existing.Root);
+                }
+                _avatars.Remove(slot.PlayerId);
             }
 
             var root = new GameObject($"Avatar_{slot.SlotIndex}_{slot.DisplayName}");
@@ -2395,6 +2447,9 @@ namespace Arena.Networking.Unity
             CharacterDefinition charDef = CharacterCatalog.GetOrDefault(slot.CharacterId, null, out _);
 
             GameObject visualRig = LowPolyVisualFactory.CreateCharacterSilhouette(charDef.Id, root.transform, sharedMat, SetRendererColor, out Renderer bodyRenderer);
+            GameObject ghostRig = LowPolyVisualFactory.CreateGhostSilhouette(root.transform, sharedMat, SetRendererColor);
+            GameObject shieldBubble = LowPolyVisualFactory.CreateShieldBubble(root.transform, sharedMat, SetRendererColor);
+            GameObject hitboxRing = LowPolyVisualFactory.CreateHitboxRing(_config.DefaultCharacterRadius, root.transform, sharedMat, SetRendererColor);
 
             var facingPivot = new GameObject("FacingPivot");
             facingPivot.transform.SetParent(root.transform, false);
@@ -2420,6 +2475,9 @@ namespace Arena.Networking.Unity
             {
                 Root = root,
                 VisualRig = visualRig != null ? visualRig.transform : null,
+                GhostRig = ghostRig,
+                ShieldBubble = shieldBubble,
+                HitboxRing = hitboxRing,
                 BodyRenderer = bodyRenderer,
                 SelfRing = selfRing,
                 FacingPivot = facingPivot.transform,
