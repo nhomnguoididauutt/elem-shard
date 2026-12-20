@@ -1699,6 +1699,129 @@ namespace Arena.Tests.EditMode
             Assert.IsFalse(TestArenaController.ShouldStartDiscoveryOnRefresh(noDisc));
         }
 
+        [Test]
+        public void Ux004_GroundPreviewMatchesHost_SwappedPrimarySecondary_NearFar_EdgeCorner_AreaSizeStacks_AndSnapshotSync()
+        {
+            CardDefinition darkZone = CardCatalog.GetById("K2_DARK_ZONE");
+            CardDefinition fireTrail = CardCatalog.GetById("K2_FIRE_TRAIL");
+            Assert.IsNotNull(darkZone);
+            Assert.IsNotNull(fireTrail);
+
+            var hostId = PlayerId.NewId();
+            var hostSlot = new PlayerSlot(hostId, "Host", 0, isHost: true, isBot: false, "NV01");
+            CombatantState actor = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Playing);
+            _combat.DevCooldownScale = 0f;
+
+            float[] areaModifiers = { 0f, 0.20f, 0.60f }; // 0, 1, and multiple Lan rộng stacks
+            CardDefinition[][] orders =
+            {
+                new[] { fireTrail, darkZone }, // darkZone is last player-chosen -> primary
+                new[] { darkZone, fireTrail }  // fireTrail is last player-chosen -> primary
+            };
+
+            var visualEvents = new List<CombatVisualEvent>();
+            uint seq = 1u;
+            for (int o = 0; o < orders.Length; o++)
+            {
+                CardDefinition secondary = orders[o][0];
+                CardDefinition primary = orders[o][1];
+
+                for (int a = 0; a < areaModifiers.Length; a++)
+                {
+                    _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+                    _combat.DevCooldownScale = 0f;
+                    _combat.K2Manager.AddSkill(actor.K2Chain, secondary);
+                    _combat.K2Manager.AddSkill(actor.K2Chain, primary);
+                    if (areaModifiers[a] > 0f)
+                    {
+                        actor.Stats.AddModifier(new StatModifier("LAN_RONG", StatId.AreaSize, StatModifierLayer.Percent, areaModifiers[a]));
+                    }
+                    float areaSize = actor.Stats.Get(StatId.AreaSize);
+
+                    // Verify snapshot codec syncs AreaSize to Client (including reconnect).
+                    var slotSnap = new SyncedSlotState(0, hostId, "Host", ConnectionState.Connected, true, false, 0f, 0f, areaSize: areaSize);
+                    byte[] snapBytes = RoomSnapshotCodec.Encode(new RoomSnapshotMessage("R1", "Ux004Room", RoomState.Playing, 2, string.Empty, new[] { slotSnap }));
+                    Assert.IsTrue(RoomSnapshotCodec.TryDecode(snapBytes, out RoomSnapshotMessage decodedSnap));
+                    Assert.AreEqual(areaSize, decodedSnap.Slots[0].AreaSize, 0.015f, "SyncedSlotState must preserve AreaSize across snapshot/reconnect.");
+
+                    Assert.IsTrue(K2AimPreviewModel.TrySelectPreviewSkill(actor.K2Chain, out CardDefinition previewSkill));
+                    Assert.AreEqual(primary.Id, previewSkill.Id);
+                    K2AimPreviewSpec previewSpec = K2AimPreviewModel.BuildPreview(previewSkill, decodedSnap.Slots[0].AreaSize);
+
+                    // Test near (0.25), far (1.0), edge, and corner.
+                    (float px, float pz, float ax, float az, float ratio)[] cases =
+                    {
+                        (0f, 0f, 1f, 0f, 0.25f),
+                        (0f, 0f, 1f, 0f, 1.0f),
+                        (_map.HalfWidth - 1.0f, 0f, 1f, 0f, 1.0f),
+                        (_map.HalfWidth - 1.0f, _map.HalfHeight - 1.0f, 0.70710678f, 0.70710678f, 1.0f)
+                    };
+
+                    for (int c = 0; c < cases.Length; c++)
+                    {
+                        _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+                        _combat.DevCooldownScale = 0f;
+                        _combat.K2Manager.AddSkill(actor.K2Chain, secondary);
+                        _combat.K2Manager.AddSkill(actor.K2Chain, primary);
+                        if (areaModifiers[a] > 0f)
+                        {
+                            actor.Stats.AddModifier(new StatModifier("LAN_RONG", StatId.AreaSize, StatModifierLayer.Percent, areaModifiers[a]));
+                        }
+
+                        var tc = cases[c];
+                        actor.SetPosition(tc.px, tc.pz);
+                        _combat.DrainVisualEvents(visualEvents);
+
+                        K2CastResult res = _combat.TriggerK2(hostSlot, hostId, seq++, tc.ax, tc.az, RoomState.Playing, targetDistanceRatio: tc.ratio);
+                        Assert.IsTrue(res.Accepted, $"Order={o} Area={areaSize} Case={c}: TriggerK2 rejected with {res.ErrorCode}.");
+                        _combat.DrainVisualEvents(visualEvents);
+
+                        CombatVisualEvent hostPrimaryEv = visualEvents.First(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)primary.Element);
+                        float expectedDist = CombatSystem.ResolveGroundZoneDistance(primary, tc.ratio, isPrimarySkill: true);
+                        CombatSystem.ResolveGroundZoneCenter(tc.px, tc.pz, tc.ax, tc.az, expectedDist, _map.HalfWidth, _map.HalfHeight, out float prevCx, out float prevCz);
+
+                        Assert.AreEqual(prevCx, hostPrimaryEv.X, 0.01f, $"Order={o} Area={areaSize} Case={c}: preview X must match Host.");
+                        Assert.AreEqual(prevCz, hostPrimaryEv.Z, 0.01f, $"Order={o} Area={areaSize} Case={c}: preview Z must match Host.");
+                        Assert.AreEqual(previewSpec.Radius, hostPrimaryEv.Radius, 0.02f, $"Order={o} Area={areaSize} Case={c}: preview radius must match Host.");
+                        Assert.LessOrEqual(Mathf.Abs(hostPrimaryEv.X), _map.HalfWidth - 0.5f + 0.001f);
+                        Assert.LessOrEqual(Mathf.Abs(hostPrimaryEv.Z), _map.HalfHeight - 0.5f + 0.001f);
+                    }
+                }
+            }
+        }
+
+        [Test]
+        public void Ux004_K2CastCodec_SeparatesLegacy12ByteSentinelFromInvalid16ByteRatio_AndRoutesToHost()
+        {
+            // 1. Legacy 12-byte payload (seq + aimX + aimY only) -> valid, HasTargetDistanceRatio=false, ratio=-1f.
+            byte[] legacy12 = new byte[12];
+            BitConverter.GetBytes(7u).CopyTo(legacy12, 0);
+            BitConverter.GetBytes(1f).CopyTo(legacy12, 4);
+            BitConverter.GetBytes(0f).CopyTo(legacy12, 8);
+            Assert.IsTrue(K2CastCodec.TryDecode(legacy12, out K2CastDto legacyDto));
+            Assert.IsFalse(legacyDto.HasTargetDistanceRatio);
+            Assert.AreEqual(K2CastDto.UnspecifiedDistanceRatio, legacyDto.TargetDistanceRatio, 0.0001f);
+
+            // 2. New 16-byte payload with valid ratio 0.35f -> valid, HasTargetDistanceRatio=true, routes to Host.
+            byte[] valid16 = K2CastCodec.Encode(new K2CastDto(8u, 1f, 0f, 0.35f));
+            Assert.AreEqual(16, valid16.Length);
+            Assert.IsTrue(K2CastCodec.TryDecode(valid16, out K2CastDto validDto));
+            Assert.IsTrue(validDto.HasTargetDistanceRatio);
+            Assert.AreEqual(0.35f, validDto.TargetDistanceRatio, 0.0001f);
+
+            CardDefinition darkZone = CardCatalog.GetById("K2_DARK_ZONE");
+            Assert.AreEqual(darkZone.Range * 0.35f, CombatSystem.ResolveGroundZoneDistance(darkZone, validDto.TargetDistanceRatio, isPrimarySkill: true), 0.001f);
+            Assert.AreEqual(Math.Min(darkZone.Range, 5.5f), CombatSystem.ResolveGroundZoneDistance(darkZone, legacyDto.TargetDistanceRatio, isPrimarySkill: true), 0.001f);
+
+            // 3. New 16-byte payload with invalid numbers (NaN, +Inf, -Inf, -0.5f) -> rejected by TryDecode.
+            float[] invalidRatios = { float.NaN, float.PositiveInfinity, float.NegativeInfinity, -0.5f, -0.01f };
+            for (int i = 0; i < invalidRatios.Length; i++)
+            {
+                byte[] bad16 = K2CastCodec.Encode(new K2CastDto(9u + (uint)i, 1f, 0f, invalidRatios[i]));
+                Assert.IsFalse(K2CastCodec.TryDecode(bad16, out _), $"16-byte packet with invalid ratio {invalidRatios[i]} must be rejected.");
+            }
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

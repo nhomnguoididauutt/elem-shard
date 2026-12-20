@@ -91,10 +91,23 @@ namespace Arena.Presentation
             return TrySelectPreviewSkill(syncedChain, out selectedSkill, out selectedEntryId);
         }
 
-        public static K2AimPreviewSpec BuildPreview(CardDefinition skill)
+        public static K2AimPreviewSpec BuildPreview(CardDefinition skill, float areaSize = 1f)
         {
             float range = skill.Range > 0.1f ? skill.Range : 6.0f;
-            float radius = skill.Radius > 0.1f ? skill.Radius : 1.0f;
+            float safeArea = (areaSize > 0f && !float.IsNaN(areaSize) && !float.IsInfinity(areaSize)) ? areaSize : 1f;
+            float radius;
+            if (IsGroundAreaDelivery(skill.DeliveryKind) && !IsSelfCenteredDelivery(skill.DeliveryKind))
+            {
+                radius = CombatSystem.ResolveGroundZoneRadius(skill, safeArea);
+            }
+            else if (skill.DeliveryKind == K2DeliveryKind.SelfAuraFreeze)
+            {
+                radius = skill.Radius > 0.1f ? skill.Radius * safeArea : 1.0f;
+            }
+            else
+            {
+                radius = skill.Radius > 0.1f ? skill.Radius : 1.0f;
+            }
             float coneDeg = skill.DeliveryKind == K2DeliveryKind.ConeSlow ? 70f : 0f;
             return new K2AimPreviewSpec(skill.Id, skill.DeliveryKind, skill.Element, range, radius, coneDeg);
         }

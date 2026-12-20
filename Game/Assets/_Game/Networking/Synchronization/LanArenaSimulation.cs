@@ -309,7 +309,8 @@ namespace Arena.Networking
                     c.RerollCharges,
                     c.HeartsCollected,
                     c.AltarProgressSeconds,
-                    c.UsedAltarRevive
+                    c.UsedAltarRevive,
+                    c.Stats.Get(StatId.AreaSize)
                 ));
             }
 

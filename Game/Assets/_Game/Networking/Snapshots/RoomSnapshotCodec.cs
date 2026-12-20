@@ -67,6 +67,7 @@ namespace Arena.Networking
         public int HeartsCollected { get; }
         public float AltarProgressSeconds { get; }
         public bool UsedAltarRevive { get; }
+        public float AreaSize { get; }
 
         public SyncedSlotState(
             int slotIndex,
@@ -100,7 +101,8 @@ namespace Arena.Networking
             int rerollCharges = 0,
             int heartsCollected = 0,
             float altarProgressSeconds = 0f,
-            bool usedAltarRevive = false)
+            bool usedAltarRevive = false,
+            float areaSize = 1f)
         {
             SlotIndex = slotIndex;
             PlayerId = playerId;
@@ -134,6 +136,7 @@ namespace Arena.Networking
             HeartsCollected = Math.Max(0, heartsCollected);
             AltarProgressSeconds = Math.Max(0f, altarProgressSeconds);
             UsedAltarRevive = usedAltarRevive;
+            AreaSize = (areaSize > 0f && !float.IsNaN(areaSize) && !float.IsInfinity(areaSize)) ? areaSize : 1f;
         }
     }
 
@@ -270,6 +273,7 @@ namespace Arena.Networking
                 writer.Write((byte)Math.Clamp(slot.HeartsCollected, 0, 255));
                 writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.AltarProgressSeconds * 100f), 0, ushort.MaxValue));
                 writer.Write(slot.UsedAltarRevive);
+                writer.Write((ushort)Math.Clamp((int)MathF.Round(slot.AreaSize * 100f), 10, ushort.MaxValue));
             }
 
             writer.Flush();
@@ -360,12 +364,13 @@ namespace Arena.Networking
                     int hearts = reader.ReadByte();
                     float altarProgress = reader.ReadUInt16() / 100f;
                     bool usedAltarRevive = reader.ReadBoolean();
+                    float areaSize = reader.ReadUInt16() / 100f;
 
                     slots.Add(new SyncedSlotState(
                         slotIndex, pid, displayName, (ConnectionState)rawConn, isHost, isBot, posX, posZ,
                         characterId, isReady, aimX, aimZ, currentHp, maxHp, lifeState, isInvuln, kills, dmgDealt,
                         level, currentExp, expToNext, pendingUpgrades, k1Cd, k2Cd, k2Count, k2Dom, shield, stealthed,
-                        rerolls, hearts, altarProgress, usedAltarRevive));
+                        rerolls, hearts, altarProgress, usedAltarRevive, areaSize));
                 }
 
                 var projectiles = new List<SyncedProjectileState>();
@@ -506,8 +511,30 @@ namespace Arena.Networking
                 uint seq = reader.ReadUInt32();
                 float aimX = reader.ReadSingle();
                 float aimY = reader.ReadSingle();
-                float distRatio = payload.Length >= 16 ? reader.ReadSingle() : -1f;
-                dto = new K2CastDto(seq, aimX, aimY, distRatio);
+                if (payload.Length < 16)
+                {
+                    dto = new K2CastDto(seq, aimX, aimY, K2CastDto.UnspecifiedDistanceRatio, hasTargetDistanceRatio: false);
+                    return true;
+                }
+
+                float distRatio = reader.ReadSingle();
+                if (float.IsNaN(distRatio) || float.IsInfinity(distRatio))
+                {
+                    return false;
+                }
+
+                if (distRatio == K2CastDto.UnspecifiedDistanceRatio)
+                {
+                    dto = new K2CastDto(seq, aimX, aimY, K2CastDto.UnspecifiedDistanceRatio, hasTargetDistanceRatio: false);
+                    return true;
+                }
+
+                if (distRatio < 0f)
+                {
+                    return false;
+                }
+
+                dto = new K2CastDto(seq, aimX, aimY, distRatio, hasTargetDistanceRatio: true);
                 return true;
             }
             catch (EndOfStreamException) { return false; }

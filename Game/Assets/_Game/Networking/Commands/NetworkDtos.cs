@@ -30,17 +30,21 @@ namespace Arena.Networking
 
     public readonly struct K2CastDto
     {
+        public const float UnspecifiedDistanceRatio = -1f;
+
         public uint K2CommandSeq { get; }
         public float AimX { get; }
         public float AimY { get; }
         public float TargetDistanceRatio { get; }
+        public bool HasTargetDistanceRatio { get; }
 
-        public K2CastDto(uint k2CommandSeq, float aimX, float aimY, float targetDistanceRatio = -1f)
+        public K2CastDto(uint k2CommandSeq, float aimX, float aimY, float targetDistanceRatio = UnspecifiedDistanceRatio, bool? hasTargetDistanceRatio = null)
         {
             K2CommandSeq = k2CommandSeq;
             AimX = aimX;
             AimY = aimY;
             TargetDistanceRatio = targetDistanceRatio;
+            HasTargetDistanceRatio = hasTargetDistanceRatio ?? (targetDistanceRatio >= 0f && !float.IsNaN(targetDistanceRatio) && !float.IsInfinity(targetDistanceRatio));
         }
     }
 

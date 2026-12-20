@@ -384,7 +384,7 @@ namespace Arena.Networking.Unity
             {
                 if (Arena.Presentation.K2AimPreviewModel.TrySelectPreviewSkill(hostCombatant.K2Chain, out CardDefinition hostCard))
                 {
-                    spec = Arena.Presentation.K2AimPreviewModel.BuildPreview(hostCard);
+                    spec = Arena.Presentation.K2AimPreviewModel.BuildPreview(hostCard, hostCombatant.Stats.Get(StatId.AreaSize));
                     return true;
                 }
                 return false;
@@ -415,7 +415,20 @@ namespace Arena.Networking.Unity
                 return false;
             }
 
-            spec = Arena.Presentation.K2AimPreviewModel.BuildPreview(selected);
+            float clientAreaSize = 1f;
+            if (HasSnapshot && LatestSnapshot.Slots != null)
+            {
+                for (int i = 0; i < LatestSnapshot.Slots.Count; i++)
+                {
+                    if (LatestSnapshot.Slots[i].PlayerId.Equals(LocalPlayerId))
+                    {
+                        clientAreaSize = LatestSnapshot.Slots[i].AreaSize;
+                        break;
+                    }
+                }
+            }
+
+            spec = Arena.Presentation.K2AimPreviewModel.BuildPreview(selected, clientAreaSize);
             return true;
         }
 

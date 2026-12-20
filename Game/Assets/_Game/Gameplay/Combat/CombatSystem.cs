@@ -807,11 +807,34 @@ namespace Arena.Gameplay
             return skill != null && skill.DeliveryKind == K2DeliveryKind.GroundLineDot ? range * 0.5f : Math.Min(range, 5.5f);
         }
 
+        public static float ResolveGroundZoneRadius(CardDefinition skill, float areaSize)
+        {
+            float baseRadius = skill != null ? skill.Radius : 0f;
+            float safeArea = (areaSize > 0f && !float.IsNaN(areaSize) && !float.IsInfinity(areaSize)) ? areaSize : 1f;
+            return Math.Max(0.8f, baseRadius * safeArea);
+        }
+
+        public static void ResolveGroundZoneCenter(
+            float originX,
+            float originZ,
+            float aimX,
+            float aimZ,
+            float distance,
+            float arenaHalfWidth,
+            float arenaHalfHeight,
+            out float centerX,
+            out float centerZ)
+        {
+            float maxHalfW = Math.Max(0f, arenaHalfWidth - 0.5f);
+            float maxHalfH = Math.Max(0f, arenaHalfHeight - 0.5f);
+            centerX = Math.Clamp(originX + (aimX * distance), -maxHalfW, maxHalfW);
+            centerZ = Math.Clamp(originZ + (aimZ * distance), -maxHalfH, maxHalfH);
+        }
+
         private void SpawnGroundZone(CombatantState actor, CardDefinition skill, float totalDmg, float scaledRadius, float targetDistanceRatio, bool isPrimarySkill)
         {
             float dist = ResolveGroundZoneDistance(skill, targetDistanceRatio, isPrimarySkill);
-            float cx = Math.Clamp(actor.PosX + (actor.AimX * dist), -_map.HalfWidth + 0.5f, _map.HalfWidth - 0.5f);
-            float cz = Math.Clamp(actor.PosZ + (actor.AimZ * dist), -_map.HalfHeight + 0.5f, _map.HalfHeight - 0.5f);
+            ResolveGroundZoneCenter(actor.PosX, actor.PosZ, actor.AimX, actor.AimZ, dist, _map.HalfWidth, _map.HalfHeight, out float cx, out float cz);
 
             var zone = new ActiveGroundZone
             {
@@ -820,7 +843,7 @@ namespace Arena.Gameplay
                 Kind = skill.DeliveryKind,
                 X = cx,
                 Z = cz,
-                Radius = Math.Max(0.8f, scaledRadius),
+                Radius = ResolveGroundZoneRadius(skill, actor.Stats.Get(StatId.AreaSize)),
                 DamagePerSecond = skill.Duration > 0f ? totalDmg / skill.Duration : totalDmg,
                 RemainingSeconds = skill.DeliveryKind == K2DeliveryKind.DelayedRootArea ? 0.1f : skill.Duration,
                 DelayRemaining = skill.DeliveryKind == K2DeliveryKind.DelayedRootArea ? skill.SecondaryValue : 0f,

@@ -1945,16 +1945,41 @@ namespace Arena.Networking.Unity
             bool isSelfCentered = K2AimPreviewModel.IsSelfCenteredDelivery(spec.DeliveryKind);
             bool isGroundAoE = K2AimPreviewModel.IsGroundAreaDelivery(spec.DeliveryKind);
             float targetDist = isSelfCentered ? 0f : Mathf.Clamp(spec.Range * _k2AimController.TargetDistanceRatio, 0f, spec.Range);
+            float clampedCx = origin.x;
+            float clampedCz = origin.z;
+            float clampedDist = targetDist;
+            if (isGroundAoE && !isSelfCentered)
+            {
+                CombatSystem.ResolveGroundZoneCenter(
+                    origin.x,
+                    origin.z,
+                    _k2AimController.AimDirX,
+                    _k2AimController.AimDirZ,
+                    targetDist,
+                    _arenaMap.HalfWidth,
+                    _arenaMap.HalfHeight,
+                    out clampedCx,
+                    out clampedCz);
+                float dx = clampedCx - origin.x;
+                float dz = clampedCz - origin.z;
+                clampedDist = Mathf.Sqrt((dx * dx) + (dz * dz));
+                if (clampedDist > 0.001f)
+                {
+                    float clampedYaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg;
+                    _k2PreviewRig.transform.rotation = Quaternion.Euler(0f, clampedYaw, 0f);
+                }
+            }
+
             Color elemColor = ElementVfxPalette.GetColor(spec.Element);
             Color previewTint = new Color(elemColor.r, elemColor.g, elemColor.b, 0.52f);
 
             if (lineTf != null)
             {
-                bool showLine = !isGroundAoE || (!isSelfCentered && targetDist > 0.5f);
+                bool showLine = !isGroundAoE || (!isSelfCentered && clampedDist > 0.5f);
                 lineTf.gameObject.SetActive(showLine);
                 if (showLine)
                 {
-                    float len = isGroundAoE ? targetDist : spec.Range;
+                    float len = isGroundAoE ? clampedDist : spec.Range;
                     float width = isGroundAoE ? 0.20f : Mathf.Max(0.35f, spec.Radius * 0.7f);
                     lineTf.localPosition = new Vector3(0f, 0.08f, len * 0.5f);
                     lineTf.localScale = new Vector3(width, 0.03f, len);
@@ -1968,7 +1993,14 @@ namespace Arena.Networking.Unity
                 if (isGroundAoE)
                 {
                     float diam = Mathf.Max(0.8f, spec.Radius * 2f);
-                    ringTf.localPosition = new Vector3(0f, 0.09f, targetDist);
+                    if (isSelfCentered)
+                    {
+                        ringTf.localPosition = new Vector3(0f, 0.09f, 0f);
+                    }
+                    else
+                    {
+                        ringTf.position = new Vector3(clampedCx, 0.09f, clampedCz);
+                    }
                     ringTf.localScale = new Vector3(diam, 0.03f, diam);
                     SetRendererColor(ringTf.GetComponent<Renderer>(), previewTint);
                 }
