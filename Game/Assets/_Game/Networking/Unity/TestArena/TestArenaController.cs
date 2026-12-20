@@ -822,15 +822,37 @@ namespace Arena.Networking.Unity
             bool inResults = _runtime.HasSnapshot && snap.State == RoomState.Results;
             bool showJoysticks = GetSettings().ResolveShowVirtualJoysticks(Application.isMobilePlatform);
 
-            // 1. Compact horizontal top-left HUD (portrait + Lv + HP bar with numbers + cyan EXP bar, dark beveled frame).
+            // 1. Compact horizontal top-left HUD (portrait + Lv + inline HP/Shield bar + cyan EXP bar, dark beveled frame).
             float leftHudWidth = inLobby ? Mathf.Clamp(virtualWidth * 0.38f, 300f, 420f) : 336f;
             float leftHudHeight = inLobby ? 116f : 78f;
-            Rect leftRect = new Rect(margin, margin, leftHudWidth, leftHudHeight);
+            bool hasLocalSlot = TryFindLocalSlot(out SyncedSlotState localSlot);
+
+            const float portSize = 54f;
+            float hpBarX = margin + 10f + portSize + 10f;
+            float baseBarW = leftHudWidth - (hpBarX - margin) - 10f;
+            float centerHudLeft = (virtualWidth - 300f) * 0.5f;
+            float maxBarTotalW = Mathf.Max(baseBarW, centerHudLeft - 24f - hpBarX);
+
+            HudHealthDisplayModel healthModel = default;
+            InlineHealthBarRects inlineBars = default;
+            float effectiveLeftHudWidth = leftHudWidth;
+            if (hasLocalSlot)
+            {
+                healthModel = HudHealthDisplayModel.Evaluate(localSlot.CurrentHp, localSlot.MaxHp, localSlot.ShieldAmount);
+                Rect baseHpRect = new Rect(hpBarX, margin + 12f, baseBarW, 24f);
+                inlineBars = healthModel.ComputeInlineBarRects(baseHpRect, maxBarTotalW);
+                float requiredPanelWidth = (inlineBars.TrackRect.xMax + 10f) - margin;
+                if (requiredPanelWidth > effectiveLeftHudWidth)
+                {
+                    effectiveLeftHudWidth = requiredPanelWidth;
+                }
+            }
+
+            Rect leftRect = new Rect(margin, margin, effectiveLeftHudWidth, leftHudHeight);
             GUI.Box(leftRect, string.Empty, _panelStyle);
 
-            if (TryFindLocalSlot(out SyncedSlotState localSlot))
+            if (hasLocalSlot)
             {
-                float portSize = 54f;
                 Rect portRect = new Rect(leftRect.x + 10f, leftRect.y + 10f, portSize, portSize);
                 GUI.Box(portRect, string.Empty, _buttonStyle);
                 Texture2D charIcon = ArenaIconRegistry.Get(localSlot.CharacterId);
@@ -840,26 +862,16 @@ namespace Arena.Networking.Unity
                 }
                 GUI.Label(new Rect(portRect.x + 2f, portRect.yMax - 18f, portSize - 4f, 18f), $"Lv.{localSlot.Level}", _smallLabelStyle);
 
-                float barX = portRect.xMax + 10f;
-                float barW = leftRect.xMax - barX - 10f;
-                HudHealthDisplayModel healthModel = HudHealthDisplayModel.Evaluate(localSlot.CurrentHp, localSlot.MaxHp, localSlot.ShieldAmount);
-                Rect shieldRect = new Rect(barX, leftRect.y + 8f, barW, 5f);
-                Rect hpRect = new Rect(barX, leftRect.y + 13f, barW, 22f);
-                if (healthModel.HasShield)
-                {
-                    DrawBar(new Rect(shieldRect.x, shieldRect.y, shieldRect.width * healthModel.ShieldFillRatio, shieldRect.height), 1f, HudHealthDisplayModel.OceanBlueShieldColor);
-                }
-
-                DrawBar(hpRect, healthModel.HpFillRatio, SelfHpColor);
+                DrawInlineHpAndShieldBar(inlineBars, healthModel.HasShield);
                 string stealthSuffix = localSlot.IsStealthed ? " [ẨN]" : string.Empty;
-                GUI.Label(new Rect(hpRect.x + 6f, hpRect.y + 1f, hpRect.width - 12f, 20f),
+                GUI.Label(new Rect(inlineBars.TrackRect.x + 6f, inlineBars.TrackRect.y + 2f, inlineBars.TrackRect.width - 12f, 20f),
                     $"{healthModel.HpDisplayText}{stealthSuffix}  |  K:{localSlot.Kills}",
                     _smallLabelStyle);
 
                 float expRatio = localSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)localSlot.CurrentExp / localSlot.ExpToNextLevel) : 0f;
-                Rect expBarRect = new Rect(barX, hpRect.yMax + 5f, barW, 10f);
+                Rect expBarRect = new Rect(hpBarX, inlineBars.TrackRect.yMax + 6f, baseBarW, 10f);
                 DrawBar(expBarRect, expRatio, ExpCrystalColor);
-                GUI.Label(new Rect(barX, expBarRect.yMax + 2f, barW, 18f),
+                GUI.Label(new Rect(hpBarX, expBarRect.yMax + 2f, baseBarW, 18f),
                     $"EXP {localSlot.CurrentExp}/{localSlot.ExpToNextLevel}",
                     _smallLabelStyle);
             }
@@ -1492,6 +1504,27 @@ namespace Arena.Networking.Unity
             GUI.color = prev;
         }
 
+        private void DrawInlineHpAndShieldBar(InlineHealthBarRects bars, bool hasShield)
+        {
+            Color prev = GUI.color;
+            GUI.color = new Color(0.10f, 0.13f, 0.17f, 0.90f);
+            GUI.DrawTexture(bars.TrackRect, _whiteTexture);
+
+            if (bars.HpFillRect.width > 0.5f)
+            {
+                GUI.color = SelfHpColor;
+                GUI.DrawTexture(bars.HpFillRect, _whiteTexture);
+            }
+
+            if (hasShield && bars.ShieldFillRect.width > 0.5f)
+            {
+                GUI.color = HudHealthDisplayModel.OceanBlueShieldColor;
+                GUI.DrawTexture(bars.ShieldFillRect, _whiteTexture);
+            }
+
+            GUI.color = prev;
+        }
+
         private void DrawCenterHudNotice(float virtualWidth, float virtualHeight)
         {
             CenterNoticeDisplay notice = CenterHudNoticeResolver.Resolve(
@@ -1504,16 +1537,16 @@ namespace Arena.Networking.Unity
                 return;
             }
 
-            Rect rect = CenterHudNoticeResolver.ComputeCenterNoticeRect(virtualWidth, virtualHeight);
             Color prev = GUI.color;
             if (notice.Kind == CenterNoticeKind.UpgradeNotice)
             {
-                // Dark-gray text only in screen center (no background or frame).
+                Rect rect = CenterHudNoticeResolver.ComputeUpgradeNoticeRect(virtualWidth, virtualHeight);
                 GUI.color = new Color(0.16f, 0.17f, 0.19f, notice.Alpha);
                 GUI.Label(rect, notice.Text, _centerNoticeStyle);
             }
             else
             {
+                Rect rect = CenterHudNoticeResolver.ComputeCenterNoticeRect(virtualWidth, virtualHeight);
                 Color bg = new Color(0.14f, 0.12f, 0.13f, 0.94f * notice.Alpha);
                 Color border = new Color(0.95f, 0.42f, 0.36f, 0.94f * notice.Alpha);
                 DrawFramedRect(rect, bg, border, 2f);

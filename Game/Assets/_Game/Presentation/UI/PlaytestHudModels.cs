@@ -107,6 +107,15 @@ namespace Arena.Presentation
             return new CenterNoticeDisplay(CenterNoticeKind.None, string.Empty, 0f);
         }
 
+        public static Rect ComputeUpgradeNoticeRect(float virtualWidth, float virtualHeight)
+        {
+            float w = Mathf.Clamp(virtualWidth * 0.36f, 320f, 440f);
+            const float h = 44f;
+            float x = (virtualWidth - w) * 0.5f;
+            float y = Mathf.Clamp((virtualHeight * 0.30f) - (h * 0.5f), 96f, Mathf.Max(96f, virtualHeight - h - 160f));
+            return new Rect(x, y, w, h);
+        }
+
         public static Rect ComputeCenterNoticeRect(float virtualWidth, float virtualHeight)
         {
             float w = Mathf.Clamp(virtualWidth * 0.36f, 320f, 440f);
@@ -117,9 +126,23 @@ namespace Arena.Presentation
         }
     }
 
+    public readonly struct InlineHealthBarRects
+    {
+        public Rect TrackRect { get; }
+        public Rect HpFillRect { get; }
+        public Rect ShieldFillRect { get; }
+
+        public InlineHealthBarRects(Rect trackRect, Rect hpFillRect, Rect shieldFillRect)
+        {
+            TrackRect = trackRect;
+            HpFillRect = hpFillRect;
+            ShieldFillRect = shieldFillRect;
+        }
+    }
+
     public readonly struct HudHealthDisplayModel
     {
-        public static readonly Color OceanBlueShieldColor = new Color(0.08f, 0.56f, 0.94f, 1f);
+        public static readonly Color OceanBlueShieldColor = new Color(0.02f, 0.64f, 0.92f, 1f);
 
         public bool HasShield { get; }
         public float HpFillRatio { get; }
@@ -142,13 +165,29 @@ namespace Arena.Presentation
 
             bool hasShield = safeShield > 0.01f;
             float hpRatio = Mathf.Clamp01(safeHp / safeMax);
-            float shieldRatio = hasShield ? Mathf.Clamp01(safeShield / safeMax) : 0f;
+            // Keep exact points-per-pixel ratio relative to MaxHp so shield extends horizontally inline.
+            float shieldRatio = hasShield ? (safeShield / safeMax) : 0f;
 
             string text = hasShield
                 ? Mathf.CeilToInt(safeHp + safeShield).ToString()
                 : $"{Mathf.CeilToInt(safeHp)}/{Mathf.CeilToInt(safeMax)}";
 
             return new HudHealthDisplayModel(hasShield, hpRatio, shieldRatio, text);
+        }
+
+        public InlineHealthBarRects ComputeInlineBarRects(Rect baseHpRect, float maxAllowedTotalWidth)
+        {
+            float baseW = Mathf.Max(1f, baseHpRect.width);
+            float maxW = Mathf.Max(baseW, maxAllowedTotalWidth);
+            float greenW = baseW * HpFillRatio;
+            float rawBlueW = HasShield ? (baseW * ShieldFillRatio) : 0f;
+            float blueW = Mathf.Max(0f, Mathf.Min(rawBlueW, maxW - greenW));
+            float trackW = Mathf.Max(baseW, greenW + blueW);
+
+            Rect trackRect = new Rect(baseHpRect.x, baseHpRect.y, trackW, baseHpRect.height);
+            Rect hpFillRect = new Rect(baseHpRect.x, baseHpRect.y, greenW, baseHpRect.height);
+            Rect shieldFillRect = new Rect(baseHpRect.x + greenW, baseHpRect.y, blueW, baseHpRect.height);
+            return new InlineHealthBarRects(trackRect, hpFillRect, shieldFillRect);
         }
     }
 

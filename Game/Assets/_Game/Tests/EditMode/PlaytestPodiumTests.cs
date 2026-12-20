@@ -55,12 +55,15 @@ namespace Arena.Tests.EditMode
             notice.Clear();
             Assert.IsFalse(notice.IsVisible);
 
-            // Center rect fits Vietnamese diacritics at both 1280x720 and ultrawide 2560x1080 (virtual 1706.67x720).
+            // Upgrade notice rect sits at x=50%, y=30% (below Boss HUD/upgrade button, above center avatar) on 1280x720 and ultrawide 2560x1080.
             foreach (float vw in new[] { 1280f, 2560f / TestArenaController.ComputeHudGuiScale(1080f) })
             {
-                Rect r = CenterHudNoticeResolver.ComputeCenterNoticeRect(vw, 720f);
-                Assert.GreaterOrEqual(r.height, 44f, "Notice box must be tall enough for Vietnamese diacritics.");
-                Assert.AreEqual(vw * 0.5f, r.center.x, 0.5f, "Notice box must be horizontally centered.");
+                Rect r = CenterHudNoticeResolver.ComputeUpgradeNoticeRect(vw, 720f);
+                Assert.GreaterOrEqual(r.height, 44f, "Notice line must be tall enough for Vietnamese diacritics.");
+                Assert.AreEqual(vw * 0.5f, r.center.x, 0.5f, "Upgrade notice must be horizontally centered.");
+                Assert.AreEqual(720f * 0.30f, r.center.y, 0.5f, "Upgrade notice center must sit at 30% screen height.");
+                Assert.Greater(r.y, 100f, "Must stay below Boss bar / Upgrade button.");
+                Assert.Less(r.yMax, 300f, "Must stay above center avatar and world HP bar.");
             }
         }
 
@@ -134,42 +137,68 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
-        public void OceanBlueShieldHud_CombinedEffectiveHp_PartialHp_Depletion_Clamping_AndUnchangedSimulationMath()
+        public void OceanBlueShieldHud_InlineHorizontalExtension_FullAndPartialHp_Depletion_WideScreenCap_AndUnchangedSimulationMath()
         {
-            // Full HP 150 + 45 shield -> 195
+            const float barX = 86f;
+            const float baseBarW = 252f;
+            Rect baseHpRect = new Rect(barX, 24f, baseBarW, 24f);
+            float maxTotal1280 = ((1280f - 300f) * 0.5f) - 24f - barX; // 380px
+
+            // Full HP 150 + 45 shield -> green keeps exact baseBarW, blue extends +30% inline to the right, text "195".
             HudHealthDisplayModel fullWithShield = HudHealthDisplayModel.Evaluate(150f, 150f, 45f);
             Assert.IsTrue(fullWithShield.HasShield);
             Assert.AreEqual("195", fullWithShield.HpDisplayText);
             Assert.AreEqual(1.0f, fullWithShield.HpFillRatio, 0.001f);
             Assert.AreEqual(45f / 150f, fullWithShield.ShieldFillRatio, 0.001f);
+            InlineHealthBarRects fullBars = fullWithShield.ComputeInlineBarRects(baseHpRect, maxTotal1280);
+            Assert.AreEqual(baseBarW, fullBars.HpFillRect.width, 0.01f);
+            Assert.AreEqual(fullBars.HpFillRect.xMax, fullBars.ShieldFillRect.x, 0.01f);
+            Assert.AreEqual(fullBars.HpFillRect.y, fullBars.ShieldFillRect.y, 0.01f);
+            Assert.AreEqual(fullBars.HpFillRect.height, fullBars.ShieldFillRect.height, 0.01f);
+            Assert.AreEqual(baseBarW * 0.30f, fullBars.ShieldFillRect.width, 0.01f);
+            Assert.AreEqual(baseBarW * 1.30f, fullBars.TrackRect.width, 0.01f);
 
-            // Lose 20 shield -> 175
+            // Lose 20 shield -> green stays unchanged, ONLY blue shrinks, text "175".
             HudHealthDisplayModel afterHit = HudHealthDisplayModel.Evaluate(150f, 150f, 25f);
             Assert.IsTrue(afterHit.HasShield);
             Assert.AreEqual("175", afterHit.HpDisplayText);
-            Assert.AreEqual(25f / 150f, afterHit.ShieldFillRatio, 0.001f);
+            InlineHealthBarRects hitBars = afterHit.ComputeInlineBarRects(baseHpRect, maxTotal1280);
+            Assert.AreEqual(baseBarW, hitBars.HpFillRect.width, 0.01f);
+            Assert.AreEqual(baseBarW * (25f / 150f), hitBars.ShieldFillRect.width, 0.01f);
 
-            // Shield depleted -> hidden strip & returns to 150/150
+            // Shield depleted -> blue width 0, track back to baseBarW, text "150/150".
             HudHealthDisplayModel noShield = HudHealthDisplayModel.Evaluate(150f, 150f, 0f);
             Assert.IsFalse(noShield.HasShield);
             Assert.AreEqual(0f, noShield.ShieldFillRatio, 0.001f);
             Assert.AreEqual("150/150", noShield.HpDisplayText);
+            InlineHealthBarRects noShieldBars = noShield.ComputeInlineBarRects(baseHpRect, maxTotal1280);
+            Assert.AreEqual(0f, noShieldBars.ShieldFillRect.width, 0.01f);
+            Assert.AreEqual(baseBarW, noShieldBars.TrackRect.width, 0.01f);
 
-            // Partial HP 90/150 + 45 shield -> 135; depleted -> 90/150
+            // Partial HP 90/150 + 45 shield -> 60% green + 30% blue contiguous inline, text "135"; depleted -> "90/150".
             HudHealthDisplayModel partialWithShield = HudHealthDisplayModel.Evaluate(90f, 150f, 45f);
             Assert.IsTrue(partialWithShield.HasShield);
             Assert.AreEqual("135", partialWithShield.HpDisplayText);
-            Assert.AreEqual(0.6f, partialWithShield.HpFillRatio, 0.001f);
-            Assert.AreEqual(0.3f, partialWithShield.ShieldFillRatio, 0.001f);
+            InlineHealthBarRects partialBars = partialWithShield.ComputeInlineBarRects(baseHpRect, maxTotal1280);
+            Assert.AreEqual(baseBarW * 0.60f, partialBars.HpFillRect.width, 0.01f);
+            Assert.AreEqual(partialBars.HpFillRect.xMax, partialBars.ShieldFillRect.x, 0.01f);
+            Assert.AreEqual(baseBarW * 0.30f, partialBars.ShieldFillRect.width, 0.01f);
+            Assert.AreEqual(baseBarW, partialBars.TrackRect.width, 0.01f);
 
             HudHealthDisplayModel partialNoShield = HudHealthDisplayModel.Evaluate(90f, 150f, 0f);
             Assert.IsFalse(partialNoShield.HasShield);
             Assert.AreEqual("90/150", partialNoShield.HpDisplayText);
 
-            // Over-capped shield stays clamped inside frame [0..1].
+            // Huge shield on 1280x720 and ultrawide 2560x1080 never overlaps center Boss HUD.
             HudHealthDisplayModel overShield = HudHealthDisplayModel.Evaluate(150f, 150f, 320f);
-            Assert.AreEqual(1.0f, overShield.ShieldFillRatio, 0.001f);
             Assert.AreEqual("470", overShield.HpDisplayText);
+            foreach (float vw in new[] { 1280f, 2560f / TestArenaController.ComputeHudGuiScale(1080f) })
+            {
+                float centerBossLeft = (vw - 300f) * 0.5f;
+                float maxAllowed = Mathf.Max(baseBarW, centerBossLeft - 24f - barX);
+                InlineHealthBarRects capped = overShield.ComputeInlineBarRects(baseHpRect, maxAllowed);
+                Assert.LessOrEqual(capped.TrackRect.xMax, centerBossLeft - 24f + 0.01f, "Extended shield bar must leave clear space before center HUD.");
+            }
 
             // Simulation integrity: shield does not inflate CombatantState.CurrentHp or MaxHp.
             var cfg = GameConfig.CreateDefault();
