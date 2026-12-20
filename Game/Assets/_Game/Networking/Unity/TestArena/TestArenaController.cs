@@ -92,9 +92,13 @@ namespace Arena.Networking.Unity
         private readonly List<ActiveVfxInstance> _reusableSlashVfx = new List<ActiveVfxInstance>();
         private VfxRingPool<ActiveVfxInstance> _vfxRingPool;
         private FireVfxPool _fireVfxPool;
+        private FootstepDustPool _footstepDustPool;
         private FireFlightBatch _flightBatch;
         private int _usedProjectileRigs;
         private uint _fireVfxSeed;
+        private bool _arenaMenuExpanded;
+        private Texture2D _circleJoyBgTex;
+        private Texture2D _circleJoyKnobTex;
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
         private readonly FrameTimeTracker _frameTimeTracker = new FrameTimeTracker(1.0f, 34.0f);
 
@@ -256,6 +260,7 @@ namespace Arena.Networking.Unity
             _expOrbsRoot = new GameObject("ExpOrbsRoot");
             _vfxRoot = new GameObject("VfxRoot");
             _fireVfxPool = new FireVfxPool(_vfxRoot.transform, ResolveAvatarMaterial(), SetRendererColor);
+            _footstepDustPool = new FootstepDustPool(_vfxRoot.transform, ResolveAvatarMaterial(), SetRendererColor);
 
             _permissionStatus = AndroidLanPermissionHelper.CheckStatus();
             if (_permissionStatus != LanPermissionStatus.Granted)
@@ -427,6 +432,10 @@ namespace Arena.Networking.Unity
             _flightBatch = null;
             _fireVfxPool?.Dispose();
             _fireVfxPool = null;
+            _footstepDustPool?.Dispose();
+            _footstepDustPool = null;
+            if (_circleJoyBgTex != null) { Destroy(_circleJoyBgTex); _circleJoyBgTex = null; }
+            if (_circleJoyKnobTex != null) { Destroy(_circleJoyKnobTex); _circleJoyKnobTex = null; }
             UnregisterActiveInstance();
             if (_runtime != null)
             {
@@ -797,126 +806,204 @@ namespace Arena.Networking.Unity
             const float margin = 12f;
             RoomSnapshotMessage snap = _runtime.LatestSnapshot;
             bool inLobby = !_runtime.HasSnapshot || snap.State == RoomState.Lobby;
+            bool inResults = _runtime.HasSnapshot && snap.State == RoomState.Results;
+            bool showJoysticks = GetSettings().ResolveShowVirtualJoysticks(Application.isMobilePlatform);
 
-            float leftHudWidth = Mathf.Clamp(virtualWidth * 0.42f, 320f, 500f);
-            float leftHudHeight = inLobby ? 148f : 158f;
-            GUILayout.BeginArea(new Rect(margin, margin, leftHudWidth, leftHudHeight), _panelStyle);
-            ulong pingMs = _runtime != null ? _runtime.PingMs : 0ul;
-#if DEVELOPMENT_BUILD || UNITY_EDITOR
-            GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | Max: {_frameTimeTracker.LastWindowMaxMs:F1}ms | Slow: {_frameTimeTracker.LastWindowSlowFrames} | Ping: {pingMs}ms | {_runtime.Role}", _titleStyle);
-#else
-            GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | Ping: {pingMs} ms | {_runtime.Role}", _titleStyle);
-#endif
-
-            string addr = _runtime.Role == LanRuntimeRole.Host
-                ? $"Host IP: {_runtime.HostLanIpAddress}:{_runtime.ActiveGamePort}"
-                : $"Target: {_runtime.ActiveEndpointDisplay}";
-            GUILayout.Label(addr, _smallLabelStyle);
+            // 1. Compact horizontal top-left HUD (portrait + Lv + HP bar with numbers + cyan EXP bar, dark beveled frame).
+            float leftHudWidth = inLobby ? Mathf.Clamp(virtualWidth * 0.38f, 300f, 420f) : 336f;
+            float leftHudHeight = inLobby ? 116f : 78f;
+            Rect leftRect = new Rect(margin, margin, leftHudWidth, leftHudHeight);
+            GUI.Box(leftRect, string.Empty, _panelStyle);
 
             if (TryFindLocalSlot(out SyncedSlotState localSlot))
             {
-                CharacterDefinition def = CharacterCatalog.GetOrDefault(localSlot.CharacterId, null, out _);
-                string shieldTag = localSlot.ShieldAmount > 0.5f ? $" +{Mathf.RoundToInt(localSlot.ShieldAmount)}S" : string.Empty;
-                string stealthTag = localSlot.IsStealthed ? " [STEALTH]" : string.Empty;
-                GUILayout.Label($"{def.DisplayName} Lv.{localSlot.Level} | HP:{Mathf.CeilToInt(localSlot.CurrentHp)}/{Mathf.CeilToInt(localSlot.MaxHp)}{shieldTag}{stealthTag} | K:{localSlot.Kills}", _labelStyle);
-                DrawBar(GUILayoutUtility.GetRect(10f, 14f, GUILayout.ExpandWidth(true)), localSlot.CurrentHp / Mathf.Max(1f, localSlot.MaxHp), SelfHpColor);
-                DrawBar(GUILayoutUtility.GetRect(10f, 8f, GUILayout.ExpandWidth(true)), localSlot.CurrentExp / Mathf.Max(1f, localSlot.ExpToNextLevel), ExpCrystalColor);
-            }
+                float portSize = 54f;
+                Rect portRect = new Rect(leftRect.x + 10f, leftRect.y + 10f, portSize, portSize);
+                GUI.Box(portRect, string.Empty, _buttonStyle);
+                Texture2D charIcon = ArenaIconRegistry.Get(localSlot.CharacterId);
+                if (charIcon != null)
+                {
+                    GUI.DrawTexture(new Rect(portRect.x + 4f, portRect.y + 4f, portSize - 8f, portSize - 8f), charIcon, ScaleMode.ScaleToFit);
+                }
+                GUI.Label(new Rect(portRect.x + 2f, portRect.yMax - 18f, portSize - 4f, 18f), $"Lv.{localSlot.Level}", _smallLabelStyle);
 
-            if (_runtime.IsReconnecting)
-            {
-                GUILayout.Label(_runtime.LastStatusMessage, _smallLabelStyle);
-            }
-            else if (!string.IsNullOrEmpty(_runtime.LastErrorCode))
-            {
-                GUILayout.Label($"Lỗi: {_runtime.LastErrorCode}", _errorStyle);
+                float barX = portRect.xMax + 10f;
+                float barW = leftRect.xMax - barX - 10f;
+                float hpRatio = localSlot.CurrentHp / Mathf.Max(1f, localSlot.MaxHp);
+                Rect hpRect = new Rect(barX, leftRect.y + 12f, barW, 24f);
+                DrawBar(hpRect, hpRatio, SelfHpColor);
+                if (localSlot.ShieldAmount > 0.5f)
+                {
+                    float shieldRatio = Mathf.Clamp01(localSlot.ShieldAmount / Mathf.Max(1f, localSlot.MaxHp));
+                    DrawBar(new Rect(hpRect.x, hpRect.y, hpRect.width * shieldRatio, 5f), 1f, new Color(0.55f, 0.88f, 1f, 0.95f));
+                }
+                string shieldSuffix = localSlot.ShieldAmount > 0.5f ? $" +{Mathf.RoundToInt(localSlot.ShieldAmount)}S" : string.Empty;
+                string stealthSuffix = localSlot.IsStealthed ? " [ẨN]" : string.Empty;
+                GUI.Label(new Rect(hpRect.x + 6f, hpRect.y + 2f, hpRect.width - 12f, 20f),
+                    $"{Mathf.CeilToInt(localSlot.CurrentHp)} / {Mathf.CeilToInt(localSlot.MaxHp)}{shieldSuffix}{stealthSuffix}  |  K:{localSlot.Kills}",
+                    _smallLabelStyle);
+
+                float expRatio = localSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)localSlot.CurrentExp / localSlot.ExpToNextLevel) : 0f;
+                Rect expBarRect = new Rect(barX, hpRect.yMax + 6f, barW, 10f);
+                DrawBar(expBarRect, expRatio, ExpCrystalColor);
+                GUI.Label(new Rect(barX, expBarRect.yMax + 2f, barW, 18f),
+                    $"EXP {localSlot.CurrentExp}/{localSlot.ExpToNextLevel}",
+                    _smallLabelStyle);
             }
             else
             {
-                GUILayout.Label(_runtime.LastStatusMessage, _smallLabelStyle);
+                GUI.Label(new Rect(leftRect.x + 12f, leftRect.y + 12f, leftRect.width - 24f, 24f),
+                    $"{_runtime.Role} | {_runtime.LastStatusMessage}", _smallLabelStyle);
             }
-            GUILayout.EndArea();
 
-            bool inResults = _runtime.HasSnapshot && _runtime.LatestSnapshot.State == RoomState.Results;
-            float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 390f);
-            float rightHudHeight = inLobby ? Mathf.Min(virtualHeight * 0.48f, 300f) : 88f;
+            if (inLobby)
+            {
+                string addr = _runtime.Role == LanRuntimeRole.Host
+                    ? $"Host IP: {_runtime.HostLanIpAddress}:{_runtime.ActiveGamePort}"
+                    : $"Target: {_runtime.ActiveEndpointDisplay}";
+                GUI.Label(new Rect(leftRect.x + 10f, leftRect.yMax - 40f, leftRect.width - 20f, 18f), addr, _smallLabelStyle);
+                string statusLine = !string.IsNullOrEmpty(_runtime.LastErrorCode) ? $"Lỗi: {_runtime.LastErrorCode}" : _runtime.LastStatusMessage;
+                GUI.Label(new Rect(leftRect.x + 10f, leftRect.yMax - 22f, leftRect.width - 20f, 18f), statusLine, _smallLabelStyle);
+            }
+            else if (_runtime.IsReconnecting || !string.IsNullOrEmpty(_runtime.LastErrorCode))
+            {
+                string warn = _runtime.IsReconnecting ? _runtime.LastStatusMessage : $"Lỗi: {_runtime.LastErrorCode}";
+                GUI.Box(new Rect(margin, leftRect.yMax + 6f, leftHudWidth, 28f), warn, _panelStyle);
+            }
+
+            // 2. Top-right controls: full Lobby panel in Lobby, single collapsible "☰ MENU" toggle during Countdown/Playing/FinalDuel.
             if (!inResults)
             {
-            GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, rightHudHeight), _panelStyle);
-            GUILayout.BeginHorizontal();
-            Color prevRoomBtnBg = GUI.backgroundColor;
-            if (_runtime.Role == LanRuntimeRole.Host)
-            {
-                GUI.backgroundColor = new Color(0.20f, 0.80f, 0.52f, 1f);
-                if (inLobby && GUILayout.Button("BẮT ĐẦU", _selectedButtonStyle, GUILayout.Height(40f)))
-                {
-                    _runtime.StartMatch();
-                }
-                else if (!inLobby && GUILayout.Button("CHƠI LẠI", _buttonStyle, GUILayout.Height(40f)))
-                {
-                    _runtime.ReturnToLobby();
-                }
-            }
-            else
-            {
-                GUI.backgroundColor = _runtime.LocalReady ? new Color(0.92f, 0.68f, 0.18f, 1f) : new Color(0.24f, 0.68f, 0.94f, 1f);
-                if (inLobby && GUILayout.Button(_runtime.LocalReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG", _runtime.LocalReady ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(40f)))
-                {
-                    _runtime.ToggleLocalReady();
-                }
-                else if (!inLobby && GUILayout.Button("KẾT NỐI LẠI", _buttonStyle, GUILayout.Height(40f)))
-                {
-                    _runtime.SimulateNetworkDisconnect();
-                }
-            }
-
-            GUI.backgroundColor = new Color(0.76f, 0.30f, 0.34f, 1f);
-            if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(40f)))
-            {
-                LeaveCurrentRoomToLanLobby();
-            }
-
-            GUI.backgroundColor = new Color(0.42f, 0.48f, 0.62f, 1f);
-            if (GUILayout.Button("← MENU", _buttonStyle, GUILayout.Width(74f), GUILayout.Height(40f)))
-            {
-                GUI.backgroundColor = prevRoomBtnBg;
-                ReturnToMainMenu();
-                GUILayout.EndHorizontal();
-                GUILayout.EndArea();
-                return;
-            }
-            GUI.backgroundColor = prevRoomBtnBg;
-            GUILayout.EndHorizontal();
-
-            if (_runtime.HasSnapshot)
-            {
                 if (inLobby)
                 {
-                    GUILayout.Label("Chọn nhân vật → Khách Sẵn sàng → Chủ phòng Bắt đầu", _smallLabelStyle);
+                    float rightHudWidth = Mathf.Clamp(virtualWidth * 0.34f, 270f, 390f);
+                    float rightHudHeight = Mathf.Min(virtualHeight * 0.48f, 300f);
+                    GUILayout.BeginArea(new Rect(virtualWidth - rightHudWidth - margin, margin, rightHudWidth, rightHudHeight), _panelStyle);
+                    GUILayout.BeginHorizontal();
+                    Color prevRoomBtnBg = GUI.backgroundColor;
                     if (_runtime.Role == LanRuntimeRole.Host)
                     {
-                        GUILayout.BeginHorizontal();
-                        if (GUILayout.Button("+Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.AddBot();
-                        if (GUILayout.Button("-Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.RemoveBot();
-                        bool af = _runtime.HostSession != null && _runtime.HostSession.AutoFillEmptySlots;
-                        if (GUILayout.Button(af ? "Tự thêm Bot: BẬT" : "Tự thêm Bot: TẮT", af ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(30f))) _runtime.ToggleAutoFillBots();
-                        GUILayout.EndHorizontal();
-                        DrawHostQrPreview();
+                        GUI.backgroundColor = new Color(0.20f, 0.80f, 0.52f, 1f);
+                        if (GUILayout.Button("BẮT ĐẦU", _selectedButtonStyle, GUILayout.Height(40f))) _runtime.StartMatch();
                     }
-                }
-
-                GUILayout.Label($"{snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers}) [{snap.State}]", _smallLabelStyle);
-                if (inLobby)
-                {
-                    for (int i = 0; i < snap.Slots.Count; i++)
+                    else
                     {
-                        SyncedSlotState s = snap.Slots[i];
-                        string readyMark = s.IsReady ? " [OK]" : " [...]";
-                        GUILayout.Label($"[{s.SlotIndex}] {s.DisplayName} ({s.CharacterId}){readyMark}", _smallLabelStyle);
+                        GUI.backgroundColor = _runtime.LocalReady ? new Color(0.92f, 0.68f, 0.18f, 1f) : new Color(0.24f, 0.68f, 0.94f, 1f);
+                        if (GUILayout.Button(_runtime.LocalReady ? "HỦY SẴN SÀNG" : "SẴN SÀNG", _runtime.LocalReady ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(40f))) _runtime.ToggleLocalReady();
+                    }
+                    GUI.backgroundColor = new Color(0.76f, 0.30f, 0.34f, 1f);
+                    if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(40f))) LeaveCurrentRoomToLanLobby();
+                    GUI.backgroundColor = new Color(0.42f, 0.48f, 0.62f, 1f);
+                    if (GUILayout.Button("← MENU", _buttonStyle, GUILayout.Width(74f), GUILayout.Height(40f)))
+                    {
+                        GUI.backgroundColor = prevRoomBtnBg;
+                        ReturnToMainMenu();
+                        GUILayout.EndHorizontal();
+                        GUILayout.EndArea();
+                        return;
+                    }
+                    GUI.backgroundColor = prevRoomBtnBg;
+                    GUILayout.EndHorizontal();
+
+                    if (_runtime.HasSnapshot)
+                    {
+                        GUILayout.Label("Chọn nhân vật → Khách Sẵn sàng → Chủ phòng Bắt đầu", _smallLabelStyle);
+                        if (_runtime.Role == LanRuntimeRole.Host)
+                        {
+                            GUILayout.BeginHorizontal();
+                            if (GUILayout.Button("+Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.AddBot();
+                            if (GUILayout.Button("-Bot", _buttonStyle, GUILayout.Height(30f))) _runtime.RemoveBot();
+                            bool af = _runtime.HostSession != null && _runtime.HostSession.AutoFillEmptySlots;
+                            if (GUILayout.Button(af ? "Tự thêm Bot: BẬT" : "Tự thêm Bot: TẮT", af ? _selectedButtonStyle : _buttonStyle, GUILayout.Height(30f))) _runtime.ToggleAutoFillBots();
+                            GUILayout.EndHorizontal();
+                            DrawHostQrPreview();
+                        }
+                        GUILayout.Label($"{snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers}) [{snap.State}]", _smallLabelStyle);
+                        for (int i = 0; i < snap.Slots.Count; i++)
+                        {
+                            SyncedSlotState s = snap.Slots[i];
+                            string readyMark = s.IsReady ? " [OK]" : " [...]";
+                            GUILayout.Label($"[{s.SlotIndex}] {s.DisplayName} ({s.CharacterId}){readyMark}", _smallLabelStyle);
+                        }
+                    }
+                    GUILayout.EndArea();
+                }
+                else
+                {
+                    Rect menuBtnRect = new Rect(virtualWidth - 110f - margin, margin, 110f, 38f);
+                    if (GUI.Button(menuBtnRect, _arenaMenuExpanded ? "✕ ĐÓNG" : "☰ MENU", _buttonStyle))
+                    {
+                        _arenaMenuExpanded = !_arenaMenuExpanded;
+                        ClearHeldInputOnUiToggle();
+                    }
+
+                    if (_arenaMenuExpanded)
+                    {
+                        float dropW = 290f;
+                        float dropH = 236f;
+                        GUILayout.BeginArea(new Rect(virtualWidth - dropW - margin, menuBtnRect.yMax + 6f, dropW, dropH), _panelStyle);
+                        ulong pingMs = _runtime != null ? _runtime.PingMs : 0ul;
+                        GUILayout.Label($"FPS: {_frameTimeTracker.CurrentFps} | Max: {_frameTimeTracker.LastWindowMaxMs:F1}ms | Ping: {pingMs}ms", _smallLabelStyle);
+                        string addr = _runtime.Role == LanRuntimeRole.Host
+                            ? $"Host: {_runtime.HostLanIpAddress}:{_runtime.ActiveGamePort}"
+                            : $"Target: {_runtime.ActiveEndpointDisplay}";
+                        GUILayout.Label($"{addr} | {snap.RoomName} ({snap.Slots.Count}/{snap.MaxPlayers})", _smallLabelStyle);
+
+                        GUILayout.Space(4f);
+                        Color prevBg = GUI.backgroundColor;
+                        if (_runtime.Role == LanRuntimeRole.Host)
+                        {
+                            GUI.backgroundColor = new Color(0.20f, 0.80f, 0.52f, 1f);
+                            if (GUILayout.Button("CHƠI LẠI (VỀ PHÒNG CHỜ)", _buttonStyle, GUILayout.Height(34f)))
+                            {
+                                _arenaMenuExpanded = false;
+                                ClearHeldInputOnUiToggle();
+                                _runtime.ReturnToLobby();
+                            }
+                        }
+                        else
+                        {
+                            GUI.backgroundColor = new Color(0.24f, 0.68f, 0.94f, 1f);
+                            if (GUILayout.Button("KẾT NỐI LẠI", _buttonStyle, GUILayout.Height(34f)))
+                            {
+                                _arenaMenuExpanded = false;
+                                ClearHeldInputOnUiToggle();
+                                _runtime.SimulateNetworkDisconnect();
+                            }
+                        }
+
+                        GUI.backgroundColor = new Color(0.76f, 0.30f, 0.34f, 1f);
+                        if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(34f)))
+                        {
+                            _arenaMenuExpanded = false;
+                            ClearHeldInputOnUiToggle();
+                            LeaveCurrentRoomToLanLobby();
+                        }
+
+                        GUI.backgroundColor = new Color(0.42f, 0.48f, 0.62f, 1f);
+                        if (GUILayout.Button("← MENU CHÍNH", _buttonStyle, GUILayout.Height(34f)))
+                        {
+                            GUI.backgroundColor = prevBg;
+                            _arenaMenuExpanded = false;
+                            ClearHeldInputOnUiToggle();
+                            ReturnToMainMenu();
+                            GUILayout.EndArea();
+                            return;
+                        }
+                        GUI.backgroundColor = prevBg;
+
+                        UserSettingsData curSet = GetSettings();
+                        string joyLabel = curSet.VirtualJoystickMode < 0 ? "Tự động" : (curSet.VirtualJoystickMode == 1 ? "Hiện" : "Ẩn");
+                        if (GUILayout.Button($"Joystick ảo: {joyLabel}", _buttonStyle, GUILayout.Height(30f)))
+                        {
+                            UserSettingsData next = curSet.CloneNormalized();
+                            next.VirtualJoystickMode = next.VirtualJoystickMode < 0 ? 1 : (next.VirtualJoystickMode == 1 ? 0 : -1);
+                            new SaveSettingsService().Save(next);
+                            ClearHeldInputOnUiToggle();
+                        }
+                        GUILayout.EndArea();
                     }
                 }
-            }
-            GUILayout.EndArea();
             }
 
             if (inLobby)
@@ -927,7 +1014,7 @@ namespace Arena.Networking.Unity
                 GUILayout.EndArea();
             }
 
-            if (!inResults)
+            if (!inResults && showJoysticks)
             {
                 DrawLeftMoveJoystick(virtualWidth, virtualHeight, scale);
                 bool localIsGhost = TryFindLocalSlot(out SyncedSlotState joySlot) && joySlot.LifeState == (byte)LifeState.Ghost;
@@ -972,21 +1059,7 @@ namespace Arena.Networking.Unity
                     GUI.Box(new Rect(barX, barY, barW, 30f), bossContent, _panelStyle);
                 }
 
-                // Bottom-center EXP bar separated from top-left info, with explicit icon+label layout (no bottom clipping).
-                float expRatio = activeSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)activeSlot.CurrentExp / activeSlot.ExpToNextLevel) : 0f;
-                var expRect = new Rect((virtualWidth - 280f) * 0.5f, virtualHeight - 48f, 280f, 36f);
-                GUI.Box(expRect, string.Empty, _panelStyle);
-                Texture2D expIcon = ArenaIconRegistry.Get(ArenaIconRegistry.IconExp);
-                float expTextX = expRect.x + 10f;
-                if (expIcon != null)
-                {
-                    GUI.DrawTexture(new Rect(expRect.x + 8f, expRect.y + 7f, 22f, 22f), expIcon, ScaleMode.ScaleToFit);
-                    expTextX = expRect.x + 36f;
-                }
-                GUI.Label(
-                    new Rect(expTextX, expRect.y + 6f, expRect.xMax - expTextX - 8f, 24f),
-                    $"Lv.{activeSlot.Level}  EXP {activeSlot.CurrentExp}/{activeSlot.ExpToNextLevel} ({Mathf.RoundToInt(expRatio * 100f)}%)",
-                    _smallLabelStyle);
+                // Duplicate bottom-center EXP bar removed (EXP is now shown compactly in top-left HUD under HP).
 
                 if (activeSlot.LifeState == (byte)LifeState.Ghost)
                 {
@@ -1039,11 +1112,12 @@ namespace Arena.Networking.Unity
         private void DrawSkillAndUpgradeControls(float virtualWidth, float virtualHeight, SyncedSlotState localSlot)
         {
             float btnScale = Mathf.Clamp(GetSettings().ButtonScale, 0.8f, 1.5f);
+            bool showJoysticks = GetSettings().ResolveShowVirtualJoysticks(Application.isMobilePlatform);
             float k1W = 86f * btnScale;
             float k2W = 104f * btnScale;
             float btnH = 78f * btnScale;
-            float aimLeftEdge = virtualWidth - 236f;
-            float baseX = Mathf.Max(12f, aimLeftEdge - k1W - k2W - 18f);
+            float aimLeftEdge = showJoysticks ? (virtualWidth - 236f) : (virtualWidth - 18f);
+            float baseX = Mathf.Max(12f, aimLeftEdge - k1W - k2W - 12f);
             float baseY = virtualHeight - btnH - 22f;
 
             string k1Text = localSlot.K1Cooldown > 0.05f ? $"K1 {localSlot.K1Cooldown:F1}s" : "K1 (Q)";
@@ -1730,19 +1804,70 @@ namespace Arena.Networking.Unity
             DrawJoystickVisual(center, outerSize, knobSize, _aimVector, _aimTouchId == -1 ? "NGẮM\n(Chạm/Giữ)" : string.Empty);
         }
 
+        private void ClearHeldInputOnUiToggle()
+        {
+            _moveTouchId = -1;
+            _aimTouchId = -1;
+            _moveVector = Vector2.zero;
+            _aimVector = Vector2.zero;
+            _k2AimController.Cancel();
+            _k2UiButtonClickedThisFrame = true;
+        }
+
+        private void EnsureCircularJoystickTextures()
+        {
+            if (_circleJoyBgTex == null)
+            {
+                _circleJoyBgTex = CreateCircleTexture(128, new Color(0.08f, 0.10f, 0.14f, 0.42f), new Color(1f, 1f, 1f, 0.35f), 3f);
+            }
+            if (_circleJoyKnobTex == null)
+            {
+                _circleJoyKnobTex = CreateCircleTexture(64, new Color(0.95f, 0.97f, 1f, 0.72f), new Color(1f, 1f, 1f, 0.90f), 2f);
+            }
+        }
+
+        private static Texture2D CreateCircleTexture(int size, Color fill, Color rim, float rimPx)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            float half = size * 0.5f;
+            float outerR = half - 1f;
+            float innerR = outerR - rimPx;
+            var pixels = new Color32[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float dy = (y + 0.5f) - half;
+                for (int x = 0; x < size; x++)
+                {
+                    float dx = (x + 0.5f) - half;
+                    float dist = Mathf.Sqrt((dx * dx) + (dy * dy));
+                    Color c = dist > outerR ? Color.clear : (dist >= innerR ? rim : fill);
+                    pixels[(y * size) + x] = (Color32)c;
+                }
+            }
+            tex.SetPixels32(pixels);
+            tex.Apply();
+            return tex;
+        }
+
         private void DrawJoystickVisual(Vector2 center, float outerSize, float knobSize, Vector2 value, string caption)
         {
+            EnsureCircularJoystickTextures();
             var outerRect = new Rect(center.x - outerSize * 0.5f, center.y - outerSize * 0.5f, outerSize, outerSize);
-            GUI.Box(outerRect, caption, _joystickPadStyle);
+            GUI.DrawTexture(outerRect, _circleJoyBgTex, ScaleMode.ScaleToFit);
+            if (!string.IsNullOrEmpty(caption))
+            {
+                GUI.Label(outerRect, caption, _smallLabelStyle);
+            }
 
-            Vector2 knobOffset = new Vector2(value.x, -value.y) * (outerSize * 0.30f);
+            Vector2 clamped = value.sqrMagnitude > 1f ? value.normalized : value;
+            Vector2 knobOffset = new Vector2(clamped.x, -clamped.y) * ((outerSize - knobSize) * 0.45f);
             var knobRect = new Rect(
                 center.x + knobOffset.x - knobSize * 0.5f,
                 center.y + knobOffset.y - knobSize * 0.5f,
                 knobSize,
                 knobSize
             );
-            GUI.Box(knobRect, string.Empty, _joystickKnobStyle);
+            GUI.DrawTexture(knobRect, _circleJoyKnobTex, ScaleMode.ScaleToFit);
         }
 
         private void UpdateDualInputs()
@@ -2059,6 +2184,13 @@ namespace Arena.Networking.Unity
 
         private void ReadMultiTouchJoysticks(ref Vector2 move, ref Vector2 aim, ref bool aimTap)
         {
+            if (!GetSettings().ResolveShowVirtualJoysticks(Application.isMobilePlatform))
+            {
+                _moveTouchId = -1;
+                _aimTouchId = -1;
+                return;
+            }
+
             var touches = EnhancedTouch.activeTouches;
             bool moveStillActive = false;
             bool aimStillActive = false;
@@ -2883,6 +3015,7 @@ namespace Arena.Networking.Unity
         private void UpdateActiveVfx(float dt)
         {
             _fireVfxPool?.Step(dt);
+            _footstepDustPool?.Step(dt);
             for (int i = _activeVfx.Count - 1; i >= 0; i--)
             {
                 ActiveVfxInstance inst = _activeVfx[i];
@@ -2911,6 +3044,7 @@ namespace Arena.Networking.Unity
             _activeVfx.Clear();
             _vfxRingPool?.Clear();
             _fireVfxPool?.ClearAll();
+            _footstepDustPool?.ClearAll();
         }
 
         private AvatarView GetOrCreateAvatar(SyncedSlotState slot)
@@ -3014,17 +3148,20 @@ namespace Arena.Networking.Unity
             Renderer floorRenderer = _floorObject.GetComponent<Renderer>();
             if (floorRenderer != null)
             {
-                Material floorMat = ResolveFloorMaterial();
-                if (floorMat != null && floorMat.mainTexture == null)
+                Material baseFloorMat = ResolveFloorMaterial();
+                if (baseFloorMat != null)
                 {
-                    Texture2D tileTex = LowPolyVisualFactory.CreateTiledFloorTexture();
-                    floorMat.mainTexture = tileTex;
-                    floorMat.mainTextureScale = new Vector2(20f, 20f);
+                    if (_runtimeFloorFallbackMaterial != null && _runtimeFloorFallbackMaterial != baseFloorMat)
+                    {
+                        Destroy(_runtimeFloorFallbackMaterial);
+                    }
+                    _runtimeFloorFallbackMaterial = new Material(baseFloorMat) { name = "MasonryFloorRuntimeMat" };
+                    _runtimeFloorFallbackMaterial.mainTexture = LowPolyVisualFactory.GetOrCreateMasonryBeigeFloorTexture();
+                    _runtimeFloorFallbackMaterial.mainTextureScale = new Vector2(14f, 14f);
+                    floorRenderer.sharedMaterial = _runtimeFloorFallbackMaterial;
                 }
-                floorRenderer.sharedMaterial = floorMat;
                 floorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 floorRenderer.receiveShadows = false;
-                // Override TestArenaFloor.mat BaseColor via MaterialPropertyBlock so beige texture renders pure warm-beige.
                 SetRendererColor(floorRenderer, Color.white);
             }
 
@@ -3222,6 +3359,7 @@ namespace Arena.Networking.Unity
             _reusableSlashVfx.Clear();
             _vfxRingPool?.Clear();
             _fireVfxPool?.ClearAll();
+            _footstepDustPool?.ClearAll();
         }
 
         private void DrawLabeledField(string label, ref string value, float labelWidth)

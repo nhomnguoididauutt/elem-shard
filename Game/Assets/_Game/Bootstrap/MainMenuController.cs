@@ -420,6 +420,17 @@ namespace Arena.Bootstrap
 
             _draftSettings.VibrationEnabled = GUILayout.Toggle(_draftSettings.VibrationEnabled, " Bật rung phản hồi");
 
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Joystick ảo:", _labelStyle, GUILayout.Width(170f));
+            GUI.backgroundColor = _draftSettings.VirtualJoystickMode < 0 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
+            if (GUILayout.Button("Tự động", _btnStyle, GUILayout.Height(34f))) _draftSettings.VirtualJoystickMode = -1;
+            GUI.backgroundColor = _draftSettings.VirtualJoystickMode == 1 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
+            if (GUILayout.Button("Hiện", _btnStyle, GUILayout.Height(34f))) _draftSettings.VirtualJoystickMode = 1;
+            GUI.backgroundColor = _draftSettings.VirtualJoystickMode == 0 ? new Color(0.20f, 0.78f, 0.52f, 1f) : prevBg;
+            if (GUILayout.Button("Ẩn", _btnStyle, GUILayout.Height(34f))) _draftSettings.VirtualJoystickMode = 0;
+            GUI.backgroundColor = prevBg;
+            GUILayout.EndHorizontal();
+
             GUILayout.FlexibleSpace();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("LƯU CÀI ĐẶT", _btnStyle, GUILayout.Height(46f)))

@@ -464,6 +464,96 @@ namespace Arena.Presentation
             return ghost;
         }
 
+        private static Texture2D _cachedMasonryFloorTex;
+
+        public static Texture2D GetOrCreateMasonryBeigeFloorTexture()
+        {
+            if (_cachedMasonryFloorTex != null)
+            {
+                return _cachedMasonryFloorTex;
+            }
+
+            const int size = 256;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, mipChain: true)
+            {
+                name = "MasonryBeigeFloorTex",
+                wrapMode = TextureWrapMode.Repeat,
+                filterMode = FilterMode.Bilinear
+            };
+
+            // Varied staggered masonry row heights summing to 256 for seamless tiling.
+            int[] rowHeights = { 32, 48, 32, 48, 32, 32, 32 };
+            int[] rowYStarts = new int[rowHeights.Length];
+            int accY = 0;
+            for (int r = 0; r < rowHeights.Length; r++)
+            {
+                rowYStarts[r] = accY;
+                accY += rowHeights[r];
+            }
+
+            int[][] rowSlabs =
+            {
+                new[] { 64, 48, 80, 64 },
+                new[] { 48, 80, 64, 64 },
+                new[] { 80, 64, 48, 64 },
+                new[] { 64, 64, 80, 48 },
+                new[] { 48, 64, 64, 80 },
+                new[] { 80, 48, 64, 64 },
+                new[] { 64, 80, 48, 64 }
+            };
+
+            Color baseBeige = new Color(0.91f, 0.87f, 0.78f, 1f);
+            Color mortarColor = new Color(0.84f, 0.79f, 0.69f, 1f);
+            var pixels = new Color32[size * size];
+
+            for (int r = 0; r < rowHeights.Length; r++)
+            {
+                int y0 = rowYStarts[r];
+                int rh = rowHeights[r];
+                int[] slabs = rowSlabs[r];
+                int xOffset = (r * 37) % size;
+
+                for (int dy = 0; dy < rh; dy++)
+                {
+                    int y = y0 + dy;
+                    bool isHorizontalSeam = (dy == 0 || dy == rh - 1);
+                    int xCursor = 0;
+                    for (int s = 0; s < slabs.Length; s++)
+                    {
+                        int sw = slabs[s];
+                        // Subtle deterministic per-slab warm variation (+-2.2%).
+                        int hash = ((r * 73) + (s * 199)) & 31;
+                        float delta = ((hash / 31f) - 0.5f) * 0.044f;
+                        Color slabCol = new Color(
+                            Mathf.Clamp01(baseBeige.r + delta),
+                            Mathf.Clamp01(baseBeige.g + (delta * 0.95f)),
+                            Mathf.Clamp01(baseBeige.b + (delta * 0.85f)),
+                            1f);
+
+                        for (int dx = 0; dx < sw; dx++)
+                        {
+                            int x = (xCursor + dx + xOffset) % size;
+                            bool isVerticalSeam = (dx == 0 || dx == sw - 1);
+                            // Ultra-subtle micro-grain (+-1%).
+                            int grainHash = ((x * 31) ^ (y * 17)) & 15;
+                            float grain = ((grainHash / 15f) - 0.5f) * 0.018f;
+                            Color c = (isHorizontalSeam || isVerticalSeam) ? mortarColor : slabCol;
+                            c.r = Mathf.Clamp01(c.r + grain);
+                            c.g = Mathf.Clamp01(c.g + grain);
+                            c.b = Mathf.Clamp01(c.b + grain);
+                            pixels[(y * size) + x] = (Color32)c;
+                        }
+                        xCursor += sw;
+                    }
+                }
+            }
+
+            tex.SetPixels32(pixels);
+            tex.Apply(updateMipmaps: true, makeNoLongerReadable: false);
+            _cachedMasonryFloorTex = tex;
+            return _cachedMasonryFloorTex;
+        }
+
         public static readonly Vector3 DirectionalProjectileHeadPosition = new Vector3(0f, 0f, 0.25f);
         public static readonly Vector3 DirectionalProjectileHeadScale = new Vector3(0.65f, 0.65f, 0.85f);
         public static readonly Vector3 DirectionalProjectileTailPosition = new Vector3(0f, 0f, -0.35f);

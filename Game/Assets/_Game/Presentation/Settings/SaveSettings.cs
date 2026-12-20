@@ -16,6 +16,14 @@ namespace Arena.Presentation
         public float JoystickSensitivity = 1.0f;
         public float ButtonScale = 1.0f;
         public bool VibrationEnabled = true;
+        public int VirtualJoystickMode = -1; // -1=Auto (PC off / Mobile on), 0=Off, 1=On
+
+        public bool ResolveShowVirtualJoysticks(bool isMobilePlatform)
+        {
+            if (VirtualJoystickMode == 0) return false;
+            if (VirtualJoystickMode == 1) return true;
+            return isMobilePlatform;
+        }
 
         public UserSettingsData CloneNormalized()
         {
@@ -30,7 +38,8 @@ namespace Arena.Presentation
                 FpsCap = FpsCap <= 45 ? 30 : 60,
                 JoystickSensitivity = Mathf.Clamp(JoystickSensitivity, 0.5f, 2.0f),
                 ButtonScale = Mathf.Clamp(ButtonScale, 0.8f, 1.5f),
-                VibrationEnabled = VibrationEnabled
+                VibrationEnabled = VibrationEnabled,
+                VirtualJoystickMode = Mathf.Clamp(VirtualJoystickMode, -1, 1)
             };
         }
     }
