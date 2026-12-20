@@ -93,6 +93,10 @@ namespace Arena.Networking.Unity
         private readonly FrameTimeTracker _frameTimeTracker = new FrameTimeTracker(1.0f, 34.0f);
 
         private ClientMotionPredictor _localPredictor;
+        private readonly K2AimInputController _k2AimController = new K2AimInputController();
+        private GameObject _k2PreviewRig;
+        private bool _k2UiButtonClickedThisFrame;
+        private bool _prevTouchAimActive;
         private Vector2 _lastSentMove;
         private bool _isRegisteredActive;
         private bool _isLeavingScene;
@@ -1015,13 +1019,16 @@ namespace Arena.Networking.Unity
             DrawSkillButtonIconAndLabel(k1Rect, ArenaIconRegistry.Get(ArenaIconRegistry.GetK1IconId(localSlot.CharacterId)), k1Text);
 
             string domName = localSlot.K2SkillCount > 0 ? ((ElementType)localSlot.K2DominantElement).ToDisplayName() : "Rỗng";
-            string k2Text = localSlot.K2Cooldown > 0.05f
-                ? $"K2 ({localSlot.K2SkillCount})\n{localSlot.K2Cooldown:F1}s"
-                : $"K2 (E)\n{domName} x{localSlot.K2SkillCount}";
+            string k2Text = _k2AimController.IsAiming
+                ? "NGẮM K2\n(Hủy: E/Chuột phải)"
+                : localSlot.K2Cooldown > 0.05f
+                    ? $"K2 ({localSlot.K2SkillCount})\n{localSlot.K2Cooldown:F1}s"
+                    : $"K2 (E)\n{domName} x{localSlot.K2SkillCount}";
             var k2Rect = new Rect(baseX + k1W + 8f, baseY, k2W, btnH);
-            if (GUI.Button(k2Rect, string.Empty, localSlot.K2SkillCount > 0 ? _selectedButtonStyle : _buttonStyle))
+            if (GUI.Button(k2Rect, string.Empty, (_k2AimController.IsAiming || localSlot.K2SkillCount > 0) ? _selectedButtonStyle : _buttonStyle))
             {
-                _runtime.TriggerLocalK2();
+                _k2UiButtonClickedThisFrame = true;
+                ToggleLocalK2AimMode();
             }
             DrawSkillButtonIconAndLabel(k2Rect, ArenaIconRegistry.Get(ArenaIconRegistry.IconK2), k2Text);
 
@@ -1723,7 +1730,7 @@ namespace Arena.Networking.Unity
                 if (keyboard.aKey.isPressed || keyboard.leftArrowKey.isPressed) move.x -= 1f;
                 if (keyboard.spaceKey.wasPressedThisFrame) aimTap = true;
                 if (keyboard.qKey.wasPressedThisFrame) _runtime.TriggerLocalK1();
-                if (keyboard.eKey.wasPressedThisFrame) _runtime.TriggerLocalK2();
+                if (keyboard.eKey.wasPressedThisFrame) ToggleLocalK2AimMode();
                 if (keyboard.tabKey.wasPressedThisFrame) _runtime.RequestLocalCardOffer();
                 if (_runtime.HasActiveLocalCardOffer)
                 {
@@ -1768,7 +1775,80 @@ namespace Arena.Networking.Unity
                 move.Normalize();
             }
 
-            if (_pendingAimTap)
+            bool canAimK2 = CanEnterK2AimMode(out K2AimPreviewSpec previewSpec);
+            _k2AimController.SyncValidity(canAimK2);
+
+            bool touchAimActive = _aimTouchId != -1;
+            bool touchAimReleased = _prevTouchAimActive && !touchAimActive;
+            _prevTouchAimActive = touchAimActive;
+
+            bool hasMouseArenaVector = false;
+            float mouseDeltaX = 0f;
+            float mouseDeltaZ = 0f;
+            bool pointerOverUi = _k2UiButtonClickedThisFrame || GUIUtility.hotControl != 0;
+            if (!Application.isMobilePlatform && mouse != null && Camera.main != null &&
+                _avatars.TryGetValue(_localPlayerId, out AvatarView aimAvatar) && aimAvatar.Root != null)
+            {
+                Vector3 screen = mouse.position.ReadValue();
+                bool inHudBottomBand = screen.y <= Screen.height * 0.20f && (screen.x <= Screen.width * 0.25f || screen.x >= Screen.width * 0.72f);
+                if (inHudBottomBand)
+                {
+                    pointerOverUi = true;
+                }
+                else
+                {
+                    Ray ray = Camera.main.ScreenPointToRay(screen);
+                    if (Mathf.Abs(ray.direction.y) > 0.001f)
+                    {
+                        float t = -ray.origin.y / ray.direction.y;
+                        if (t > 0f)
+                        {
+                            Vector3 worldHit = ray.origin + (ray.direction * t);
+                            Vector3 originPos = aimAvatar.Root.transform.position;
+                            mouseDeltaX = worldHit.x - originPos.x;
+                            mouseDeltaZ = worldHit.z - originPos.z;
+                            hasMouseArenaVector = true;
+                        }
+                    }
+                }
+            }
+
+            if (_k2AimController.IsAiming)
+            {
+                bool rightClick = mouse != null && mouse.rightButton.wasPressedThisFrame;
+                bool leftHeld = mouse != null && mouse.leftButton.isPressed;
+                bool leftPressed = mouse != null && mouse.leftButton.wasPressedThisFrame;
+                bool shouldCast = _k2AimController.UpdateFrame(
+                    rightClickPressed: rightClick,
+                    isMouseLeftHeld: leftHeld,
+                    mouseLeftPressedThisFrame: leftPressed,
+                    pointerOverUi: pointerOverUi,
+                    hasMouseArenaVector: hasMouseArenaVector,
+                    mouseDeltaX: mouseDeltaX,
+                    mouseDeltaZ: mouseDeltaZ,
+                    maxPreviewRange: previewSpec.Range,
+                    touchAimActive: touchAimActive,
+                    touchAimReleasedThisFrame: touchAimReleased,
+                    touchAimX: _aimVector.x,
+                    touchAimZ: _aimVector.y,
+                    touchAimMagnitude: _aimVector.magnitude);
+
+                if (shouldCast)
+                {
+                    _runtime.TriggerLocalK2(aimX: _k2AimController.AimDirX, aimZ: _k2AimController.AimDirZ);
+                }
+            }
+
+            _k2UiButtonClickedThisFrame = false;
+            UpdateK2AimPreviewVisual(canAimK2, previewSpec);
+
+            if (K2AimPreviewModel.ShouldSuppressBasicAttack(_k2AimController.IsAiming))
+            {
+                aimTap = false;
+                _pendingAimTap = false;
+                aim = new Vector2(_k2AimController.AimDirX, _k2AimController.AimDirZ);
+            }
+            else if (_pendingAimTap)
             {
                 aimTap = true;
                 _pendingAimTap = false;
@@ -1777,6 +1857,102 @@ namespace Arena.Networking.Unity
             _lastSentMove = move;
             _runtime.SetMoveInput(move.x, move.y);
             _runtime.SetAimInput(aim.x, aim.y, aimTap);
+        }
+
+        private bool CanEnterK2AimMode(out K2AimPreviewSpec previewSpec)
+        {
+            previewSpec = default;
+            if (_runtime == null || !_runtime.HasSnapshot)
+            {
+                return false;
+            }
+
+            RoomState state = _runtime.LatestSnapshot.State;
+            if (state != RoomState.Playing && state != RoomState.FinalDuel)
+            {
+                return false;
+            }
+
+            if (!TryFindLocalSlot(out SyncedSlotState localSlot))
+            {
+                return false;
+            }
+
+            if (localSlot.LifeState != (byte)LifeState.Alive || localSlot.K2SkillCount <= 0 || localSlot.K2Cooldown > 0.05f)
+            {
+                return false;
+            }
+
+            return _runtime.TryGetLocalK2PreviewSpec(out previewSpec);
+        }
+
+        private void ToggleLocalK2AimMode()
+        {
+            bool canAim = CanEnterK2AimMode(out _);
+            Mouse mouse = Mouse.current;
+            bool leftHeld = !Application.isMobilePlatform && mouse != null && mouse.leftButton.isPressed;
+            Vector2 currentAim = _aimVector.sqrMagnitude > 0.01f ? _aimVector : Vector2.up;
+            _k2AimController.TryToggleAim(canAim, currentAim.x, currentAim.y, leftHeld);
+        }
+
+        private void UpdateK2AimPreviewVisual(bool canAimK2, K2AimPreviewSpec spec)
+        {
+            if (!_k2AimController.IsAiming || !canAimK2 || !_avatars.TryGetValue(_localPlayerId, out AvatarView localView) || localView.Root == null)
+            {
+                if (_k2PreviewRig != null && _k2PreviewRig.activeSelf)
+                {
+                    _k2PreviewRig.SetActive(false);
+                }
+                return;
+            }
+
+            if (_k2PreviewRig == null)
+            {
+                _k2PreviewRig = LowPolyVisualFactory.CreateK2PreviewRig(_vfxRoot != null ? _vfxRoot.transform : null, ResolveAvatarMaterial(), SetRendererColor);
+            }
+
+            Vector3 origin = localView.Root.transform.position;
+            float yaw = Mathf.Atan2(_k2AimController.AimDirX, _k2AimController.AimDirZ) * Mathf.Rad2Deg;
+            _k2PreviewRig.SetActive(true);
+            _k2PreviewRig.transform.position = new Vector3(origin.x, 0f, origin.z);
+            _k2PreviewRig.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+
+            Transform lineTf = _k2PreviewRig.transform.Find("PreviewLine");
+            Transform ringTf = _k2PreviewRig.transform.Find("PreviewRing");
+            bool isSelfCentered = spec.DeliveryKind == K2DeliveryKind.SelfAuraFreeze || spec.DeliveryKind == K2DeliveryKind.SelfShield;
+            bool isGroundAoE = spec.DeliveryKind == K2DeliveryKind.GroundVortex ||
+                               spec.DeliveryKind == K2DeliveryKind.DelayedRootArea ||
+                               spec.DeliveryKind == K2DeliveryKind.GroundLineDot ||
+                               isSelfCentered;
+            float targetDist = isSelfCentered ? 0f : Mathf.Clamp(spec.Range * _k2AimController.TargetDistanceRatio, 0f, spec.Range);
+            Color elemColor = ElementVfxPalette.GetColor(spec.Element);
+            Color previewTint = new Color(elemColor.r, elemColor.g, elemColor.b, 0.52f);
+
+            if (lineTf != null)
+            {
+                bool showLine = !isGroundAoE || (!isSelfCentered && targetDist > 0.5f);
+                lineTf.gameObject.SetActive(showLine);
+                if (showLine)
+                {
+                    float len = isGroundAoE ? targetDist : spec.Range;
+                    float width = isGroundAoE ? 0.20f : Mathf.Max(0.35f, spec.Radius * 0.7f);
+                    lineTf.localPosition = new Vector3(0f, 0.08f, len * 0.5f);
+                    lineTf.localScale = new Vector3(width, 0.03f, len);
+                    SetRendererColor(lineTf.GetComponent<Renderer>(), previewTint);
+                }
+            }
+
+            if (ringTf != null)
+            {
+                ringTf.gameObject.SetActive(isGroundAoE);
+                if (isGroundAoE)
+                {
+                    float diam = Mathf.Max(0.8f, spec.Radius * 2f);
+                    ringTf.localPosition = new Vector3(0f, 0.09f, targetDist);
+                    ringTf.localScale = new Vector3(diam, 0.03f, diam);
+                    SetRendererColor(ringTf.GetComponent<Renderer>(), previewTint);
+                }
+            }
         }
 
         private void ReadMultiTouchJoysticks(ref Vector2 move, ref Vector2 aim, ref bool aimTap)

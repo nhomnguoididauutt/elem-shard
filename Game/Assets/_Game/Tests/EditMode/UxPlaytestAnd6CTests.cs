@@ -1180,6 +1180,56 @@ namespace Arena.Tests.EditMode
             AssertBossReachesTarget("UWall", 27f, 34f, 27f, 24f, expectOpenLane: false);
         }
 
+        [Test]
+        public void Ux004_K2AimInputController_EntersCancelsSuppressesBasicAttack_AndGuardsPreHeldMouseAndUi()
+        {
+            var ctrl = new K2AimInputController();
+
+            // 1. E / K2 button enters aim mode (never casts immediately), even if mouse was already held.
+            Assert.IsTrue(ctrl.TryToggleAim(canAim: true, currentAimX: 0f, currentAimZ: 1f, isMouseLeftHeld: true));
+            Assert.IsTrue(ctrl.IsAiming);
+            Assert.IsTrue(K2AimPreviewModel.ShouldSuppressBasicAttack(ctrl.IsAiming));
+
+            // Same-frame and pre-held mouse must NOT auto-cast.
+            Assert.IsFalse(ctrl.UpdateFrame(false, true, true, false, true, 4f, 0f, 8f, false, false, 0f, 0f, 0f));
+            Assert.IsTrue(ctrl.IsAiming);
+
+            // Release mouse, then click over UI -> must NOT click-through cast.
+            Assert.IsFalse(ctrl.UpdateFrame(false, false, false, false, true, 4f, 0f, 8f, false, false, 0f, 0f, 0f));
+            Assert.IsFalse(ctrl.UpdateFrame(false, true, true, pointerOverUi: true, true, 4f, 0f, 8f, false, false, 0f, 0f, 0f));
+            Assert.IsTrue(ctrl.IsAiming);
+
+            // Fresh left-click on arena -> confirms cast once and exits aim mode.
+            Assert.IsTrue(ctrl.UpdateFrame(false, true, true, pointerOverUi: false, true, 4f, 0f, 8f, false, false, 0f, 0f, 0f));
+            Assert.IsFalse(ctrl.IsAiming);
+            Assert.AreEqual(1f, ctrl.AimDirX, 0.01f);
+            Assert.AreEqual(0.5f, ctrl.TargetDistanceRatio, 0.01f);
+
+            // 2. Right-click cancels without casting.
+            Assert.IsTrue(ctrl.TryToggleAim(true, 0f, 1f, false));
+            Assert.IsFalse(ctrl.UpdateFrame(rightClickPressed: true, false, false, false, true, 0f, 3f, 8f, false, false, 0f, 0f, 0f));
+            Assert.IsFalse(ctrl.IsAiming);
+
+            // 3. Second E / K2 click cancels without casting.
+            Assert.IsTrue(ctrl.TryToggleAim(true, 0f, 1f, false));
+            Assert.IsFalse(ctrl.TryToggleAim(true, 0f, 1f, false));
+            Assert.IsFalse(ctrl.IsAiming);
+
+            // 4. Touch NGAM drag sets direction + distance; releasing after valid drag casts.
+            Assert.IsTrue(ctrl.TryToggleAim(true, 0f, 1f, false));
+            Assert.IsFalse(ctrl.UpdateFrame(false, false, false, false, false, 0f, 0f, 8f, true, false, 0f, -1f, 0.75f));
+            Assert.IsTrue(ctrl.IsAiming);
+            Assert.AreEqual(-1f, ctrl.AimDirZ, 0.01f);
+            Assert.AreEqual(0.75f, ctrl.TargetDistanceRatio, 0.01f);
+            Assert.IsTrue(ctrl.UpdateFrame(false, false, false, false, false, 0f, 0f, 8f, false, true, 0f, 0f, 0f));
+            Assert.IsFalse(ctrl.IsAiming);
+
+            // 5. Auto-reset when player dies / leaves Playing / cooldown starts.
+            Assert.IsTrue(ctrl.TryToggleAim(true, 0f, 1f, false));
+            ctrl.SyncValidity(canAim: false);
+            Assert.IsFalse(ctrl.IsAiming);
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

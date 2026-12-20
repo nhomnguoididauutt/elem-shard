@@ -369,7 +369,50 @@ namespace Arena.Networking.Unity
             _pendingPressK1 = true;
         }
 
-        public uint TriggerLocalK2(uint? explicitSeq = null)
+        public bool TryGetLocalK2PreviewSpec(out Arena.Presentation.K2AimPreviewSpec spec)
+        {
+            spec = default;
+            if (Role == LanRuntimeRole.Host && _simulation != null &&
+                _simulation.Combat.TryGetCombatant(LocalPlayerId, out CombatantState hostCombatant))
+            {
+                if (Arena.Presentation.K2AimPreviewModel.TrySelectPreviewSkill(hostCombatant.K2Chain, out CardDefinition hostCard))
+                {
+                    spec = Arena.Presentation.K2AimPreviewModel.BuildPreview(hostCard);
+                    return true;
+                }
+                return false;
+            }
+
+            if (_localSyncedK2Chain.Count == 0)
+            {
+                return false;
+            }
+
+            CardDefinition selected = null;
+            for (int i = _localSyncedK2Chain.Count - 1; i >= 0; i--)
+            {
+                if (_localSyncedK2Chain[i].IsPlayerChosen)
+                {
+                    selected = CardCatalog.GetById(_localSyncedK2Chain[i].CardId);
+                    if (selected != null) break;
+                }
+            }
+
+            if (selected == null)
+            {
+                selected = CardCatalog.GetById(_localSyncedK2Chain[_localSyncedK2Chain.Count - 1].CardId);
+            }
+
+            if (selected == null)
+            {
+                return false;
+            }
+
+            spec = Arena.Presentation.K2AimPreviewModel.BuildPreview(selected);
+            return true;
+        }
+
+        public uint TriggerLocalK2(uint? explicitSeq = null, float? aimX = null, float? aimZ = null)
         {
             uint seq = explicitSeq.HasValue ? explicitSeq.Value : (++_localK2Seq);
             if (explicitSeq.HasValue && explicitSeq.Value > _localK2Seq)
@@ -377,10 +420,13 @@ namespace Arena.Networking.Unity
                 _localK2Seq = explicitSeq.Value;
             }
 
+            float castAimX = aimX ?? _pendingAimX;
+            float castAimZ = aimZ ?? _pendingAimY;
+
             if (Role == LanRuntimeRole.Host && _hostSession != null)
             {
                 PlayerSlot slot = _hostSession.FindSlot(LocalPlayerId);
-                K2CastResult res = _simulation.TriggerK2(slot, new K2CastDto(seq, _pendingAimX, _pendingAimY), _hostSession.State);
+                K2CastResult res = _simulation.TriggerK2(slot, new K2CastDto(seq, castAimX, castAimZ), _hostSession.State);
                 if (!res.Accepted)
                 {
                     LastErrorCode = res.ErrorCode;
@@ -393,7 +439,7 @@ namespace Arena.Networking.Unity
             }
             else if (Role == LanRuntimeRole.Client && IsConnected && _networkManager != null && _networkManager.CustomMessagingManager != null)
             {
-                byte[] payload = K2CastCodec.Encode(new K2CastDto(seq, _pendingAimX, _pendingAimY));
+                byte[] payload = K2CastCodec.Encode(new K2CastDto(seq, castAimX, castAimZ));
                 using var writer = new FastBufferWriter(payload.Length + 4, Allocator.Temp);
                 writer.WriteBytesSafe(payload);
                 _networkManager.CustomMessagingManager.SendNamedMessage(
