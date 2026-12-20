@@ -1582,6 +1582,11 @@ namespace Arena.Networking.Unity
                 float guiY = (Screen.height - screenPos.y) / scale;
                 bool isLocal = slot.PlayerId == _localPlayerId;
 
+                if (slot.LifeState == (byte)LifeState.Ghost)
+                {
+                    continue;
+                }
+
                 var tagRect = new Rect(guiX - 68f, guiY - 30f, 136f, 20f);
                 string stateTag = slot.LifeState == (byte)LifeState.Eliminated ? " [KO]" : (slot.IsInvulnerable ? " [INV]" : string.Empty);
                 GUI.Label(tagRect, $"{slot.DisplayName} ({slot.CharacterId}){stateTag}", _worldTagStyle);
@@ -1937,34 +1942,7 @@ namespace Arena.Networking.Unity
                     view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg + animPose.WeaponSwingDeg, 0f);
                 }
 
-                bool isEliminated = slot.LifeState == (byte)LifeState.Eliminated;
-                bool isGhost = slot.LifeState == (byte)LifeState.Ghost;
-                bool isLocal = slot.PlayerId == _localPlayerId;
-                // UX-015: Ghosts are visible ONLY to their owner; other players (including other ghosts) never see them.
-                bool visible = !isEliminated && (!isGhost || isLocal);
-                view.Root.SetActive(visible);
-                if (view.VisualRig != null) view.VisualRig.gameObject.SetActive(!isGhost);
-                if (view.FacingPivot != null) view.FacingPivot.gameObject.SetActive(!isGhost);
-                if (view.GhostRig != null) view.GhostRig.SetActive(isGhost && isLocal);
-                if (view.HitboxRing != null) view.HitboxRing.SetActive(!isGhost && !isEliminated);
-                if (view.ShieldBubble != null)
-                {
-                    bool hasShield = !isGhost && !isEliminated && slot.ShieldAmount > 0.1f;
-                    view.ShieldBubble.SetActive(hasShield);
-                    if (hasShield)
-                    {
-                        Renderer sr = view.ShieldBubble.GetComponent<Renderer>();
-                        Color shieldCol = slot.ShieldAmount < view.PrevShieldAmount - 0.5f
-                            ? Color.white
-                            : new Color(0.32f, 0.88f, 1.0f, 0.42f);
-                        SetRendererColor(sr, shieldCol);
-                    }
-                }
-                view.PrevShieldAmount = slot.ShieldAmount;
-                if (view.SelfRing != null)
-                {
-                    view.SelfRing.SetActive(isLocal && !isEliminated);
-                }
+                ApplyLifeStateVisuals(view, slot.PlayerId, slot.LifeState, slot.ShieldAmount);
 
                 if (!string.Equals(view.CharacterId, slot.CharacterId, StringComparison.OrdinalIgnoreCase))
                 {
@@ -2075,7 +2053,8 @@ namespace Arena.Networking.Unity
             for (int i = 0; i < count; i++)
             {
                 HostAvatarPose pose = _hostPoseBuffer[i];
-                if (!_avatars.TryGetValue(pose.PlayerId, out AvatarView view))
+                if (!_avatars.TryGetValue(pose.PlayerId, out AvatarView view) ||
+                    !string.Equals(view.CharacterId, pose.CharacterId, StringComparison.OrdinalIgnoreCase))
                 {
                     view = GetOrCreateAvatar(new SyncedSlotState(
                         pose.SlotIndex, pose.PlayerId, pose.DisplayName, ConnectionState.Connected,
@@ -2090,28 +2069,50 @@ namespace Arena.Networking.Unity
                     view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg, 0f);
                 }
 
-                bool isEliminated = pose.LifeState == (byte)LifeState.Eliminated;
-                view.Root.SetActive(!isEliminated);
-                if (view.SelfRing != null)
-                {
-                    view.SelfRing.SetActive(pose.PlayerId == _localPlayerId && !isEliminated);
-                }
-
-                if (!string.Equals(view.CharacterId, pose.CharacterId, StringComparison.OrdinalIgnoreCase))
-                {
-                    ApplyAvatarColor(view, pose.CharacterId);
-                }
-                else if (pose.LifeState == (byte)LifeState.Ghost)
-                {
-                    SetRendererColor(view.BodyRenderer, GhostTint);
-                }
-                else
+                ApplyLifeStateVisuals(view, pose.PlayerId, pose.LifeState, view.PrevShieldAmount);
+                if (pose.LifeState != (byte)LifeState.Ghost)
                 {
                     SetRendererColor(view.BodyRenderer, view.BaseColor);
                 }
             }
 
             SyncHostProjectileVisuals(_runtime.HostActiveProjectiles);
+        }
+
+        private void ApplyLifeStateVisuals(AvatarView view, PlayerId playerId, byte lifeState, float shieldAmount)
+        {
+            bool isEliminated = lifeState == (byte)LifeState.Eliminated;
+            bool isGhost = lifeState == (byte)LifeState.Ghost;
+            bool isLocal = playerId == _localPlayerId;
+
+            if (isLocal && (isGhost || isEliminated) && !string.IsNullOrEmpty(_uiValidationError))
+            {
+                _uiValidationError = string.Empty;
+            }
+
+            // UX-015: Ghosts are visible ONLY to their owner; other players (including bots & other ghosts) never see them.
+            bool visible = !isEliminated && (!isGhost || isLocal);
+            view.Root.SetActive(visible);
+            if (view.VisualRig != null) view.VisualRig.gameObject.SetActive(!isGhost);
+            if (view.FacingPivot != null) view.FacingPivot.gameObject.SetActive(!isGhost);
+            if (view.GhostRig != null) view.GhostRig.SetActive(isGhost && isLocal);
+            if (view.HitboxRing != null) view.HitboxRing.SetActive(!isGhost && !isEliminated);
+            if (view.SelfRing != null) view.SelfRing.SetActive(isLocal && !isGhost && !isEliminated);
+            if (view.ShieldBubble != null)
+            {
+                bool hasShield = !isGhost && !isEliminated && shieldAmount > 0.1f;
+                view.ShieldBubble.SetActive(hasShield);
+                if (hasShield)
+                {
+                    Renderer sr = view.ShieldBubble.GetComponent<Renderer>();
+                    Color shieldCol = shieldAmount < view.PrevShieldAmount - 0.5f
+                        ? Color.white
+                        : new Color(0.32f, 0.88f, 1.0f, 0.42f);
+                    SetRendererColor(sr, shieldCol);
+                }
+            }
+
+            view.PrevShieldAmount = shieldAmount;
         }
 
         private void RemoveMissingAvatars()
@@ -2546,6 +2547,8 @@ namespace Arena.Networking.Unity
                 floorRenderer.sharedMaterial = floorMat;
                 floorRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 floorRenderer.receiveShadows = false;
+                // Override TestArenaFloor.mat BaseColor via MaterialPropertyBlock so beige texture renders pure warm-beige.
+                SetRendererColor(floorRenderer, Color.white);
             }
 
             _wallsRoot = new GameObject("ArenaWalls");
