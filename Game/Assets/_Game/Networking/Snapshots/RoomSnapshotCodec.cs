@@ -174,12 +174,14 @@ namespace Arena.Networking
         public PlayerId PlayerId { get; }
         public int SlotIndex { get; }
         public string ReconnectToken { get; }
+        public uint LastProcessedK2Seq { get; }
 
-        public SessionTokenMessage(PlayerId playerId, int slotIndex, string reconnectToken)
+        public SessionTokenMessage(PlayerId playerId, int slotIndex, string reconnectToken, uint lastProcessedK2Seq = 0u)
         {
             PlayerId = playerId;
             SlotIndex = slotIndex;
             ReconnectToken = reconnectToken ?? string.Empty;
+            LastProcessedK2Seq = lastProcessedK2Seq;
         }
     }
 
@@ -431,6 +433,7 @@ namespace Arena.Networking
             writer.Write(message.PlayerId.ToString());
             writer.Write(message.SlotIndex);
             writer.Write(message.ReconnectToken ?? string.Empty);
+            writer.Write(message.LastProcessedK2Seq);
             writer.Flush();
             return stream.ToArray();
         }
@@ -446,7 +449,10 @@ namespace Arena.Networking
                 using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
                 if (!PlayerId.TryParse(reader.ReadString(), out PlayerId pid)) return false;
 
-                message = new SessionTokenMessage(pid, reader.ReadInt32(), reader.ReadString());
+                int slotIndex = reader.ReadInt32();
+                string token = reader.ReadString();
+                uint lastK2Seq = stream.Position + 4 <= stream.Length ? reader.ReadUInt32() : 0u;
+                message = new SessionTokenMessage(pid, slotIndex, token, lastK2Seq);
                 return true;
             }
             catch (EndOfStreamException) { return false; }

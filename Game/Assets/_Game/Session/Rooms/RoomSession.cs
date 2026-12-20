@@ -379,6 +379,32 @@ namespace Arena.Session
             return SessionResult.Ok();
         }
 
+        public bool HandleVoluntaryLeave(PlayerId playerId)
+        {
+            if (playerId == HostPlayerId)
+            {
+                CloseRoom();
+                return true;
+            }
+
+            PlayerSlot slot = FindSlot(playerId);
+            if (slot == null || slot.IsBot)
+            {
+                return false;
+            }
+
+            if (State == RoomState.Lobby)
+            {
+                _slots.Remove(slot);
+                return true;
+            }
+
+            slot.ConnectionState = ConnectionState.Disconnected;
+            slot.ReconnectDeadlineSeconds = 0.0;
+            SlotExpired?.Invoke(slot.PlayerId);
+            return true;
+        }
+
         public void HandleClientDisconnected(PlayerId playerId)
         {
             if (playerId == HostPlayerId)

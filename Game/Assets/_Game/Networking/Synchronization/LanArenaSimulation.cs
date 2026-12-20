@@ -137,6 +137,40 @@ namespace Arena.Networking
             return _combat.TriggerK2(slot, slot.PlayerId, dto.K2CommandSeq, dto.AimX, dto.AimY, roomState, dto.TargetDistanceRatio);
         }
 
+        public EndOfTickOutcome HandleExpiredSlots(RoomSession session, IReadOnlyList<PlayerId> expiredPlayers)
+        {
+            if (session == null || expiredPlayers == null || expiredPlayers.Count == 0)
+            {
+                return default;
+            }
+
+            bool anyEliminated = false;
+            for (int i = 0; i < expiredPlayers.Count; i++)
+            {
+                if (_combat.ForceEliminateDisconnectedPlayer(expiredPlayers[i]))
+                {
+                    anyEliminated = true;
+                }
+            }
+
+            if (!anyEliminated || (session.State != RoomState.Playing && session.State != RoomState.FinalDuel))
+            {
+                return default;
+            }
+
+            EndOfTickOutcome outcome = _combat.EvaluateEndOfTick(session.State);
+            if (outcome.MatchEnded)
+            {
+                session.TransitionToResults(session.HostPlayerId);
+            }
+            else if (outcome.NextRoomState == RoomState.FinalDuel && session.State == RoomState.Playing)
+            {
+                session.TransitionToFinalDuel(session.HostPlayerId);
+            }
+
+            return outcome;
+        }
+
         public void Step(float deltaSeconds)
         {
             _combat.Step(deltaSeconds);

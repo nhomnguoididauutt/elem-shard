@@ -2221,6 +2221,209 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(client.MaxHp, client.CurrentHp, 0.001f);
         }
 
+        [Test]
+        public void RevivalSystem_AltarRevivePreservesHeartsProgress_ReverseOrder_HudHiddenAfterHeartUsed_AndMatchReset()
+        {
+            var pid = PlayerId.NewId();
+            var killerId = PlayerId.NewId();
+            CombatantState actor = _combat.AddOrUpdateCombatant(pid, 0, "Hero", "NV01", RoomState.Playing);
+            _combat.AddOrUpdateCombatant(killerId, 1, "Killer", "NV04", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+
+            // Death #1 -> Ghost -> collect 2/5 private hearts -> revive via Altar.
+            _combat.KillForTest(pid, killerId);
+            _combat.EvaluateEndOfTick(RoomState.Playing);
+            Assert.AreEqual(LifeState.Ghost, actor.LifeState);
+            var myHearts = _combat.Revival.Hearts.Where(h => h.OwnerPlayerId == pid).ToList();
+            Assert.AreEqual(5, myHearts.Count);
+
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[0].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[1].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(2, actor.HeartsCollected);
+
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCompleteAltarRevive(actor, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(LifeState.Alive, actor.LifeState);
+            Assert.IsTrue(actor.UsedAltarRevive);
+            Assert.IsFalse(actor.UsedHeartRevive);
+            Assert.AreEqual(2, actor.HeartsCollected, "Altar revive must preserve 2/5 heart progress.");
+            Assert.AreEqual(5, _combat.Revival.Hearts.Count(h => h.OwnerPlayerId == pid), "Altar revive must not respawn extra hearts.");
+
+            // Death #2 -> Ghost -> collect remaining 3 hearts -> completes 5/5 Heart revive.
+            _combat.KillForTest(pid, killerId);
+            _combat.EvaluateEndOfTick(RoomState.Playing);
+            Assert.AreEqual(LifeState.Ghost, actor.LifeState);
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[2].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[3].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, myHearts[4].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.AreEqual(LifeState.Alive, actor.LifeState);
+            Assert.IsTrue(actor.UsedHeartRevive);
+            Assert.AreEqual(0, actor.HeartsCollected, "Heart revive consumption must reset HeartsCollected to 0.");
+
+            // Reverse order on new match: Heart revive first, then Altar revive.
+            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            Assert.IsFalse(actor.UsedHeartRevive);
+            Assert.IsFalse(actor.UsedAltarRevive);
+            Assert.AreEqual(0, actor.HeartsCollected);
+
+            _combat.KillForTest(pid, killerId);
+            _combat.EvaluateEndOfTick(RoomState.Playing);
+            var hearts2 = _combat.Revival.Hearts.Where(h => h.OwnerPlayerId == pid).ToList();
+            for (int i = 0; i < 5; i++)
+            {
+                Assert.AreEqual(string.Empty, _combat.Revival.TryCollectSpecificHeart(actor, hearts2[i].HeartId, _clock.ElapsedSeconds, _combat.Cards));
+            }
+            Assert.IsTrue(actor.UsedHeartRevive);
+            Assert.AreEqual(LifeState.Alive, actor.LifeState);
+
+            _combat.KillForTest(pid, killerId);
+            _combat.EvaluateEndOfTick(RoomState.Playing);
+            Assert.AreEqual(LifeState.Ghost, actor.LifeState);
+            Assert.AreEqual(string.Empty, _combat.Revival.TryCompleteAltarRevive(actor, _clock.ElapsedSeconds, _combat.Cards));
+            Assert.IsTrue(actor.UsedAltarRevive);
+            Assert.AreEqual(LifeState.Alive, actor.LifeState);
+        }
+
+        [Test]
+        public void K2SeqSync_AfterReconnectingBotCasts_ClientSeqCatchesUpWithoutReplay_AndResetsOnNewMatch()
+        {
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "K2SeqRoom", 2, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(clientId, "Client", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            PlayerSlot clientSlot = session.FindSlot(clientId);
+
+            CombatantState clientActor = _combat.AddOrUpdateCombatant(clientId, 1, "Client", "NV01", RoomState.Playing);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            _combat.DevCooldownScale = 0f;
+            _combat.K2Manager.AddSkill(clientActor.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
+
+            // Client casts K2 #1 before disconnect.
+            Assert.IsTrue(_combat.TriggerK2(clientSlot, clientId, 1u, 1f, 0f, RoomState.Playing, 0.5f).Accepted);
+            Assert.AreEqual(1u, clientSlot.LastProcessedK2Seq);
+
+            // Simulate ReconnectingBot casting 4 times while Client is offline (seq 2..5).
+            for (uint s = 2u; s <= 5u; s++)
+            {
+                _combat.K2Manager.AddSkill(clientActor.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
+                Assert.IsTrue(_combat.TriggerK2(clientSlot, clientId, s, 1f, 0f, RoomState.Playing, 0.5f).Accepted);
+            }
+            Assert.AreEqual(5u, clientSlot.LastProcessedK2Seq);
+
+            // Host sends SessionTokenMessage with LastProcessedK2Seq = 5 on reconnect.
+            byte[] wire = SessionTokenCodec.Encode(new SessionTokenMessage(clientId, 1, clientSlot.ReconnectToken, clientSlot.LastProcessedK2Seq));
+            Assert.IsTrue(SessionTokenCodec.TryDecode(wire, out SessionTokenMessage decoded));
+            Assert.AreEqual(5u, decoded.LastProcessedK2Seq);
+
+            var go = new GameObject("ClientK2SeqSyncTest");
+            try
+            {
+                var rt = go.AddComponent<LanNetworkRuntime>();
+                rt.SyncLocalK2SeqFloor(1u);
+                Assert.AreEqual(1u, rt.LocalK2Seq);
+
+                // Reconnect sync advances floor to 5; lower value (3) must never lower it.
+                rt.SyncLocalK2SeqFloor(decoded.LastProcessedK2Seq);
+                Assert.AreEqual(5u, rt.LocalK2Seq);
+                rt.SyncLocalK2SeqFloor(3u);
+                Assert.AreEqual(5u, rt.LocalK2Seq, "SyncLocalK2SeqFloor must never lower seq or open replay.");
+
+                // Old seq (<= 5) rejected by Host without consuming chain.
+                _combat.K2Manager.AddSkill(clientActor.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
+                int chainBefore = clientActor.K2Chain.Entries.Count;
+                K2CastResult replayRes = _combat.TriggerK2(clientSlot, clientId, 5u, 1f, 0f, RoomState.Playing, 0.5f);
+                Assert.IsFalse(replayRes.Accepted);
+                Assert.AreEqual(chainBefore, clientActor.K2Chain.Entries.Count);
+
+                // First K2 after reconnect (LocalK2Seq + 1 = 6) is accepted!
+                uint nextSeq = rt.LocalK2Seq + 1u;
+                Assert.IsTrue(_combat.TriggerK2(clientSlot, clientId, nextSeq, 1f, 0f, RoomState.Playing, 0.5f).Accepted);
+
+                // New match reset clears local seq.
+                rt.ResetLocalK2SeqForNewMatch();
+                Assert.AreEqual(0u, rt.LocalK2Seq);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void SlotExpired_After30sGrace_EliminatesAliveAndGhost_BlocksNewJoin_EvaluatesEndOfTickOnce_AndDistinguishesVoluntaryLeave()
+        {
+            var hostId = PlayerId.NewId();
+            var cAliveId = PlayerId.NewId();
+            var cGhostId = PlayerId.NewId();
+            var outsiderId = PlayerId.NewId();
+
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "ExpireRoom", 4, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(cAliveId, "AliveClient", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(cGhostId, "GhostClient", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session.SetReady(cAliveId, true).Success);
+            Assert.IsTrue(session.SetReady(cGhostId, true).Success);
+            Assert.IsTrue(session.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session.Tick(0.1f); }
+            session.ReportLoadingCompleted(hostId);
+            session.ReportLoadingCompleted(cAliveId);
+            session.ReportLoadingCompleted(cGhostId);
+            _clock.Advance(0.05f);
+            session.Tick(0.05f);
+            Assert.AreEqual(RoomState.Playing, session.State);
+
+            var sim = new LanArenaSimulation(_config, _clock, new GameRandom(77L), _logger);
+            sim.BuildSnapshot(session);
+            sim.Combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 3);
+
+            Assert.IsTrue(sim.Combat.TryGetCombatant(cAliveId, out CombatantState cAlive));
+            Assert.IsTrue(sim.Combat.TryGetCombatant(cGhostId, out CombatantState cGhost));
+            sim.Combat.KillForTest(cGhostId, hostId);
+            sim.Step(0.05f);
+            Assert.AreEqual(LifeState.Alive, cAlive.LifeState);
+            Assert.AreEqual(LifeState.Ghost, cGhost.LifeState);
+
+            // Both disconnect simultaneously -> ReconnectingBot for 30s.
+            session.HandleClientDisconnected(cAliveId);
+            session.HandleClientDisconnected(cGhostId);
+
+            // Mid-match new join must be rejected.
+            JoinResult newJoin = session.EvaluateJoin(new JoinRequest(outsiderId, "Outsider", LanNetworkRuntime.ProtocolVersion, string.Empty));
+            Assert.IsFalse(newJoin.Approved);
+            Assert.AreEqual("ERR_MATCH_IN_PROGRESS", newJoin.ErrorCode);
+
+            // Advance past 30s grace -> both expire in the same tick.
+            _clock.AdvanceFastForward(30.5, 0.1f);
+            IReadOnlyList<PlayerId> expired = session.Tick(0.1f);
+            Assert.AreEqual(2, expired.Count);
+
+            EndOfTickOutcome outcome = sim.HandleExpiredSlots(session, expired);
+            Assert.IsTrue(outcome.MatchEnded);
+            Assert.AreEqual(RoomState.Results, session.State);
+            Assert.IsTrue(sim.Combat.IsMatchLocked);
+            Assert.AreEqual(0f, cAlive.CurrentHp, 0.001f);
+            Assert.AreEqual(LifeState.Eliminated, cAlive.LifeState);
+            Assert.Greater(cAlive.EliminatedOrder, 0);
+            Assert.AreEqual(0f, cGhost.CurrentHp, 0.001f);
+            Assert.AreEqual(LifeState.Eliminated, cGhost.LifeState);
+            Assert.AreEqual(hostId, sim.Combat.LastRankings[0].PlayerId);
+
+            // Voluntary leave mid-match immediately expires slot without waiting 30s.
+            var session2 = RoomSession.CreateHostRoom(hostId, "Host", "LeaveRoom", 2, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.IsTrue(session2.EvaluateJoin(new JoinRequest(cAliveId, "Leaver", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session2.SetReady(cAliveId, true).Success);
+            Assert.IsTrue(session2.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session2.Tick(0.1f); }
+            session2.ReportLoadingCompleted(hostId);
+            session2.ReportLoadingCompleted(cAliveId);
+            _clock.Advance(0.05f);
+            session2.Tick(0.05f);
+
+            int expiredEvents = 0;
+            session2.SlotExpired += _ => expiredEvents++;
+            Assert.IsTrue(session2.HandleVoluntaryLeave(cAliveId));
+            Assert.AreEqual(ConnectionState.Disconnected, session2.FindSlot(cAliveId).ConnectionState);
+            Assert.AreEqual(1, expiredEvents, "Voluntary leave mid-match must immediately emit SlotExpired without 30s grace.");
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

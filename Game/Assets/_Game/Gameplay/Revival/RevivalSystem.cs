@@ -264,6 +264,28 @@ namespace Arena.Gameplay
             }
         }
 
+        public void ForceEliminate(CombatantState actor)
+        {
+            if (actor == null || actor.IsBoss)
+            {
+                return;
+            }
+
+            actor.CurrentHp = 0f;
+            actor.LifeState = LifeState.Eliminated;
+            actor.MoveX = 0f;
+            actor.MoveZ = 0f;
+            actor.HeartsCollected = 0;
+            actor.AltarProgressSeconds = 0f;
+            actor.UsedHeartRevive = true;
+            actor.UsedAltarRevive = true;
+            actor.Status.ClearAll();
+            if (actor.EliminatedOrder == 0)
+            {
+                actor.EliminatedOrder = _nextEliminatedOrder++;
+            }
+        }
+
         public bool StepGhostProgression(IReadOnlyList<CombatantState> combatants, float dt, double nowSeconds, CardDrawEngine cards)
         {
             if (RevivesLocked || dt <= 0f || combatants == null)
@@ -367,6 +389,7 @@ namespace Arena.Gameplay
             }
 
             actor.UsedHeartRevive = true;
+            actor.HeartsCollected = 0;
             ExecuteRevive(actor, nowSeconds, cards);
             return string.Empty;
         }
@@ -411,7 +434,6 @@ namespace Arena.Gameplay
         {
             actor.RevivedDeathCount = actor.DeathCount;
             actor.LifeState = LifeState.Alive;
-            actor.HeartsCollected = 0;
             actor.AltarProgressSeconds = 0f;
             actor.Status.ClearAll();
             cards?.ApplyRevivalRules(actor);

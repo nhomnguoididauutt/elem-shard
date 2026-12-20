@@ -284,6 +284,18 @@ namespace Arena.Gameplay
             WorldPropsDirty = false;
         }
 
+        public bool ForceEliminateDisconnectedPlayer(PlayerId playerId)
+        {
+            if (!_combatants.TryGetValue(playerId, out CombatantState actor) || actor.LifeState == LifeState.Eliminated)
+            {
+                return false;
+            }
+
+            _revival.ForceEliminate(actor);
+            WorldPropsDirty = true;
+            return true;
+        }
+
         public void KillForTest(PlayerId victimId, PlayerId killerId)
         {
             if (!_combatants.TryGetValue(victimId, out CombatantState victim) || !victim.IsAlive)

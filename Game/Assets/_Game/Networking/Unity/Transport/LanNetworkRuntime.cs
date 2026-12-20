@@ -432,6 +432,21 @@ namespace Arena.Networking.Unity
             return true;
         }
 
+        public uint LocalK2Seq => _localK2Seq;
+
+        public void SyncLocalK2SeqFloor(uint hostLastProcessedK2Seq)
+        {
+            if (hostLastProcessedK2Seq > _localK2Seq)
+            {
+                _localK2Seq = hostLastProcessedK2Seq;
+            }
+        }
+
+        public void ResetLocalK2SeqForNewMatch()
+        {
+            _localK2Seq = 0u;
+        }
+
         public uint TriggerLocalK2(uint? explicitSeq = null, float? aimX = null, float? aimZ = null, float targetDistanceRatio = -1f)
         {
             uint seq = explicitSeq.HasValue ? explicitSeq.Value : (++_localK2Seq);
@@ -872,7 +887,11 @@ namespace Arena.Networking.Unity
             float dt = Time.unscaledDeltaTime;
             if (Role == LanRuntimeRole.Host && _hostSession != null)
             {
-                _hostSession.Tick(dt);
+                IReadOnlyList<PlayerId> expired = _hostSession.Tick(dt);
+                if (expired.Count > 0 && _simulation != null)
+                {
+                    _simulation.HandleExpiredSlots(_hostSession, expired);
+                }
                 if (_hostSession.State == RoomState.Loading)
                 {
                     for (int i = 0; i < _hostSession.Slots.Count; i++)
@@ -1327,7 +1346,8 @@ namespace Arena.Networking.Unity
             {
                 PlayerSlot slot = _hostSession.FindSlot(pid);
                 _simulation.EnsureAvatar(pid, joinResult.SlotIndex, slot?.DisplayName ?? string.Empty, slot?.CharacterId ?? CharacterCatalog.DefaultCharacterId, _hostSession.State);
-                byte[] tokenPayload = SessionTokenCodec.Encode(new SessionTokenMessage(pid, joinResult.SlotIndex, joinResult.SessionToken));
+                uint hostLastK2Seq = slot != null ? slot.LastProcessedK2Seq : 0u;
+                byte[] tokenPayload = SessionTokenCodec.Encode(new SessionTokenMessage(pid, joinResult.SlotIndex, joinResult.SessionToken, hostLastK2Seq));
                 using var writer = new FastBufferWriter(tokenPayload.Length + 4, Allocator.Temp);
                 writer.WriteBytesSafe(tokenPayload);
                 _networkManager.CustomMessagingManager.SendNamedMessage(
@@ -1892,6 +1912,7 @@ namespace Arena.Networking.Unity
             if (tokenMsg.PlayerId == LocalPlayerId)
             {
                 LocalSlotIndex = tokenMsg.SlotIndex;
+                SyncLocalK2SeqFloor(tokenMsg.LastProcessedK2Seq);
                 _reconnectController.SetReconnectToken(tokenMsg.ReconnectToken);
                 _reconnectController.MarkConnected();
                 if (!string.IsNullOrEmpty(_localSelectedCharacterId) &&
