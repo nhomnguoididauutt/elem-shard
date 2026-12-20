@@ -135,6 +135,7 @@ namespace Arena.Networking.Unity
         private Material _runtimeWallFallbackMaterial;
         private MaterialPropertyBlock _propertyBlock;
         private Texture2D _whiteTexture;
+        private Mesh _sharedSlashArcMesh;
 
         // Left Move joystick state
         private int _moveTouchId = -1;
@@ -1955,11 +1956,15 @@ namespace Arena.Networking.Unity
                     Time.deltaTime,
                     view.CharacterId);
 
+                float yawDeg = ((slot.AimX * slot.AimX) + (slot.AimZ * slot.AimZ)) > 0.01f
+                    ? Mathf.Atan2(slot.AimX, slot.AimZ) * Mathf.Rad2Deg
+                    : (view.FacingPivot != null ? view.FacingPivot.eulerAngles.y : 0f);
+
                 if (view.VisualRig != null)
                 {
                     view.VisualRig.localPosition = animPose.LocalOffset;
                     view.VisualRig.localScale = animPose.LocalScale;
-                    view.VisualRig.localRotation = Quaternion.Euler(animPose.PitchTiltDeg, 0f, 0f);
+                    view.VisualRig.localRotation = Quaternion.Euler(animPose.PitchTiltDeg, yawDeg + animPose.BodyTwistDeg, 0f);
                 }
 
                 if (view.BodyRenderer != null && animPose.HitFlashAmount > 0.01f)
@@ -1967,9 +1972,8 @@ namespace Arena.Networking.Unity
                     SetRendererColor(view.BodyRenderer, Color.Lerp(view.BaseColor, Color.white, animPose.HitFlashAmount * 0.75f));
                 }
 
-                if (view.FacingPivot != null && ((slot.AimX * slot.AimX) + (slot.AimZ * slot.AimZ)) > 0.01f)
+                if (view.FacingPivot != null)
                 {
-                    float yawDeg = Mathf.Atan2(slot.AimX, slot.AimZ) * Mathf.Rad2Deg;
                     view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg + animPose.WeaponSwingDeg, 0f);
                 }
 
@@ -2104,17 +2108,20 @@ namespace Arena.Networking.Unity
                     Time.deltaTime,
                     view.CharacterId);
 
+                float hostYawDeg = ((pose.AimX * pose.AimX) + (pose.AimZ * pose.AimZ)) > 0.01f
+                    ? Mathf.Atan2(pose.AimX, pose.AimZ) * Mathf.Rad2Deg
+                    : (view.FacingPivot != null ? view.FacingPivot.eulerAngles.y : 0f);
+
                 if (view.VisualRig != null)
                 {
                     view.VisualRig.localPosition = hostAnimPose.LocalOffset;
                     view.VisualRig.localScale = hostAnimPose.LocalScale;
-                    view.VisualRig.localRotation = Quaternion.Euler(hostAnimPose.PitchTiltDeg, 0f, 0f);
+                    view.VisualRig.localRotation = Quaternion.Euler(hostAnimPose.PitchTiltDeg, hostYawDeg + hostAnimPose.BodyTwistDeg, 0f);
                 }
 
-                if (view.FacingPivot != null && ((pose.AimX * pose.AimX) + (pose.AimZ * pose.AimZ)) > 0.01f)
+                if (view.FacingPivot != null)
                 {
-                    float yawDeg = Mathf.Atan2(pose.AimX, pose.AimZ) * Mathf.Rad2Deg;
-                    view.FacingPivot.rotation = Quaternion.Euler(0f, yawDeg + hostAnimPose.WeaponSwingDeg, 0f);
+                    view.FacingPivot.rotation = Quaternion.Euler(0f, hostYawDeg + hostAnimPose.WeaponSwingDeg, 0f);
                 }
 
                 ApplyLifeStateVisuals(view, pose.PlayerId, pose.LifeState, view.PrevShieldAmount);
@@ -2221,7 +2228,7 @@ namespace Arena.Networking.Unity
             }
         }
 
-        private void TriggerNearestAvatarAttackAnim(float eventX, float eventZ)
+        private int TriggerNearestAvatarAttackAnim(float eventX, float eventZ)
         {
             AvatarView nearest = null;
             float bestDistSq = 4.0f;
@@ -2243,7 +2250,56 @@ namespace Arena.Networking.Unity
             if (nearest != null)
             {
                 ProceduralCharacterAnimator.TriggerAttack(ref nearest.AnimState);
+                return nearest.AnimState.AttackComboIndex;
             }
+
+            return 0;
+        }
+
+        private void SpawnSlashArcVfx(Vector3 origin, float radius, float yawDeg, bool flipHorizontal, Color color, float duration)
+        {
+            if (_vfxRoot == null || _vfxRingPool == null)
+            {
+                return;
+            }
+
+            if (_sharedSlashArcMesh == null)
+            {
+                _sharedSlashArcMesh = LowPolyVisualFactory.CreateSlashArcMesh(0.42f, 1.0f, 115f, 8);
+            }
+
+            var go = new GameObject("MeleeSlashArc");
+            go.transform.SetParent(_vfxRoot.transform, false);
+            var mf = go.AddComponent<MeshFilter>();
+            mf.sharedMesh = _sharedSlashArcMesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterial = ResolveAvatarMaterial();
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            mr.receiveShadows = false;
+
+            float r = Mathf.Max(0.9f, radius * 0.72f);
+            go.transform.position = origin;
+            go.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            go.transform.localScale = new Vector3(flipHorizontal ? -r : r, 1f, r);
+            SetRendererColor(mr, color);
+
+            var inst = new ActiveVfxInstance
+            {
+                Go = go,
+                Renderer = mr,
+                Color = color,
+                RemainingSeconds = duration,
+                MaxSeconds = duration
+            };
+
+            _vfxRingPool.Acquire(inst, out ActiveVfxInstance evicted, out _);
+            if (evicted != null && evicted != inst && evicted.Go != null)
+            {
+                evicted.Go.SetActive(false);
+                _activeVfx.Remove(evicted);
+            }
+
+            _activeVfx.Add(inst);
         }
 
         private void HandleCombatEventsReceived(List<CombatVisualEvent> events)
@@ -2255,15 +2311,16 @@ namespace Arena.Networking.Unity
                 switch (ev.Kind)
                 {
                     case CombatVisualEventKind.MeleeSlash:
-                        TriggerNearestAvatarAttackAnim(ev.X, ev.Z);
+                        int comboParity = TriggerNearestAvatarAttackAnim(ev.X, ev.Z);
                         AudioManager.Play(SfxGroup.BasicMelee, 0.55f);
                         float slashYaw = Mathf.Atan2(ev.DirX, ev.DirZ) * Mathf.Rad2Deg;
-                        SpawnVfxDisc(
-                            new Vector3(ev.X + ev.DirX * (ev.Radius * 0.45f), 0.2f, ev.Z + ev.DirZ * (ev.Radius * 0.45f)),
-                            new Vector3(ev.Radius * 1.15f, 0.08f, ev.Radius * 0.55f),
-                            Quaternion.Euler(0f, slashYaw, 0f),
-                            new Color(0.92f, 0.96f, 1.0f, 1f),
-                            0.16f
+                        SpawnSlashArcVfx(
+                            new Vector3(ev.X, 0.42f, ev.Z),
+                            ev.Radius,
+                            slashYaw,
+                            flipHorizontal: (comboParity & 1) == 1,
+                            new Color(0.96f, 0.98f, 1.0f, 0.92f),
+                            0.14f
                         );
                         break;
 
@@ -2539,7 +2596,7 @@ namespace Arena.Networking.Unity
 
             var facingPivot = new GameObject("FacingPivot");
             facingPivot.transform.SetParent(root.transform, false);
-            LowPolyVisualFactory.CreateWeaponProp(charDef.AttackKind, facingPivot.transform, sharedMat, SetRendererColor);
+            LowPolyVisualFactory.CreateWeaponProp(charDef.AttackKind, facingPivot.transform, sharedMat, SetRendererColor, charDef.Id);
 
             GameObject selfRing = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             selfRing.name = "SelfRing";

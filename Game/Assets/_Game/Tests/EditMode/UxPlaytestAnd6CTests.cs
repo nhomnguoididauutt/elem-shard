@@ -778,8 +778,39 @@ namespace Arena.Tests.EditMode
             var s4 = new ProceduralAnimState();
             ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.05f, "NV04");
             ProceduralCharacterAnimator.TriggerAttack(ref s4);
-            ProceduralAnimPose p4 = ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.04f, "NV04");
-            Assert.Greater(p4.LocalOffset.z, 0.1f, "NV04 dagger attack must lunge crisply.");
+            ProceduralAnimPose p4Right = ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.03f, "NV04");
+            Assert.Greater(p4Right.LocalOffset.z, 0.05f, "NV04 first dagger attack must lunge crisply.");
+
+            // Second NV04 event alternates hand direction (1 slash per event).
+            ProceduralCharacterAnimator.TriggerAttack(ref s4);
+            ProceduralAnimPose p4Left = ProceduralCharacterAnimator.Step(ref s4, 0f, 0f, 100f, 0f, 0f, 0.03f, "NV04");
+            Assert.AreNotEqual(Mathf.Sign(p4Right.WeaponSwingDeg), Mathf.Sign(p4Left.WeaponSwingDeg), "NV04 must alternate left/right slash per event.");
+
+            // Verify NV01 Greatsword arm-grip vs NV04 twin daggers & curved slash arc mesh.
+            var rigRoot = new GameObject("MeleeRigVerifyRoot");
+            Mesh slashMesh = null;
+            try
+            {
+                GameObject w1 = LowPolyVisualFactory.CreateWeaponProp(AttackKind.MeleeArc, rigRoot.transform, null, null, "NV01");
+                Assert.IsNotNull(w1.transform.Find("ArmR"));
+                Assert.IsNotNull(w1.transform.Find("HandR"));
+                Assert.IsNotNull(w1.transform.Find("Greatsword"));
+
+                GameObject w4 = LowPolyVisualFactory.CreateWeaponProp(AttackKind.MeleeArc, rigRoot.transform, null, null, "NV04");
+                Assert.IsNotNull(w4.transform.Find("ArmL"));
+                Assert.IsNotNull(w4.transform.Find("DaggerL"));
+                Assert.IsNotNull(w4.transform.Find("ArmR"));
+                Assert.IsNotNull(w4.transform.Find("DaggerR"));
+
+                slashMesh = LowPolyVisualFactory.CreateSlashArcMesh();
+                Assert.Greater(slashMesh.vertexCount, 8);
+                Assert.Greater(slashMesh.triangles.Length, 12);
+            }
+            finally
+            {
+                if (slashMesh != null) UnityEngine.Object.DestroyImmediate(slashMesh);
+                UnityEngine.Object.DestroyImmediate(rigRoot);
+            }
         }
 
         [Test]

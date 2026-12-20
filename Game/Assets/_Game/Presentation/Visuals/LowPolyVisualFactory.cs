@@ -129,25 +129,81 @@ namespace Arena.Presentation
             AttackKind attackKind,
             Transform facingPivot,
             Material sharedMat,
-            System.Action<Renderer, Color> applyColor)
+            System.Action<Renderer, Color> applyColor,
+            string characterId = "")
         {
-            var root = new GameObject($"Weapon_{attackKind}");
+            var root = new GameObject($"Weapon_{characterId}_{attackKind}");
             root.transform.SetParent(facingPivot, false);
 
-            if (attackKind == AttackKind.MeleeArc)
+            if (attackKind == AttackKind.MeleeArc && characterId == "NV04")
             {
-                GameObject blade = CreateNoCollider(PrimitiveType.Cube, "Greatsword", root.transform, sharedMat);
-                blade.transform.localPosition = new Vector3(0.36f, 0.08f, 0.78f);
-                blade.transform.localScale = new Vector3(0.18f, 0.14f, 1.24f);
-                applyColor?.Invoke(blade.GetComponent<Renderer>(), AccentSteel);
+                // NV04 Assassin: twin short daggers gripped by left & right arms connected to shoulders.
+                var sleeveCol = new Color(0.22f, 0.14f, 0.34f, 1f);
+                var daggerSteel = new Color(0.86f, 0.90f, 0.96f, 1f);
+                var pommelCol = new Color(0.68f, 0.26f, 0.92f, 1f);
+
+                GameObject armR = CreateNoCollider(PrimitiveType.Cube, "ArmR", root.transform, sharedMat);
+                armR.transform.localPosition = new Vector3(0.40f, 0.08f, 0.24f);
+                armR.transform.localScale = new Vector3(0.18f, 0.16f, 0.44f);
+                applyColor?.Invoke(armR.GetComponent<Renderer>(), sleeveCol);
+
+                GameObject handR = CreateNoCollider(PrimitiveType.Sphere, "HandR", root.transform, sharedMat);
+                handR.transform.localPosition = new Vector3(0.40f, 0.08f, 0.46f);
+                handR.transform.localScale = new Vector3(0.18f, 0.16f, 0.18f);
+                applyColor?.Invoke(handR.GetComponent<Renderer>(), SkinTone);
+
+                GameObject daggerR = CreateNoCollider(PrimitiveType.Cube, "DaggerR", root.transform, sharedMat);
+                daggerR.transform.localPosition = new Vector3(0.42f, 0.09f, 0.72f);
+                daggerR.transform.localRotation = Quaternion.Euler(0f, -10f, 0f);
+                daggerR.transform.localScale = new Vector3(0.11f, 0.10f, 0.54f);
+                applyColor?.Invoke(daggerR.GetComponent<Renderer>(), daggerSteel);
+
+                GameObject armL = CreateNoCollider(PrimitiveType.Cube, "ArmL", root.transform, sharedMat);
+                armL.transform.localPosition = new Vector3(-0.40f, 0.08f, 0.22f);
+                armL.transform.localScale = new Vector3(0.18f, 0.16f, 0.42f);
+                applyColor?.Invoke(armL.GetComponent<Renderer>(), sleeveCol);
+
+                GameObject handL = CreateNoCollider(PrimitiveType.Sphere, "HandL", root.transform, sharedMat);
+                handL.transform.localPosition = new Vector3(-0.40f, 0.08f, 0.44f);
+                handL.transform.localScale = new Vector3(0.18f, 0.16f, 0.18f);
+                applyColor?.Invoke(handL.GetComponent<Renderer>(), SkinTone);
+
+                GameObject daggerL = CreateNoCollider(PrimitiveType.Cube, "DaggerL", root.transform, sharedMat);
+                daggerL.transform.localPosition = new Vector3(-0.42f, 0.09f, 0.68f);
+                daggerL.transform.localRotation = Quaternion.Euler(0f, 10f, 0f);
+                daggerL.transform.localScale = new Vector3(0.11f, 0.10f, 0.50f);
+                applyColor?.Invoke(daggerL.GetComponent<Renderer>(), pommelCol);
+            }
+            else if (attackKind == AttackKind.MeleeArc)
+            {
+                // NV01 Knight: armored right arm + gauntlet hand gripping heavy Greatsword hilt.
+                GameObject armR = CreateNoCollider(PrimitiveType.Cube, "ArmR", root.transform, sharedMat);
+                armR.transform.localPosition = new Vector3(0.40f, 0.08f, 0.22f);
+                armR.transform.localScale = new Vector3(0.22f, 0.18f, 0.46f);
+                applyColor?.Invoke(armR.GetComponent<Renderer>(), AccentSteel);
+
+                GameObject handR = CreateNoCollider(PrimitiveType.Sphere, "HandR", root.transform, sharedMat);
+                handR.transform.localPosition = new Vector3(0.40f, 0.08f, 0.44f);
+                handR.transform.localScale = new Vector3(0.20f, 0.18f, 0.20f);
+                applyColor?.Invoke(handR.GetComponent<Renderer>(), AccentGold);
 
                 GameObject guard = CreateNoCollider(PrimitiveType.Cube, "Crossguard", root.transform, sharedMat);
-                guard.transform.localPosition = new Vector3(0.36f, 0.08f, 0.26f);
-                guard.transform.localScale = new Vector3(0.46f, 0.16f, 0.14f);
+                guard.transform.localPosition = new Vector3(0.40f, 0.08f, 0.54f);
+                guard.transform.localScale = new Vector3(0.48f, 0.14f, 0.14f);
                 applyColor?.Invoke(guard.GetComponent<Renderer>(), AccentGold);
+
+                GameObject blade = CreateNoCollider(PrimitiveType.Cube, "Greatsword", root.transform, sharedMat);
+                blade.transform.localPosition = new Vector3(0.40f, 0.08f, 1.12f);
+                blade.transform.localScale = new Vector3(0.18f, 0.12f, 1.12f);
+                applyColor?.Invoke(blade.GetComponent<Renderer>(), AccentSteel);
             }
             else if (attackKind == AttackKind.RangedProjectile)
             {
+                GameObject armL = CreateNoCollider(PrimitiveType.Cube, "ArmL", root.transform, sharedMat);
+                armL.transform.localPosition = new Vector3(-0.26f, 0.10f, 0.36f);
+                armL.transform.localScale = new Vector3(0.16f, 0.14f, 0.52f);
+                applyColor?.Invoke(armL.GetComponent<Renderer>(), new Color(0.16f, 0.52f, 0.32f, 1f));
+
                 GameObject bowCenter = CreateNoCollider(PrimitiveType.Cube, "BowCenter", root.transform, sharedMat);
                 bowCenter.transform.localPosition = new Vector3(0f, 0.12f, 0.72f);
                 bowCenter.transform.localScale = new Vector3(0.86f, 0.12f, 0.16f);
@@ -167,6 +223,11 @@ namespace Arena.Presentation
             }
             else
             {
+                GameObject armR = CreateNoCollider(PrimitiveType.Cube, "ArmR", root.transform, sharedMat);
+                armR.transform.localPosition = new Vector3(0.32f, 0.10f, 0.32f);
+                armR.transform.localScale = new Vector3(0.16f, 0.14f, 0.46f);
+                applyColor?.Invoke(armR.GetComponent<Renderer>(), new Color(0.28f, 0.24f, 0.76f, 1f));
+
                 GameObject shaft = CreateNoCollider(PrimitiveType.Cube, "StaffShaft", root.transform, sharedMat);
                 shaft.transform.localPosition = new Vector3(0.32f, 0.12f, 0.72f);
                 shaft.transform.localScale = new Vector3(0.14f, 0.14f, 1.12f);
@@ -440,6 +501,53 @@ namespace Arena.Presentation
 
             root.SetActive(false);
             return root;
+        }
+
+        // Tapered curved slash ribbon mesh (8 segments, 16 tris) following blade base -> tip arc, clearly visible on beige floor.
+        public static Mesh CreateSlashArcMesh(float innerRadius = 0.45f, float outerRadius = 1.65f, float sweepDegrees = 115f, int segments = 8)
+        {
+            int segs = Mathf.Clamp(segments, 4, 16);
+            int vertCount = (segs + 1) * 2;
+            var verts = new Vector3[vertCount];
+            var uvs = new Vector2[vertCount];
+            var tris = new int[segs * 6];
+
+            float halfRad = sweepDegrees * 0.5f * Mathf.Deg2Rad;
+            for (int i = 0; i <= segs; i++)
+            {
+                float t = i / (float)segs;
+                float angle = Mathf.Lerp(-halfRad, halfRad, t);
+                // Taper width sharply at trailing tail (t=0) and widest near leading blade edge (t=1).
+                float widthScale = Mathf.Lerp(0.12f, 1.0f, t * t);
+                float rOut = outerRadius;
+                float rIn = Mathf.Lerp(rOut - 0.08f, innerRadius, widthScale);
+
+                float sinA = Mathf.Sin(angle);
+                float cosA = Mathf.Cos(angle);
+                verts[i * 2] = new Vector3(sinA * rIn, 0f, cosA * rIn);
+                verts[(i * 2) + 1] = new Vector3(sinA * rOut, 0f, cosA * rOut);
+                uvs[i * 2] = new Vector2(t, 0f);
+                uvs[(i * 2) + 1] = new Vector2(t, 1f);
+
+                if (i < segs)
+                {
+                    int b = i * 2;
+                    int ti = i * 6;
+                    tris[ti] = b;
+                    tris[ti + 1] = b + 1;
+                    tris[ti + 2] = b + 2;
+                    tris[ti + 3] = b + 1;
+                    tris[ti + 4] = b + 3;
+                    tris[ti + 5] = b + 2;
+                }
+            }
+
+            var mesh = new Mesh { name = "ProceduralSlashArcMesh" };
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            return mesh;
         }
 
         private static GameObject CreateNoCollider(PrimitiveType primitive, string name, Transform parent, Material mat)
