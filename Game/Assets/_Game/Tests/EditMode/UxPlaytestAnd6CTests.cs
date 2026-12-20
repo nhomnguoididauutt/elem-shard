@@ -2056,6 +2056,171 @@ namespace Arena.Tests.EditMode
             }
         }
 
+        [Test]
+        public void ResultsLock_ActiveDotGroundZoneAndInFlightProjectile_FreezeHpDamageRankings_AndClearOnRematch()
+        {
+            var hostId = PlayerId.NewId();
+            var c1Id = PlayerId.NewId();
+            var c2Id = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "ResultsHazardsRoom", 3, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(c1Id, "Survivor", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(c2Id, "Elim2", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session.SetReady(c1Id, true).Success);
+            Assert.IsTrue(session.SetReady(c2Id, true).Success);
+            Assert.IsTrue(session.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session.Tick(0.1f); }
+            session.ReportLoadingCompleted(hostId);
+            session.ReportLoadingCompleted(c1Id);
+            session.ReportLoadingCompleted(c2Id);
+            _clock.Advance(0.05f);
+            session.Tick(0.05f);
+            Assert.AreEqual(RoomState.Playing, session.State);
+
+            var sim = new LanArenaSimulation(_config, _clock, new GameRandom(42L), _logger);
+            sim.BuildSnapshot(session);
+            sim.Combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 3);
+            sim.Combat.DevCooldownScale = 0f;
+
+            Assert.IsTrue(sim.Combat.TryGetCombatant(hostId, out CombatantState host));
+            Assert.IsTrue(sim.Combat.TryGetCombatant(c1Id, out CombatantState survivor));
+            Assert.IsTrue(sim.Combat.TryGetCombatant(c2Id, out CombatantState elim2));
+
+            host.SetPosition(0f, 0f);
+            survivor.SetPosition(3.0f, 0f);
+            elim2.SetPosition(-6f, 0f);
+
+            // 1. Place active GroundZone (DarkZone) right under survivor.
+            sim.Combat.K2Manager.AddSkill(host.K2Chain, CardCatalog.GetById("K2_DARK_ZONE"));
+            K2CastResult gzRes = sim.Combat.TriggerK2(session.FindSlot(hostId), hostId, 1u, 1f, 0f, RoomState.Playing, targetDistanceRatio: 0.5f);
+            Assert.IsTrue(gzRes.Accepted);
+
+            // 2. Fire an in-flight projectile (K2_FIREBALL) heading directly toward survivor.
+            sim.Combat.K2Manager.AddSkill(host.K2Chain, CardCatalog.GetById("K2_FIREBALL"));
+            K2CastResult projRes = sim.Combat.TriggerK2(session.FindSlot(hostId), hostId, 2u, 1f, 0f, RoomState.Playing, targetDistanceRatio: 1f);
+            Assert.IsTrue(projRes.Accepted);
+            Assert.Greater(sim.Combat.ActiveProjectiles.Count, 0, "Expected in-flight projectile before Results lock.");
+
+            // 3. Apply lethal DoT directly on survivor.
+            survivor.Status.AddDoT(new DoTInstance(hostId, totalDamage: 90f, duration: 3.0f, tickInterval: 0.25f));
+
+            // Eliminate host + elim2 in FinalDuel so survivor is sole living player -> Results.
+            host.UsedHeartRevive = host.UsedAltarRevive = true;
+            elim2.UsedHeartRevive = elim2.UsedAltarRevive = true;
+            sim.Combat.KillForTest(hostId, c1Id);
+            sim.Combat.KillForTest(c2Id, c1Id);
+
+            EndOfTickOutcome outcome = sim.Combat.EvaluateEndOfTick(RoomState.FinalDuel);
+            Assert.IsTrue(outcome.MatchEnded);
+            Assert.IsTrue(sim.Combat.IsMatchLocked);
+            Assert.AreEqual(c1Id, sim.Combat.LastRankings[0].PlayerId);
+
+            float lockedHp = survivor.CurrentHp;
+            float lockedHostDmg = host.TotalPlayerDamageDealt;
+            float lockedSurvDmg = survivor.TotalPlayerDamageDealt;
+
+            // Step 60 ticks (3.0s) through real simulation while locked in Results.
+            for (int i = 0; i < 60; i++)
+            {
+                _clock.Advance(0.05f);
+                sim.Step(0.05f);
+            }
+
+            Assert.AreEqual(lockedHp, survivor.CurrentHp, 0.001f, "Active DoT, GroundZone, and in-flight projectile must NOT change HP after Results.");
+            Assert.AreEqual(LifeState.Alive, survivor.LifeState);
+            Assert.AreEqual(lockedHostDmg, host.TotalPlayerDamageDealt, 0.001f, "Damage dealt must remain immutable after Results.");
+            Assert.AreEqual(lockedSurvDmg, survivor.TotalPlayerDamageDealt, 0.001f);
+            Assert.AreEqual(c1Id, sim.Combat.LastRankings[0].PlayerId, "Rank #1 must remain immutable after Results.");
+
+            // Rematch reset must clear DoT, GroundZone, and in-flight projectiles cleanly.
+            sim.Combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 3);
+            Assert.IsFalse(sim.Combat.IsMatchLocked);
+            Assert.AreEqual(0, sim.Combat.ActiveProjectiles.Count, "Rematch must clear all in-flight projectiles.");
+            Assert.AreEqual(survivor.MaxHp, survivor.CurrentHp, 0.001f);
+
+            // Step 60 ticks (3.0s) in new match: zero carried-over DoT/GroundZone/projectile damage.
+            for (int i = 0; i < 60; i++)
+            {
+                _clock.Advance(0.05f);
+                sim.Step(0.05f);
+            }
+            Assert.AreEqual(survivor.MaxHp, survivor.CurrentHp, 0.001f, "Rematch must not carry over DoT, GroundZone, or projectiles into the new match.");
+        }
+
+        [Test]
+        public void ResultsLock_SimultaneousDeathInRealSimulation_FreezesOutcomeWithActiveHazards_AndRematchResetsCleanly()
+        {
+            var hostId = PlayerId.NewId();
+            var c1Id = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "SimulDeathRoom", 2, string.Empty, LanNetworkRuntime.ProtocolVersion, _config, _clock);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(c1Id, "Client1", LanNetworkRuntime.ProtocolVersion, string.Empty)).Approved);
+            Assert.IsTrue(session.SetReady(c1Id, true).Success);
+            Assert.IsTrue(session.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session.Tick(0.1f); }
+            session.ReportLoadingCompleted(hostId);
+            session.ReportLoadingCompleted(c1Id);
+            _clock.Advance(0.05f);
+            session.Tick(0.05f);
+
+            var sim = new LanArenaSimulation(_config, _clock, new GameRandom(99L), _logger);
+            sim.BuildSnapshot(session);
+            sim.Combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+
+            Assert.IsTrue(sim.Combat.TryGetCombatant(hostId, out CombatantState host));
+            Assert.IsTrue(sim.Combat.TryGetCombatant(c1Id, out CombatantState client));
+            host.UsedHeartRevive = host.UsedAltarRevive = true;
+            client.UsedHeartRevive = client.UsedAltarRevive = true;
+
+            // Give Client higher kills/damage so tie-breaker cleanly ranks Client #1 on simultaneous death.
+            client.Kills = 2;
+            client.TotalPlayerDamageDealt = 320f;
+            host.Kills = 1;
+            host.TotalPlayerDamageDealt = 180f;
+
+            // Both at 1 HP with lethal DoT (2.5 dmg/tick) ticking on the exact same simulation tick.
+            host.CurrentHp = 1f;
+            client.CurrentHp = 1f;
+            host.Status.AddDoT(new DoTInstance(c1Id, totalDamage: 100f, duration: 2.0f, tickInterval: 0.05f));
+            client.Status.AddDoT(new DoTInstance(hostId, totalDamage: 100f, duration: 2.0f, tickInterval: 0.05f));
+
+            _clock.Advance(0.05f);
+            sim.Step(0.05f);
+
+            Assert.AreEqual(LifeState.Eliminated, host.LifeState);
+            Assert.AreEqual(LifeState.Eliminated, client.LifeState);
+
+            EndOfTickOutcome outcome = sim.Combat.EvaluateEndOfTick(RoomState.FinalDuel);
+            Assert.IsTrue(outcome.MatchEnded);
+            Assert.IsTrue(sim.Combat.IsMatchLocked);
+            Assert.AreEqual(c1Id, sim.Combat.LastRankings[0].PlayerId, "Higher Kills/Damage must win end-of-tick simultaneous death tie-breaker.");
+
+            float hostDmgAtLock = host.TotalPlayerDamageDealt;
+            float clientDmgAtLock = client.TotalPlayerDamageDealt;
+
+            // Step 40 more ticks (2.0s) with active DoTs still attached -> must remain frozen.
+            for (int i = 0; i < 40; i++)
+            {
+                _clock.Advance(0.05f);
+                sim.Step(0.05f);
+            }
+            Assert.AreEqual(0f, host.CurrentHp, 0.001f);
+            Assert.AreEqual(0f, client.CurrentHp, 0.001f);
+            Assert.AreEqual(hostDmgAtLock, host.TotalPlayerDamageDealt, 0.001f);
+            Assert.AreEqual(clientDmgAtLock, client.TotalPlayerDamageDealt, 0.001f);
+            Assert.AreEqual(c1Id, sim.Combat.LastRankings[0].PlayerId);
+
+            // Rematch reset restores both players cleanly with zero residual DoT.
+            sim.Combat.ResetAllForNewMatch(spawnExpOrbs: false, participantCount: 2);
+            for (int i = 0; i < 40; i++)
+            {
+                _clock.Advance(0.05f);
+                sim.Step(0.05f);
+            }
+            Assert.AreEqual(LifeState.Alive, host.LifeState);
+            Assert.AreEqual(LifeState.Alive, client.LifeState);
+            Assert.AreEqual(host.MaxHp, host.CurrentHp, 0.001f);
+            Assert.AreEqual(client.MaxHp, client.CurrentHp, 0.001f);
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)
