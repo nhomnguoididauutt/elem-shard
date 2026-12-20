@@ -2160,16 +2160,15 @@ namespace Arena.Networking.Unity
 
         private void EnsureProjectilePoolSize(int required)
         {
+            Material mat = ResolveAvatarMaterial();
             while (_projectilePool.Count < required)
             {
-                GameObject sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                sphere.name = $"Proj_{_projectilePool.Count}";
-                sphere.transform.SetParent(_projectilesRoot.transform, false);
-                Collider col = sphere.GetComponent<Collider>();
-                if (col != null) Destroy(col);
-                Renderer r = sphere.GetComponent<Renderer>();
-                if (r != null) r.sharedMaterial = ResolveAvatarMaterial();
-                _projectilePool.Add(sphere);
+                GameObject proj = LowPolyVisualFactory.CreateDirectionalProjectileRig(
+                    $"Proj_{_projectilePool.Count}",
+                    _projectilesRoot.transform,
+                    mat,
+                    SetRendererColor);
+                _projectilePool.Add(proj);
             }
         }
 
@@ -2322,7 +2321,18 @@ namespace Arena.Networking.Unity
             go.transform.position = new Vector3(x, 0.55f, z);
             go.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
             go.transform.localScale = scale;
-            SetRendererColor(go.GetComponent<Renderer>(), color);
+            Transform headTf = go.transform.Find("ProjHead");
+            Transform tailTf = go.transform.Find("ProjTail");
+            if (headTf != null && tailTf != null)
+            {
+                // UX-016: Bright white-tinted leading core + saturated element tail for clear flight direction.
+                SetRendererColor(headTf.GetComponent<Renderer>(), Color.Lerp(color, Color.white, 0.45f));
+                SetRendererColor(tailTf.GetComponent<Renderer>(), new Color(color.r, color.g, color.b, 0.72f));
+            }
+            else
+            {
+                SetRendererColor(go.GetComponent<Renderer>(), color);
+            }
         }
 
         private void SpawnVfxDisc(Vector3 pos, Vector3 scale, Quaternion rot, Color color, float duration)

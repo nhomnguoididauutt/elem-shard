@@ -403,6 +403,45 @@ namespace Arena.Presentation
             return ghost;
         }
 
+        public static GameObject CreateDirectionalProjectileRig(string name, Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            // UX-016: Bright leading core head (+Z) + tapered trailing tail (-Z) for unmistakable flight direction.
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+
+            GameObject head = CreateNoCollider(PrimitiveType.Sphere, "ProjHead", root.transform, mat);
+            head.transform.localPosition = new Vector3(0f, 0f, 0.25f);
+            head.transform.localScale = new Vector3(0.65f, 0.65f, 0.85f);
+            applyColor?.Invoke(head.GetComponent<Renderer>(), Color.white);
+
+            GameObject tail = CreateNoCollider(PrimitiveType.Cube, "ProjTail", root.transform, mat);
+            tail.transform.localPosition = new Vector3(0f, 0f, -0.35f);
+            tail.transform.localScale = new Vector3(0.32f, 0.28f, 1.05f);
+            applyColor?.Invoke(tail.GetComponent<Renderer>(), Color.white);
+
+            return root;
+        }
+
+        public static GameObject CreateK2PreviewRig(Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
+        {
+            // UX-004: Ground aim preview (range line + target ring) for PC experimental aiming.
+            var root = new GameObject("K2AimPreview");
+            root.transform.SetParent(parent, false);
+
+            GameObject line = CreateNoCollider(PrimitiveType.Cube, "PreviewLine", root.transform, mat);
+            line.transform.localPosition = new Vector3(0f, 0.08f, 3.0f);
+            line.transform.localScale = new Vector3(0.35f, 0.03f, 6.0f);
+            applyColor?.Invoke(line.GetComponent<Renderer>(), new Color(0.20f, 0.85f, 1.0f, 0.45f));
+
+            GameObject ring = CreateNoCollider(PrimitiveType.Cylinder, "PreviewRing", root.transform, mat);
+            ring.transform.localPosition = new Vector3(0f, 0.09f, 6.0f);
+            ring.transform.localScale = new Vector3(2.4f, 0.03f, 2.4f);
+            applyColor?.Invoke(ring.GetComponent<Renderer>(), new Color(1.0f, 0.82f, 0.22f, 0.55f));
+
+            root.SetActive(false);
+            return root;
+        }
+
         private static GameObject CreateNoCollider(PrimitiveType primitive, string name, Transform parent, Material mat)
         {
             GameObject go = GameObject.CreatePrimitive(primitive);

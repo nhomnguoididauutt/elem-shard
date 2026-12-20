@@ -215,11 +215,13 @@ namespace Arena.Tests.EditMode
         [Test]
         public void Ux006AndUx008_ArenaHas18SmallerWalls_AndDispersedOuterRingSpawns()
         {
-            Assert.AreEqual(18, _map.Walls.Count);
+            Assert.AreEqual(20, _map.Walls.Count, "UX-010: Arena has 20 thinner & longer cover walls.");
             foreach (ArenaWallRect w in _map.Walls)
             {
-                Assert.LessOrEqual(w.HalfWidth * 2f, 4.01f, "Wall width should stay compact.");
-                Assert.LessOrEqual(w.HalfDepth * 2f, 4.01f, "Wall depth should stay compact.");
+                float width = w.HalfWidth * 2f;
+                float depth = w.HalfDepth * 2f;
+                Assert.LessOrEqual(Mathf.Min(width, depth), 1.5f, "UX-010: Wall thickness should stay thin.");
+                Assert.LessOrEqual(Mathf.Max(width, depth), 5.1f, "UX-010: Wall length should stay <= 5.0m.");
             }
 
             var spawns = new List<Vector2>();
@@ -796,6 +798,15 @@ namespace Arena.Tests.EditMode
                 GameObject ghost = LowPolyVisualFactory.CreateGhostSilhouette(root.transform, null, null);
                 Assert.IsNotNull(ghost.transform.Find("GhostHead"));
                 Assert.IsNotNull(ghost.transform.Find("GhostTail"));
+
+                GameObject dirProj = LowPolyVisualFactory.CreateDirectionalProjectileRig("Proj_0", root.transform, null, null);
+                Assert.IsNotNull(dirProj.transform.Find("ProjHead"));
+                Assert.IsNotNull(dirProj.transform.Find("ProjTail"));
+
+                GameObject k2Prev = LowPolyVisualFactory.CreateK2PreviewRig(root.transform, null, null);
+                Assert.IsNotNull(k2Prev.transform.Find("PreviewLine"));
+                Assert.IsNotNull(k2Prev.transform.Find("PreviewRing"));
+
                 Assert.AreEqual(0, root.GetComponentsInChildren<Collider>(true).Length);
             }
             finally

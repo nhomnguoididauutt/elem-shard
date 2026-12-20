@@ -159,35 +159,37 @@ namespace Arena.Gameplay
             float sx = config.ArenaWidth / 80f;
             float sz = config.ArenaHeight / 80f;
 
-            // UX-008 experimental layout: 18 smaller cover walls/pillars keeping >= 6m lanes clear for EXP and Bots.
+            // UX-010 experimental layout: 20 thinner & longer cover walls keeping >= 6m lanes clear for EXP and Bots.
             var walls = new List<ArenaWallRect>
             {
-                // Inner diamond pillars (leave center open for Boss & clear lanes)
-                new ArenaWallRect(-10f * sx, 0f, 2.2f * sx, 4.0f * sz),
-                new ArenaWallRect(10f * sx, 0f, 2.2f * sx, 4.0f * sz),
-                new ArenaWallRect(0f, 10f * sz, 4.0f * sx, 2.2f * sz),
-                new ArenaWallRect(0f, -10f * sz, 4.0f * sx, 2.2f * sz),
+                // Inner diamond thin long covers (leave center open for Boss & clear lanes)
+                new ArenaWallRect(-10f * sx, 0f, 1.4f * sx, 5.0f * sz),
+                new ArenaWallRect(10f * sx, 0f, 1.4f * sx, 5.0f * sz),
+                new ArenaWallRect(0f, 10f * sz, 5.0f * sx, 1.4f * sz),
+                new ArenaWallRect(0f, -10f * sz, 5.0f * sx, 1.4f * sz),
 
-                // Mid-ring diagonal short covers
-                new ArenaWallRect(-15f * sx, 13f * sz, 3.6f * sx, 2.2f * sz),
-                new ArenaWallRect(15f * sx, 13f * sz, 3.6f * sx, 2.2f * sz),
-                new ArenaWallRect(-15f * sx, -13f * sz, 3.6f * sx, 2.2f * sz),
-                new ArenaWallRect(15f * sx, -13f * sz, 3.6f * sx, 2.2f * sz),
+                // Mid-ring diagonal thin covers
+                new ArenaWallRect(-15f * sx, 13f * sz, 4.8f * sx, 1.4f * sz),
+                new ArenaWallRect(15f * sx, 13f * sz, 4.8f * sx, 1.4f * sz),
+                new ArenaWallRect(-15f * sx, -13f * sz, 4.8f * sx, 1.4f * sz),
+                new ArenaWallRect(15f * sx, -13f * sz, 4.8f * sx, 1.4f * sz),
 
-                // Outer lane small pillars
-                new ArenaWallRect(-24f * sx, 8f * sz, 2.4f * sx, 3.4f * sz),
-                new ArenaWallRect(-24f * sx, -8f * sz, 2.4f * sx, 3.4f * sz),
-                new ArenaWallRect(24f * sx, 8f * sz, 2.4f * sx, 3.4f * sz),
-                new ArenaWallRect(24f * sx, -8f * sz, 2.4f * sx, 3.4f * sz),
+                // Outer lane thin covers
+                new ArenaWallRect(-24f * sx, 8f * sz, 1.4f * sx, 4.6f * sz),
+                new ArenaWallRect(-24f * sx, -8f * sz, 1.4f * sx, 4.6f * sz),
+                new ArenaWallRect(24f * sx, 8f * sz, 1.4f * sx, 4.6f * sz),
+                new ArenaWallRect(24f * sx, -8f * sz, 1.4f * sx, 4.6f * sz),
 
-                new ArenaWallRect(-8f * sx, 23f * sz, 3.6f * sx, 2.2f * sz),
-                new ArenaWallRect(8f * sx, 23f * sz, 3.6f * sx, 2.2f * sz),
-                new ArenaWallRect(-8f * sx, -23f * sz, 3.6f * sx, 2.2f * sz),
-                new ArenaWallRect(8f * sx, -23f * sz, 3.6f * sx, 2.2f * sz),
+                new ArenaWallRect(-8f * sx, 23f * sz, 4.8f * sx, 1.4f * sz),
+                new ArenaWallRect(8f * sx, 23f * sz, 4.8f * sx, 1.4f * sz),
+                new ArenaWallRect(-8f * sx, -23f * sz, 4.8f * sx, 1.4f * sz),
+                new ArenaWallRect(8f * sx, -23f * sz, 4.8f * sx, 1.4f * sz),
 
-                // Corner flank stones
-                new ArenaWallRect(-31f * sx, 0f, 2.2f * sx, 3.2f * sz),
-                new ArenaWallRect(31f * sx, 0f, 2.2f * sx, 3.2f * sz)
+                // Perimeter flank covers (E/W/N/S)
+                new ArenaWallRect(-31f * sx, 0f, 1.4f * sx, 4.6f * sz),
+                new ArenaWallRect(31f * sx, 0f, 1.4f * sx, 4.6f * sz),
+                new ArenaWallRect(0f, 31f * sz, 4.6f * sx, 1.4f * sz),
+                new ArenaWallRect(0f, -31f * sz, 4.6f * sx, 1.4f * sz)
             };
 
             return new ArenaMap(config.ArenaWidth, config.ArenaHeight, walls, config.SpawnRingRatio);
