@@ -86,6 +86,10 @@ function Test-ValidTargetMarker([string]$targetDir) {
     }
 }
 
+if ($SimulateSwapFailureForTest -and [string]::IsNullOrWhiteSpace($TestFixtureRoot)) {
+    throw "Refusing to use -SimulateSwapFailureForTest outside an isolated -TestFixtureRoot."
+}
+
 $repoRoot = Resolve-NormalizedPath (Join-Path $PSScriptRoot '..')
 $effectiveRoot = $repoRoot
 
@@ -212,13 +216,13 @@ try {
     }
 
     # 5. Stage complete copy + valid marker, backup existing target, swap, and report rollback accurately.
-    $stagingCreated = $false
+    $copyStarted = $false
     $movedOldToBackup = $false
     $swappedNewIn = $false
 
     try {
+        $copyStarted = $true
         Copy-Item -LiteralPath $srcFull -Destination $stagingDir -Recurse -Force
-        $stagingCreated = $true
 
         $metaObj = [ordered]@{
             managedBy  = 'Sync-CurrentPcTest.ps1'
@@ -254,7 +258,7 @@ try {
             throw "Sync swapped new build into '$dstFull', but post-swap cleanup failed (backup may remain at '$backupDir'): $origErr"
         }
 
-        if ($stagingCreated -and (Test-Path -LiteralPath $stagingDir)) {
+        if ($copyStarted -and (Test-Path -LiteralPath $stagingDir)) {
             try {
                 Remove-Item -LiteralPath $stagingDir -Recurse -Force -ErrorAction Stop
             }
