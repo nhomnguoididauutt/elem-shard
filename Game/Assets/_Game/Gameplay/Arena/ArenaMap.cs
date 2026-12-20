@@ -159,38 +159,31 @@ namespace Arena.Gameplay
             float sx = config.ArenaWidth / 80f;
             float sz = config.ArenaHeight / 80f;
 
-            // UX-010 experimental layout: 20 thinner & longer cover walls keeping >= 6m lanes clear for EXP and Bots.
-            var walls = new List<ArenaWallRect>
+            // Endpoints are wall centre lines in metres. Extend each end by half
+            // the thickness so adjacent arms share a solid corner, including collision.
+            const float thickness = 0.6f;
+            var walls = new List<ArenaWallRect>(32);
+            void AddRotations(float x1, float z1, float x2, float z2)
             {
-                // Inner diamond thin long covers (leave center open for Boss & clear lanes)
-                new ArenaWallRect(-10f * sx, 0f, 1.4f * sx, 5.0f * sz),
-                new ArenaWallRect(10f * sx, 0f, 1.4f * sx, 5.0f * sz),
-                new ArenaWallRect(0f, 10f * sz, 5.0f * sx, 1.4f * sz),
-                new ArenaWallRect(0f, -10f * sz, 5.0f * sx, 1.4f * sz),
+                for (int turn = 0; turn < 4; turn++)
+                {
+                    walls.Add(new ArenaWallRect(
+                        (x1 + x2) * 0.5f * sx, (z1 + z2) * 0.5f * sz,
+                        (Math.Abs(x2 - x1) + thickness) * sx,
+                        (Math.Abs(z2 - z1) + thickness) * sz));
+                    (x1, z1) = (-z1, x1);
+                    (x2, z2) = (-z2, x2);
+                }
+            }
 
-                // Mid-ring diagonal thin covers
-                new ArenaWallRect(-15f * sx, 13f * sz, 4.8f * sx, 1.4f * sz),
-                new ArenaWallRect(15f * sx, 13f * sz, 4.8f * sx, 1.4f * sz),
-                new ArenaWallRect(-15f * sx, -13f * sz, 4.8f * sx, 1.4f * sz),
-                new ArenaWallRect(15f * sx, -13f * sz, 4.8f * sx, 1.4f * sz),
-
-                // Outer lane thin covers
-                new ArenaWallRect(-24f * sx, 8f * sz, 1.4f * sx, 4.6f * sz),
-                new ArenaWallRect(-24f * sx, -8f * sz, 1.4f * sx, 4.6f * sz),
-                new ArenaWallRect(24f * sx, 8f * sz, 1.4f * sx, 4.6f * sz),
-                new ArenaWallRect(24f * sx, -8f * sz, 1.4f * sx, 4.6f * sz),
-
-                new ArenaWallRect(-8f * sx, 23f * sz, 4.8f * sx, 1.4f * sz),
-                new ArenaWallRect(8f * sx, 23f * sz, 4.8f * sx, 1.4f * sz),
-                new ArenaWallRect(-8f * sx, -23f * sz, 4.8f * sx, 1.4f * sz),
-                new ArenaWallRect(8f * sx, -23f * sz, 4.8f * sx, 1.4f * sz),
-
-                // Perimeter flank covers (E/W/N/S)
-                new ArenaWallRect(-31f * sx, 0f, 1.4f * sx, 4.6f * sz),
-                new ArenaWallRect(31f * sx, 0f, 1.4f * sx, 4.6f * sz),
-                new ArenaWallRect(0f, 31f * sz, 4.6f * sx, 1.4f * sz),
-                new ArenaWallRect(0f, -31f * sz, 4.6f * sx, 1.4f * sz)
-            };
+            AddRotations(-10, -5, -10, 5); // Open central arena
+            AddRotations(9, 13, 20, 13);   // L
+            AddRotations(20, 13, 20, 6);
+            AddRotations(22, 21, 22, 28);  // U facing the inner lanes
+            AddRotations(22, 28, 32, 28);
+            AddRotations(32, 28, 32, 21);
+            AddRotations(32, -5, 32, 9);   // Straight flank walls
+            AddRotations(18, -7, 26, -7);
 
             return new ArenaMap(config.ArenaWidth, config.ArenaHeight, walls, config.SpawnRingRatio);
         }

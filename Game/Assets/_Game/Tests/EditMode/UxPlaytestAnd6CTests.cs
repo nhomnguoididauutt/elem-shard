@@ -213,17 +213,51 @@ namespace Arena.Tests.EditMode
         }
 
         [Test]
-        public void Ux006AndUx008_ArenaHas18SmallerWalls_AndDispersedOuterRingSpawns()
+        public void Ux010_ThinLongWalls_OpenCornersAndReachableLanes()
         {
-            Assert.AreEqual(20, _map.Walls.Count, "UX-010: Arena has 20 thinner & longer cover walls.");
+            Assert.AreEqual(32, _map.Walls.Count);
             foreach (ArenaWallRect w in _map.Walls)
             {
-                float width = w.HalfWidth * 2f;
-                float depth = w.HalfDepth * 2f;
-                Assert.LessOrEqual(Mathf.Min(width, depth), 1.5f, "UX-010: Wall thickness should stay thin.");
-                Assert.LessOrEqual(Mathf.Max(width, depth), 5.1f, "UX-010: Wall length should stay <= 5.0m.");
+                Assert.LessOrEqual(2f * Mathf.Min(w.HalfWidth, w.HalfDepth), 0.65f);
+                Assert.GreaterOrEqual(2f * Mathf.Max(w.HalfWidth, w.HalfDepth), 7f);
             }
 
+            // Verify both bends and the open mouth of the U, and the elbow of the L.
+            Assert.IsTrue(_map.OverlapsAnyWall(22f, 28f, 0.1f));
+            Assert.IsTrue(_map.OverlapsAnyWall(32f, 28f, 0.1f));
+            Assert.IsTrue(_map.OverlapsAnyWall(20f, 13f, 0.1f));
+            Assert.IsFalse(_map.SegmentHitsWall(27f, 17f, 27f, 26f, out _, out _));
+
+            // Flood fill the 80 m arena on a 0.5 m grid using clearance for a 2 m wide path.
+            const int n = 157;
+            var free = new bool[n, n];
+            int remaining = 0;
+            for (int i = 0; i < n; i++)
+            for (int j = 0; j < n; j++)
+            {
+                free[i,j] = !_map.OverlapsAnyWall((i - n/2) * 0.5f, (j - n/2) * 0.5f, 1f);
+                if (free[i,j]) remaining++;
+            }
+            var frontier = new Queue<(int, int)>();
+            void Visit(int i, int j)
+            {
+                if (i < 0 || j < 0 || i >= n || j >= n || !free[i,j]) return;
+                free[i,j] = false;
+                remaining--;
+                frontier.Enqueue((i,j));
+            }
+            Visit(n/2, n/2);
+            while (frontier.Count > 0)
+            {
+                var (i,j) = frontier.Dequeue();
+                Visit(i-1,j); Visit(i+1,j); Visit(i,j-1); Visit(i,j+1);
+            }
+            Assert.AreEqual(0, remaining, "A walkable region is isolated from the centre.");
+        }
+
+        [Test]
+        public void Ux006_DispersedOuterRingSpawns()
+        {
             var spawns = new List<Vector2>();
             for (int slot = 0; slot < 7; slot++)
             {
