@@ -397,9 +397,17 @@ namespace Arena.Session
                 return false;
             }
 
-            if (State == RoomState.Lobby)
+            if (State == RoomState.Lobby || State == RoomState.Countdown || State == RoomState.Loading)
             {
                 _slots.Remove(slot);
+                if ((State == RoomState.Countdown || State == RoomState.Loading) && _slots.Count < _config.MinRoomPlayers)
+                {
+                    TransitionInternal(RoomState.Lobby);
+                    for (int i = 0; i < _slots.Count; i++)
+                    {
+                        _slots[i].HasLoadedScene = false;
+                    }
+                }
                 return true;
             }
 

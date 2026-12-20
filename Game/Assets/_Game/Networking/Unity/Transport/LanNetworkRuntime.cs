@@ -924,7 +924,7 @@ namespace Arena.Networking.Unity
                     _lastHostState = _hostSession.State;
                     if (_lastHostState == RoomState.Playing)
                     {
-                        _simulation.ResetForMatch(spawnExpOrbs: true, participantCount: _hostSession.Slots.Count);
+                        _simulation.PrepareMatchStart(_hostSession, spawnExpOrbs: true);
                         _sentOrbSnapshot.Clear();
                         _lastSentExpCount = -1;
                         PublishHostExpSync(forceFull: true);
@@ -1413,7 +1413,14 @@ namespace Arena.Networking.Unity
 
             if (simulation != null)
             {
-                simulation.HandleExpiredSlots(session, new[] { playerId });
+                if (session.State == RoomState.Lobby || session.State == RoomState.Countdown || session.State == RoomState.Loading)
+                {
+                    simulation.PruneCombatantsNotInSession(session);
+                }
+                else
+                {
+                    simulation.HandleExpiredSlots(session, new[] { playerId });
+                }
             }
 
             return true;
