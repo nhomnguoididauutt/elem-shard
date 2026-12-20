@@ -31,7 +31,14 @@ namespace Arena.Editor
         private const string RelativePlaytestHudExe = "../Builds/Windows/PlaytestHUD/ArenaPcTest.exe";
         private const string RelativePlaytestHudFixExe = "../Builds/Windows/PlaytestHUDFix/ArenaPcTest.exe";
         private const string RelativePlaytestHudReviewExe = "../Builds/Windows/PlaytestHUDReview/ArenaPcTest.exe";
+        private const string RelativePlaytestPodiumExe = "../Builds/Windows/PlaytestPodium/ArenaPcTest.exe";
         private const string RelativeStampFile = "../Builds/Windows/LanPcTest/.build_stamp.json";
+
+        [MenuItem("Arena/Test/Build PlaytestPodium PC Player (Windows Mono)")]
+        public static void BuildPlaytestPodiumPlayer()
+        {
+            BuildPcPlayerToPath(RelativePlaytestPodiumExe, writeStamp: false);
+        }
 
         [MenuItem("Arena/Test/Build PlaytestHUDReview PC Player (Windows Mono)")]
         public static void BuildPlaytestHudReviewPlayer()

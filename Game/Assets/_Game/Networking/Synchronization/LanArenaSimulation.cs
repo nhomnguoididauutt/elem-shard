@@ -424,7 +424,8 @@ namespace Arena.Networking
                 session.MaxPlayers,
                 session.ProtocolVersion,
                 _snapshotSlotsBuffer,
-                _snapshotProjectilesBuffer
+                _snapshotProjectilesBuffer,
+                session.CountdownRemainingSeconds
             );
         }
         public SyncedWorldPropsMessage BuildWorldPropsSnapshot()

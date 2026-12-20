@@ -73,6 +73,10 @@ namespace Arena.Session
         public PlayerId HostPlayerId { get; }
         public MatchId ActiveMatchId { get; private set; }
         public RoomState State => _stateMachine.CurrentState;
+        public float CountdownRemainingSeconds =>
+            State == RoomState.Countdown
+                ? (float)Math.Max(0.0, _config.CountdownSeconds - _stateMachine.PhaseElapsedSeconds)
+                : 0f;
         public IReadOnlyList<PlayerSlot> Slots => _slots;
 
         public event Action<RoomState> StateChanged;

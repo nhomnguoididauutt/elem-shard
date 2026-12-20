@@ -149,6 +149,7 @@ namespace Arena.Networking
         public string ProtocolVersion { get; }
         public IReadOnlyList<SyncedSlotState> Slots { get; }
         public IReadOnlyList<SyncedProjectileState> Projectiles { get; }
+        public float CountdownRemainingSeconds { get; }
 
         public RoomSnapshotMessage(
             string roomId,
@@ -157,7 +158,8 @@ namespace Arena.Networking
             int maxPlayers,
             string protocolVersion,
             IReadOnlyList<SyncedSlotState> slots,
-            IReadOnlyList<SyncedProjectileState> projectiles = null)
+            IReadOnlyList<SyncedProjectileState> projectiles = null,
+            float countdownRemainingSeconds = 0f)
         {
             RoomId = roomId ?? string.Empty;
             RoomName = roomName ?? string.Empty;
@@ -166,6 +168,9 @@ namespace Arena.Networking
             ProtocolVersion = protocolVersion ?? string.Empty;
             Slots = slots ?? Array.Empty<SyncedSlotState>();
             Projectiles = projectiles ?? Array.Empty<SyncedProjectileState>();
+            CountdownRemainingSeconds = (countdownRemainingSeconds > 0f && !float.IsNaN(countdownRemainingSeconds) && !float.IsInfinity(countdownRemainingSeconds))
+                ? countdownRemainingSeconds
+                : 0f;
         }
     }
 
@@ -279,7 +284,7 @@ namespace Arena.Networking
             }
 
             writer.Flush();
-            int remainingBudget = Math.Max(0, MaxUnreliableSnapshotBytes - (int)stream.Position - 2);
+            int remainingBudget = Math.Max(0, MaxUnreliableSnapshotBytes - (int)stream.Position - 4);
             int maxByBudget = remainingBudget / ProjectileEncodedBytes;
             int projCount = Math.Min(Math.Min(message.Projectiles.Count, MaxProjectilesInSnapshot), maxByBudget);
             writer.Write((ushort)projCount);
@@ -296,6 +301,7 @@ namespace Arena.Networking
                 writer.Write((ushort)Math.Clamp((int)MathF.Round(p.Radius * 100f), 0, ushort.MaxValue));
             }
 
+            writer.Write((ushort)Math.Clamp((int)MathF.Round(message.CountdownRemainingSeconds * 1000f), 0, ushort.MaxValue));
             writer.Flush();
             return stream.ToArray();
         }
@@ -405,7 +411,13 @@ namespace Arena.Networking
                     }
                 }
 
-                message = new RoomSnapshotMessage(roomId, roomName, (RoomState)rawState, maxPlayers, version, slots, projectiles);
+                float countdownRemainingSeconds = 0f;
+                if (stream.Position + 2 <= stream.Length)
+                {
+                    countdownRemainingSeconds = reader.ReadUInt16() / 1000f;
+                }
+
+                message = new RoomSnapshotMessage(roomId, roomName, (RoomState)rawState, maxPlayers, version, slots, projectiles, countdownRemainingSeconds);
                 return true;
             }
             catch (EndOfStreamException) { return false; }

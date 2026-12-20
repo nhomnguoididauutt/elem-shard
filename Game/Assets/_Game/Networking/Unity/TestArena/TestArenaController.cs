@@ -100,6 +100,9 @@ namespace Arena.Networking.Unity
         private int _usedProjectileRigs;
         private uint _fireVfxSeed;
         private bool _arenaMenuExpanded;
+        private readonly UpgradeNoticeState _upgradeNotice = new UpgradeNoticeState();
+        private readonly CountdownOverlayModel _countdownOverlay = new CountdownOverlayModel();
+        private RoomState _prevHudRoomState = RoomState.Offline;
         private Texture2D _circleJoyBgTex;
         private Texture2D _circleJoyKnobTex;
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
@@ -197,6 +200,12 @@ namespace Arena.Networking.Unity
         private GUIStyle _joystickPadStyle;
         private GUIStyle _joystickKnobStyle;
         private GUIStyle _worldTagStyle;
+        private GUIStyle _centerNoticeStyle;
+        private GUIStyle _podiumTitleStyle;
+        private GUIStyle _podiumFirstRankStyle;
+        private GUIStyle _podiumFirstNameStyle;
+        private GUIStyle _podiumRankStyle;
+        private GUIStyle _podiumNameStyle;
 
         private void Awake()
         {
@@ -384,6 +393,7 @@ namespace Arena.Networking.Unity
             }
 
             UpdatePcAutomationAndStateDump(Time.unscaledDeltaTime);
+            UpdateHudOverlays(Time.unscaledDeltaTime);
             UpdateDualInputs();
             UpdateActiveVfx(Time.unscaledDeltaTime);
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -832,22 +842,22 @@ namespace Arena.Networking.Unity
 
                 float barX = portRect.xMax + 10f;
                 float barW = leftRect.xMax - barX - 10f;
-                float hpRatio = localSlot.CurrentHp / Mathf.Max(1f, localSlot.MaxHp);
-                Rect hpRect = new Rect(barX, leftRect.y + 12f, barW, 24f);
-                DrawBar(hpRect, hpRatio, SelfHpColor);
-                if (localSlot.ShieldAmount > 0.5f)
+                HudHealthDisplayModel healthModel = HudHealthDisplayModel.Evaluate(localSlot.CurrentHp, localSlot.MaxHp, localSlot.ShieldAmount);
+                Rect shieldRect = new Rect(barX, leftRect.y + 8f, barW, 5f);
+                Rect hpRect = new Rect(barX, leftRect.y + 13f, barW, 22f);
+                if (healthModel.HasShield)
                 {
-                    float shieldRatio = Mathf.Clamp01(localSlot.ShieldAmount / Mathf.Max(1f, localSlot.MaxHp));
-                    DrawBar(new Rect(hpRect.x, hpRect.y, hpRect.width * shieldRatio, 5f), 1f, new Color(0.55f, 0.88f, 1f, 0.95f));
+                    DrawBar(new Rect(shieldRect.x, shieldRect.y, shieldRect.width * healthModel.ShieldFillRatio, shieldRect.height), 1f, HudHealthDisplayModel.OceanBlueShieldColor);
                 }
-                string shieldSuffix = localSlot.ShieldAmount > 0.5f ? $" +{Mathf.RoundToInt(localSlot.ShieldAmount)}S" : string.Empty;
+
+                DrawBar(hpRect, healthModel.HpFillRatio, SelfHpColor);
                 string stealthSuffix = localSlot.IsStealthed ? " [ẨN]" : string.Empty;
-                GUI.Label(new Rect(hpRect.x + 6f, hpRect.y + 2f, hpRect.width - 12f, 20f),
-                    $"{Mathf.CeilToInt(localSlot.CurrentHp)} / {Mathf.CeilToInt(localSlot.MaxHp)}{shieldSuffix}{stealthSuffix}  |  K:{localSlot.Kills}",
+                GUI.Label(new Rect(hpRect.x + 6f, hpRect.y + 1f, hpRect.width - 12f, 20f),
+                    $"{healthModel.HpDisplayText}{stealthSuffix}  |  K:{localSlot.Kills}",
                     _smallLabelStyle);
 
                 float expRatio = localSlot.ExpToNextLevel > 0 ? Mathf.Clamp01((float)localSlot.CurrentExp / localSlot.ExpToNextLevel) : 0f;
-                Rect expBarRect = new Rect(barX, hpRect.yMax + 6f, barW, 10f);
+                Rect expBarRect = new Rect(barX, hpRect.yMax + 5f, barW, 10f);
                 DrawBar(expBarRect, expRatio, ExpCrystalColor);
                 GUI.Label(new Rect(barX, expBarRect.yMax + 2f, barW, 18f),
                     $"EXP {localSlot.CurrentExp}/{localSlot.ExpToNextLevel}",
@@ -865,13 +875,10 @@ namespace Arena.Networking.Unity
                     ? $"Host IP: {_runtime.HostLanIpAddress}:{_runtime.ActiveGamePort}"
                     : $"Target: {_runtime.ActiveEndpointDisplay}";
                 GUI.Label(new Rect(leftRect.x + 10f, leftRect.yMax - 40f, leftRect.width - 20f, 18f), addr, _smallLabelStyle);
-                string statusLine = !string.IsNullOrEmpty(_runtime.LastErrorCode) ? $"Lỗi: {_runtime.LastErrorCode}" : _runtime.LastStatusMessage;
+                string statusLine = CenterHudNoticeResolver.ShouldShowRawErrorCode(_runtime.LastErrorCode)
+                    ? $"Lỗi: {_runtime.LastErrorCode}"
+                    : _runtime.LastStatusMessage;
                 GUI.Label(new Rect(leftRect.x + 10f, leftRect.yMax - 22f, leftRect.width - 20f, 18f), statusLine, _smallLabelStyle);
-            }
-            else if (_runtime.IsReconnecting || !string.IsNullOrEmpty(_runtime.LastErrorCode))
-            {
-                string warn = _runtime.IsReconnecting ? _runtime.LastStatusMessage : $"Lỗi: {_runtime.LastErrorCode}";
-                GUI.Box(new Rect(margin, leftRect.yMax + 6f, leftHudWidth, 28f), warn, _panelStyle);
             }
 
             // 2. Top-right controls: full Lobby panel in Lobby, single collapsible "☰ MENU" toggle during Countdown/Playing/FinalDuel.
@@ -1072,14 +1079,6 @@ namespace Arena.Networking.Unity
                     GUI.Box(new Rect((virtualWidth - 360f) * 0.5f, virtualHeight - 170f, 360f, 56f), ghostContent, _panelStyle);
                 }
 
-                if (activeSlot.ShieldAmount > 0.1f)
-                {
-                    GUI.Box(
-                        new Rect(14f, 152f, 180f, 28f),
-                        $"KHIÊN: {Mathf.CeilToInt(activeSlot.ShieldAmount)}",
-                        _panelStyle);
-                }
-
                 DrawEdgeDirectionalIndicators(virtualWidth, virtualHeight, snap, activeSlot);
                 if (activeSlot.LifeState != (byte)LifeState.Ghost)
                 {
@@ -1089,6 +1088,16 @@ namespace Arena.Networking.Unity
                         DrawCardOfferOverlay(virtualWidth, virtualHeight, activeSlot);
                     }
                 }
+            }
+
+            if (!inLobby && !inResults)
+            {
+                DrawCenterHudNotice(virtualWidth, virtualHeight);
+            }
+
+            if (_countdownOverlay.IsActive)
+            {
+                DrawCountdownOverlay(virtualWidth, virtualHeight);
             }
 
             if (snap.State == RoomState.Results && _runtime.HasWorldProps)
@@ -1150,7 +1159,7 @@ namespace Arena.Networking.Unity
                 var upRect = new Rect((virtualWidth - upW) * 0.5f, 54f, upW, upH);
                 if (GUI.Button(upRect, string.Empty, _selectedButtonStyle))
                 {
-                    _runtime.RequestLocalCardOffer();
+                    TriggerLocalCardOfferRequest();
                 }
                 Texture2D upIcon = ArenaIconRegistry.Get(ArenaIconRegistry.IconExp);
                 float textX = upRect.x + 10f;
@@ -1357,31 +1366,47 @@ namespace Arena.Networking.Unity
         private void DrawResultsRankingOverlay(float virtualWidth, float virtualHeight)
         {
             Color dimPrev = GUI.color;
-            GUI.color = new Color(0f, 0f, 0f, 0.76f);
-            GUI.DrawTexture(new Rect(0f, 0f, virtualWidth, virtualHeight), Texture2D.whiteTexture);
+            GUI.color = new Color(0f, 0f, 0f, 0.72f);
+            GUI.DrawTexture(new Rect(0f, 0f, virtualWidth, virtualHeight), _whiteTexture);
             GUI.color = dimPrev;
 
-            IReadOnlyList<MatchRankingEntry> ranks = _runtime.LatestWorldProps.Rankings;
-            float w = Mathf.Clamp(virtualWidth * 0.62f, 460f, 680f);
-            float h = Mathf.Clamp(180f + (ranks.Count * 34f), 250f, 460f);
-            GUILayout.BeginArea(new Rect((virtualWidth - w) * 0.5f, (virtualHeight - h) * 0.45f, w, h), _panelStyle);
-            GUILayout.Label("KẾT QUẢ TRẬN ĐẤU", _titleStyle);
-            GUILayout.Space(4f);
-            for (int i = 0; i < ranks.Count; i++)
+            List<PodiumSlotEntry> podiumSlots = ResultsPodiumModel.BuildSlots(_runtime.LatestWorldProps.Rankings);
+            float panelW = Mathf.Clamp(virtualWidth * 0.64f, 500f, 700f);
+            float panelH = Mathf.Clamp(virtualHeight * 0.78f, 430f, 510f);
+            Rect panelRect = new Rect((virtualWidth - panelW) * 0.5f, (virtualHeight - panelH) * 0.46f, panelW, panelH);
+
+            GUI.color = new Color(0.09f, 0.12f, 0.16f, 0.96f);
+            GUI.DrawTexture(panelRect, _whiteTexture);
+            GUI.color = dimPrev;
+            GUI.Box(panelRect, string.Empty, _panelStyle);
+
+            GUI.Label(new Rect(panelRect.x + 16f, panelRect.y + 14f, panelRect.width - 32f, 34f), "KẾT QUẢ", _podiumTitleStyle);
+
+            float buttonsAreaH = 104f;
+            Rect podiumArea = new Rect(
+                panelRect.x + 24f,
+                panelRect.y + 56f,
+                panelRect.width - 48f,
+                panelRect.height - 56f - buttonsAreaH - 18f);
+            PodiumLayoutRects layout = ResultsPodiumModel.ComputeLayout(podiumArea, podiumSlots.Count);
+
+            if (layout.HasFirst && podiumSlots.Count >= 1)
             {
-                MatchRankingEntry r = ranks[i];
-                string bossTag = r.KilledBoss ? " [HẠ BOSS]" : string.Empty;
-                string survivorTag = r.IsSurvivor ? " [NGƯỜI SỐNG SÓT]" : (r.Rank == 1 ? " [PHÂN HẠNG TICK CUỐI]" : string.Empty);
-                string tieTag = r.IsSharedRank ? "=" : string.Empty;
-                string selfTag = r.PlayerId == _localPlayerId ? " (Bạn)" : string.Empty;
-                Color prev = GUI.color;
-                if (r.Rank == 1) GUI.color = new Color(1f, 0.88f, 0.30f, 1f);
-                else if (r.PlayerId == _localPlayerId) GUI.color = new Color(0.55f, 0.96f, 0.78f, 1f);
-                GUILayout.Label($"#{r.Rank}{tieTag} {r.DisplayName}{selfTag}{survivorTag}  |  Hạ: {r.Kills}  |  Cấp {r.Level}  |  ST: {Mathf.RoundToInt(r.TotalPlayerDamageDealt)}{bossTag}", _labelStyle);
-                GUI.color = prev;
+                DrawPodiumCard(layout.FirstRect, podiumSlots[0], isFirstPlace: true);
             }
 
-            GUILayout.FlexibleSpace();
+            if (layout.HasSecond && podiumSlots.Count >= 2)
+            {
+                DrawPodiumCard(layout.SecondRect, podiumSlots[1], isFirstPlace: false);
+            }
+
+            if (layout.HasThird && podiumSlots.Count >= 3)
+            {
+                DrawPodiumCard(layout.ThirdRect, podiumSlots[2], isFirstPlace: false);
+            }
+
+            Rect btnArea = new Rect(panelRect.x + 24f, panelRect.yMax - buttonsAreaH - 12f, panelRect.width - 48f, buttonsAreaH);
+            GUILayout.BeginArea(btnArea);
             Color prevBg = GUI.backgroundColor;
             if (_runtime.Role == LanRuntimeRole.Host)
             {
@@ -1394,20 +1419,20 @@ namespace Arena.Networking.Unity
             }
             else
             {
-                GUILayout.Label("Đang chờ chủ phòng mở lại phòng chờ...", _smallLabelStyle);
+                GUILayout.Label("Đang chờ chủ phòng mở lại phòng chờ...", _podiumRankStyle, GUILayout.Height(36f));
             }
 
-            GUILayout.Space(6f);
+            GUILayout.Space(8f);
             GUILayout.BeginHorizontal();
             GUI.backgroundColor = new Color(0.76f, 0.30f, 0.34f, 1f);
-            if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(36f)))
+            if (GUILayout.Button("RỜI PHÒNG", _buttonStyle, GUILayout.Height(38f)))
             {
                 GUI.backgroundColor = prevBg;
                 LeaveCurrentRoomToLanLobby();
             }
 
             GUI.backgroundColor = new Color(0.42f, 0.48f, 0.62f, 1f);
-            if (GUILayout.Button("← MENU CHÍNH", _buttonStyle, GUILayout.Height(36f)))
+            if (GUILayout.Button("← MENU CHÍNH", _buttonStyle, GUILayout.Height(38f)))
             {
                 GUI.backgroundColor = prevBg;
                 ReturnToMainMenu();
@@ -1418,6 +1443,188 @@ namespace Arena.Networking.Unity
             GUI.backgroundColor = prevBg;
             GUILayout.EndHorizontal();
             GUILayout.EndArea();
+        }
+
+        private void DrawPodiumCard(Rect rect, PodiumSlotEntry entry, bool isFirstPlace)
+        {
+            Color prev = GUI.color;
+            Color borderColor = isFirstPlace
+                ? new Color(0.98f, 0.80f, 0.22f, 0.96f)
+                : (entry.PositionIndex == 1
+                    ? new Color(0.76f, 0.82f, 0.90f, 0.92f)
+                    : new Color(0.82f, 0.56f, 0.34f, 0.92f));
+            Color fillColor = isFirstPlace
+                ? new Color(0.20f, 0.18f, 0.11f, 0.95f)
+                : new Color(0.14f, 0.17f, 0.22f, 0.94f);
+
+            DrawFramedRect(rect, fillColor, borderColor, isFirstPlace ? 3f : 2f);
+
+            float cursorY = rect.y + (isFirstPlace ? 10f : 12f);
+            if (entry.ShowGoldTrophy)
+            {
+                Texture2D trophy = PlaytestHudVisuals.GetOrCreateGoldTrophyTexture();
+                if (trophy != null)
+                {
+                    const float trophySize = 48f;
+                    GUI.color = Color.white;
+                    GUI.DrawTexture(
+                        new Rect(rect.x + (rect.width - trophySize) * 0.5f, cursorY, trophySize, trophySize),
+                        trophy,
+                        ScaleMode.ScaleToFit);
+                    cursorY += trophySize + 4f;
+                }
+            }
+
+            GUI.color = borderColor;
+            GUI.Label(
+                new Rect(rect.x + 10f, cursorY, rect.width - 20f, isFirstPlace ? 28f : 24f),
+                entry.RankLabel,
+                isFirstPlace ? _podiumFirstRankStyle : _podiumRankStyle);
+            cursorY += isFirstPlace ? 30f : 28f;
+
+            GUI.color = entry.PlayerId == _localPlayerId
+                ? new Color(0.62f, 0.98f, 0.82f, 1f)
+                : Color.white;
+            GUI.Label(
+                new Rect(rect.x + 10f, cursorY, rect.width - 20f, isFirstPlace ? 34f : 30f),
+                entry.DisplayName,
+                isFirstPlace ? _podiumFirstNameStyle : _podiumNameStyle);
+            GUI.color = prev;
+        }
+
+        private void DrawCenterHudNotice(float virtualWidth, float virtualHeight)
+        {
+            CenterNoticeDisplay notice = CenterHudNoticeResolver.Resolve(
+                _runtime.IsReconnecting,
+                _runtime.LastStatusMessage,
+                _runtime.LastErrorCode,
+                _upgradeNotice);
+            if (!notice.IsVisible)
+            {
+                return;
+            }
+
+            Rect rect = CenterHudNoticeResolver.ComputeCenterNoticeRect(virtualWidth, virtualHeight);
+            Color prev = GUI.color;
+            if (notice.Kind == CenterNoticeKind.UpgradeNotice)
+            {
+                // Dark-gray text only in screen center (no background or frame).
+                GUI.color = new Color(0.16f, 0.17f, 0.19f, notice.Alpha);
+                GUI.Label(rect, notice.Text, _centerNoticeStyle);
+            }
+            else
+            {
+                Color bg = new Color(0.14f, 0.12f, 0.13f, 0.94f * notice.Alpha);
+                Color border = new Color(0.95f, 0.42f, 0.36f, 0.94f * notice.Alpha);
+                DrawFramedRect(rect, bg, border, 2f);
+                GUI.color = new Color(1.0f, 0.92f, 0.88f, notice.Alpha);
+                GUI.Label(rect, notice.Text, _centerNoticeStyle);
+            }
+
+            GUI.color = prev;
+        }
+
+        private void DrawCountdownOverlay(float virtualWidth, float virtualHeight)
+        {
+            Texture2D digitTex = PlaytestHudVisuals.GetOrCreateCountdownDigitTexture(_countdownOverlay.CurrentStep);
+            if (digitTex == null)
+            {
+                return;
+            }
+
+            Color prev = GUI.color;
+            GUI.color = new Color(0f, 0f, 0f, CountdownOverlayModel.BackdropAlpha);
+            GUI.DrawTexture(new Rect(0f, 0f, virtualWidth, virtualHeight), _whiteTexture);
+
+            float scale = _countdownOverlay.CurrentScale;
+            if (scale > 0.001f)
+            {
+                float w = 220f * scale;
+                float h = 275f * scale;
+                Rect digitRect = new Rect((virtualWidth - w) * 0.5f, (virtualHeight - h) * 0.5f, w, h);
+                GUI.color = Color.white;
+                GUI.DrawTexture(digitRect, digitTex, ScaleMode.ScaleToFit);
+            }
+
+            GUI.color = prev;
+        }
+
+        private void DrawFramedRect(Rect rect, Color fillColor, Color borderColor, float borderThickness)
+        {
+            Color prev = GUI.color;
+            GUI.color = borderColor;
+            GUI.DrawTexture(rect, _whiteTexture);
+            GUI.color = fillColor;
+            GUI.DrawTexture(
+                new Rect(
+                    rect.x + borderThickness,
+                    rect.y + borderThickness,
+                    Mathf.Max(0f, rect.width - (borderThickness * 2f)),
+                    Mathf.Max(0f, rect.height - (borderThickness * 2f))),
+                _whiteTexture);
+            GUI.color = prev;
+        }
+
+        private void UpdateHudOverlays(float dt)
+        {
+            _upgradeNotice.Step(dt);
+
+            if (_runtime == null || _runtime.Role == LanRuntimeRole.None || !_runtime.HasSnapshot)
+            {
+                _countdownOverlay.Reset();
+                _upgradeNotice.Clear();
+                _prevHudRoomState = RoomState.Offline;
+                return;
+            }
+
+            RoomSnapshotMessage snap = _runtime.LatestSnapshot;
+            if (snap.State != _prevHudRoomState)
+            {
+                _prevHudRoomState = snap.State;
+                _upgradeNotice.Clear();
+            }
+
+            if (_runtime.HasActiveLocalCardOffer)
+            {
+                _upgradeNotice.Clear();
+            }
+
+            float hostRemaining = _runtime.Role == LanRuntimeRole.Host && _runtime.HostSession != null
+                ? _runtime.HostSession.CountdownRemainingSeconds
+                : snap.CountdownRemainingSeconds;
+            if (_countdownOverlay.SyncFromHost(snap.State, hostRemaining, dt))
+            {
+                AudioManager.Play(SfxGroup.UiClick, 0.85f);
+            }
+        }
+
+        private void TriggerLocalCardOfferRequest()
+        {
+            if (_runtime == null || !_runtime.HasSnapshot || _runtime.HasActiveLocalCardOffer)
+            {
+                return;
+            }
+
+            RoomState state = _runtime.LatestSnapshot.State;
+            if (state != RoomState.Playing && state != RoomState.FinalDuel)
+            {
+                return;
+            }
+
+            if (!TryFindLocalSlot(out SyncedSlotState localSlot) || localSlot.LifeState == (byte)LifeState.Ghost)
+            {
+                return;
+            }
+
+            if (localSlot.PendingUpgradeCount <= 0)
+            {
+                _upgradeNotice.Show(UpgradeNoticeState.NoExpMessage, UpgradeNoticeState.DefaultDurationSeconds);
+                Debug.Log($"[{CenterHudNoticeResolver.NoPendingUpgradeErrorCode}] No pending upgrade offer available.");
+                return;
+            }
+
+            _upgradeNotice.Clear();
+            _runtime.RequestLocalCardOffer();
         }
 
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -1922,7 +2129,7 @@ namespace Arena.Networking.Unity
                 if (keyboard.spaceKey.wasPressedThisFrame) aimTap = true;
                 if (keyboard.qKey.wasPressedThisFrame) _runtime.TriggerLocalK1();
                 if (keyboard.eKey.wasPressedThisFrame) ToggleLocalK2AimMode();
-                if (keyboard.tabKey.wasPressedThisFrame) _runtime.RequestLocalCardOffer();
+                if (keyboard.tabKey.wasPressedThisFrame) TriggerLocalCardOfferRequest();
                 if (_runtime.HasActiveLocalCardOffer)
                 {
                     if (keyboard.digit1Key.wasPressedThisFrame) _runtime.SelectLocalCard(_runtime.ActiveLocalCardOffer.OfferId, 0);
@@ -3510,6 +3717,21 @@ namespace Arena.Networking.Unity
             _joystickPadStyle = new GUIStyle(GUI.skin.box) { fontSize = 15, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 1f, 1f, 0.85f) } };
             _joystickKnobStyle = new GUIStyle(GUI.skin.button);
             _worldTagStyle = new GUIStyle(GUI.skin.label) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+            _centerNoticeStyle = new GUIStyle(GUI.skin.label)
+            {
+                fontSize = 18,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = false,
+                clipping = TextClipping.Overflow,
+                padding = new RectOffset(14, 14, 6, 6),
+                normal = { textColor = Color.white }
+            };
+            _podiumTitleStyle = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.98f, 0.96f, 0.90f) } };
+            _podiumFirstRankStyle = new GUIStyle(GUI.skin.label) { fontSize = 19, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+            _podiumFirstNameStyle = new GUIStyle(GUI.skin.label) { fontSize = 22, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = false, clipping = TextClipping.Clip, normal = { textColor = Color.white } };
+            _podiumRankStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
+            _podiumNameStyle = new GUIStyle(GUI.skin.label) { fontSize = 19, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter, wordWrap = false, clipping = TextClipping.Clip, normal = { textColor = Color.white } };
             _stylesInitialized = true;
         }
 
