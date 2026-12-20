@@ -38,10 +38,17 @@ try {
     Set-Content -LiteralPath (Join-Path $buildV2 'ArenaPcTest_Data\ver.txt') -Value 'V2' -Encoding ASCII
 
     # Case 1: -SimulateSwapFailureForTest outside fixture refused BEFORE any write.
+    # Run against an isolated copy of Sync-CurrentPcTest.ps1 inside a fake temp repo so even a guard regression cannot touch the real repo.
+    $fakeRepo = Join-Path $fixtureRoot 'FakeRepo'
+    $fakeTools = Join-Path $fakeRepo 'Tools'
+    New-Item -ItemType Directory -Path $fakeTools -Force | Out-Null
+    $fakeScript = Join-Path $fakeTools 'Sync-CurrentPcTest.ps1'
+    Copy-Item -LiteralPath $scriptPath -Destination $fakeScript -Force
     $c1Ok = $false; $c1Msg = ''
-    try { & $scriptPath -SourceDir $buildV1 -SimulateSwapFailureForTest | Out-Null }
+    try { & $fakeScript -SourceDir $buildV1 -SimulateSwapFailureForTest | Out-Null }
     catch { $c1Msg = $_.Exception.Message; $c1Ok = ($c1Msg -match 'outside an isolated -TestFixtureRoot') }
-    Record-Case 'Case01_SimulateSwapOutsideFixtureRefused' $c1Ok $c1Msg
+    $noUnintendedWrite = -not (Test-Path -LiteralPath (Join-Path $fakeRepo 'Builds'))
+    Record-Case 'Case01_SimulateSwapOutsideFixtureRefused' ($c1Ok -and $noUnintendedWrite) "noUnintendedWrite=$noUnintendedWrite; msg=$c1Msg"
 
     # Case 2: Missing sentinel refused.
     $c2Ok = $false; $c2Msg = ''
@@ -68,9 +75,11 @@ try {
     Set-Content -LiteralPath (Join-Path $foreignBackup 'keep.txt') -Value 'KEEP' -Encoding ASCII
     $c4Out = & $scriptPath -SourceDir $buildV2 -CommitHash 'testv2' -TestFixtureRoot $fixtureRoot
     $ver2 = (Get-Content -LiteralPath (Join-Path $dst 'ArenaPcTest_Data\ver.txt') -Raw).Trim()
-    $foreignKept = Test-Path -LiteralPath (Join-Path $foreignBackup 'keep.txt')
+    $foreignKeepPath = Join-Path $foreignBackup 'keep.txt'
+    $foreignKept = (Test-Path -LiteralPath $foreignKeepPath) -and ((Get-Content -LiteralPath $foreignKeepPath -Raw).Trim() -eq 'KEEP')
+    $leftoverRunBackupC4 = @(Get-ChildItem -LiteralPath $dstParent -Force | Where-Object { $_.Name -like 'CurrentTest.backup.*' })
     $v2Intact = Test-Path -LiteralPath (Join-Path $buildV2 'ArenaPcTest.exe')
-    Record-Case 'Case04_UpdateV2_PreservesForeignBackup' (($ver2 -eq 'V2') -and $foreignKept -and $v2Intact) "$c4Out; foreignBackupKept=$foreignKept"
+    Record-Case 'Case04_UpdateV2_PreservesForeignBackup' (($ver2 -eq 'V2') -and $foreignKept -and ($leftoverRunBackupC4.Count -eq 0) -and $v2Intact) "$c4Out; foreignBackupKept=$foreignKept; leftoverRunBackup=$($leftoverRunBackupC4.Count)"
 
     # Case 5: Mid-copy failure (locked file in source) cleans up ONLY that run's partial staging;
     # target (V2), source (V1), and foreign backup remain intact; lock is released.
@@ -100,7 +109,9 @@ try {
     $verAfterRb = (Get-Content -LiteralPath (Join-Path $dst 'ArenaPcTest_Data\ver.txt') -Raw).Trim()
     $v1AfterRb = Test-Path -LiteralPath (Join-Path $buildV1 'ArenaPcTest.exe')
     $lockGoneAfterRb = -not (Test-Path -LiteralPath "$dst.sync.lock")
-    Record-Case 'Case06_SwapFailure_RollbackCleanly' ($c6Ok -and ($verAfterRb -eq 'V2') -and $v1AfterRb -and $lockGoneAfterRb) "target=$verAfterRb; v1Intact=$v1AfterRb; lockGone=$lockGoneAfterRb"
+    $leftoverRunBackupRb = @(Get-ChildItem -LiteralPath $dstParent -Force | Where-Object { $_.Name -like 'CurrentTest.backup.*' })
+    $foreignAfterRb = (Test-Path -LiteralPath $foreignKeepPath) -and ((Get-Content -LiteralPath $foreignKeepPath -Raw).Trim() -eq 'KEEP')
+    Record-Case 'Case06_SwapFailure_RollbackCleanly' ($c6Ok -and ($verAfterRb -eq 'V2') -and $v1AfterRb -and $lockGoneAfterRb -and ($leftoverRunBackupRb.Count -eq 0) -and $foreignAfterRb) "target=$verAfterRb; v1Intact=$v1AfterRb; lockGone=$lockGoneAfterRb; leftoverRunBackup=$($leftoverRunBackupRb.Count); foreignKept=$foreignAfterRb"
 
     # Case 7: Concurrency lock blocks second sync + source/target intact.
     $lockPath = "$dst.sync.lock"
@@ -151,6 +162,14 @@ try {
 }
 finally {
     if (Test-Path -LiteralPath $fixtureRoot) {
-        Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction SilentlyContinue
+        try {
+            Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop
+        }
+        catch {
+            throw "Fixture cleanup failed for '$fixtureRoot': $($_.Exception.Message)"
+        }
+        if (Test-Path -LiteralPath $fixtureRoot) {
+            throw "Fixture cleanup failed: '$fixtureRoot' still exists."
+        }
     }
 }
