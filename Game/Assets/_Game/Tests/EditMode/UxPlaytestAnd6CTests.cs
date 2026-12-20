@@ -1459,6 +1459,89 @@ namespace Arena.Tests.EditMode
             Assert.IsFalse(_logger.Entries.Any(e => e.Message.Contains(savedToken)), "Reconnect token must NEVER be logged.");
         }
 
+        [Serializable]
+        private sealed class SlotJsonDto
+        {
+            public int slotIndex;
+            public string connectionState;
+            public float graceRemainingSec;
+        }
+
+        [Serializable]
+        private sealed class SlotsWrapperJsonDto
+        {
+            public SlotJsonDto[] slots;
+        }
+
+        [Test]
+        public void HostStateJson_SerializeHostSlotsJson_InvariantFormattingUnderViVnAndEnUs_ValidJsonAndNoToken()
+        {
+            const string version = "0.1.0";
+            var hostId = PlayerId.NewId();
+            var c1Id = PlayerId.NewId();
+            var c2Id = PlayerId.NewId();
+            var session = RoomSession.CreateHostRoom(hostId, "Host", "JsonRoom", 3, string.Empty, version, _config, _clock);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(c1Id, "Client1", version, string.Empty)).Approved);
+            Assert.IsTrue(session.EvaluateJoin(new JoinRequest(c2Id, "Client2", version, string.Empty)).Approved);
+            string secretToken = session.FindSlot(c1Id).ReconnectToken;
+            Assert.IsFalse(string.IsNullOrEmpty(secretToken));
+
+            Assert.IsTrue(session.SetReady(c1Id, true).Success);
+            Assert.IsTrue(session.SetReady(c2Id, true).Success);
+            Assert.IsTrue(session.TryStartMatch(hostId).Success);
+            for (int i = 0; i < 35; i++) { _clock.Advance(0.1f); session.Tick(0.1f); }
+            session.ReportLoadingCompleted(hostId);
+            session.ReportLoadingCompleted(c1Id);
+            session.ReportLoadingCompleted(c2Id);
+            _clock.Advance(0.05f);
+            session.Tick(0.05f);
+            Assert.AreEqual(RoomState.Playing, session.State);
+
+            // Disconnect Client2 and let it expire past 30s -> Disconnected.
+            session.HandleClientDisconnected(c2Id);
+            _clock.AdvanceFastForward(30.5, 0.1f);
+            session.Tick(0.1f);
+
+            // Disconnect Client1 and advance by 17.65s -> ReconnectingBot with ~12.35s grace remaining.
+            session.HandleClientDisconnected(c1Id);
+            _clock.AdvanceFastForward(17.65, 0.05f);
+            session.Tick(0.05f);
+
+            var originalCulture = System.Threading.Thread.CurrentThread.CurrentCulture;
+            try
+            {
+                foreach (string cultureName in new[] { "vi-VN", "en-US" })
+                {
+                    System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo(cultureName);
+                    string rawArray = TestArenaController.SerializeHostSlotsJson(session.Slots, _clock.ElapsedSeconds);
+
+                    Assert.IsFalse(rawArray.Contains("F2"), $"{cultureName}: must never emit literal 'F2'. Raw: {rawArray}");
+                    Assert.IsFalse(rawArray.Contains(secretToken), $"{cultureName}: must never expose reconnect token.");
+
+                    var parsed = JsonUtility.FromJson<SlotsWrapperJsonDto>($"{{\"slots\":{rawArray}}}");
+                    Assert.IsNotNull(parsed);
+                    Assert.IsNotNull(parsed.slots);
+                    Assert.AreEqual(3, parsed.slots.Length);
+
+                    Assert.AreEqual(0, parsed.slots[0].slotIndex);
+                    Assert.AreEqual("Connected", parsed.slots[0].connectionState);
+                    Assert.AreEqual(0f, parsed.slots[0].graceRemainingSec, 0.001f);
+
+                    Assert.AreEqual(1, parsed.slots[1].slotIndex);
+                    Assert.AreEqual("ReconnectingBot", parsed.slots[1].connectionState);
+                    Assert.AreEqual(12.35f, parsed.slots[1].graceRemainingSec, 0.15f);
+
+                    Assert.AreEqual(2, parsed.slots[2].slotIndex);
+                    Assert.AreEqual("Disconnected", parsed.slots[2].connectionState);
+                    Assert.AreEqual(0f, parsed.slots[2].graceRemainingSec, 0.001f);
+                }
+            }
+            finally
+            {
+                System.Threading.Thread.CurrentThread.CurrentCulture = originalCulture;
+            }
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

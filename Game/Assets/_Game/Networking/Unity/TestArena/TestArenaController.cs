@@ -3349,31 +3349,16 @@ namespace Arena.Networking.Unity
                     charId = localSlot.CharacterId;
                 }
 
-                var slotsSb = new System.Text.StringBuilder("[");
-                if (_runtime.Role == LanRuntimeRole.Host && _runtime.HostSession != null)
-                {
-                    double nowSec = _runtime.ClockElapsedSeconds;
-                    for (int i = 0; i < _runtime.HostSession.Slots.Count; i++)
-                    {
-                        PlayerSlot ps = _runtime.HostSession.Slots[i];
-                        double graceRem = ps.ReconnectDeadlineSeconds > nowSec ? ps.ReconnectDeadlineSeconds - nowSec : 0.0;
-                        if (i > 0) slotsSb.Append(',');
-                        slotsSb.AppendFormat(
-                            CultureInfo.InvariantCulture,
-                            "{{\"slotIndex\":{0},\"connectionState\":\"{1}\",\"graceRemainingSec\":{2:F2}}}",
-                            ps.SlotIndex,
-                            ps.ConnectionState,
-                            graceRem);
-                    }
-                }
-                slotsSb.Append(']');
+                string slotsJson = (_runtime.Role == LanRuntimeRole.Host && _runtime.HostSession != null)
+                    ? SerializeHostSlotsJson(_runtime.HostSession.Slots, _runtime.ClockElapsedSeconds)
+                    : "[]";
 
                 string statusSafe = (_runtime.LastStatusMessage ?? string.Empty).Replace("\"", string.Empty);
                 string errSafe = (_runtime.LastErrorCode ?? string.Empty).Replace("\"", string.Empty);
 
                 string json = string.Format(
                     CultureInfo.InvariantCulture,
-                    "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"isReconnecting\":{4},\"statusMessage\":\"{5}\",\"errorCode\":\"{6}\",\"roomState\":\"{7}\",\"slotIndex\":{8},\"slotCount\":{9},\"maxPlayers\":{10},\"characterId\":\"{11}\",\"level\":{12},\"k2SkillCount\":{13},\"hp\":{14:F2},\"maxHp\":{15:F2},\"posX\":{16:F2},\"posZ\":{17:F2},\"kills\":{18},\"dmgDealt\":{19:F2},\"fps\":{20},\"pingMs\":{21},\"slots\":{22}}}",
+                    "{{\"role\":\"{0}\",\"playerId\":\"{1}\",\"displayName\":\"{2}\",\"connected\":{3},\"isReconnecting\":{4},\"statusMessage\":\"{5}\",\"errorCode\":\"{6}\",\"roomState\":\"{7}\",\"slotIndex\":{8},\"slotCount\":{9},\"maxPlayers\":{10},\"characterId\":\"{11}\",\"level\":{12},\"k2SkillCount\":{13},\"hp\":{14},\"maxHp\":{15},\"posX\":{16},\"posZ\":{17},\"kills\":{18},\"dmgDealt\":{19},\"fps\":{20},\"pingMs\":{21},\"slots\":{22}}}",
                     _runtime.Role,
                     _localPlayerId,
                     _displayName.Replace("\"", string.Empty),
@@ -3388,21 +3373,45 @@ namespace Arena.Networking.Unity
                     charId,
                     level,
                     k2Count,
-                    hp,
-                    maxHp,
-                    px,
-                    pz,
+                    hp.ToString("F2", CultureInfo.InvariantCulture),
+                    maxHp.ToString("F2", CultureInfo.InvariantCulture),
+                    px.ToString("F2", CultureInfo.InvariantCulture),
+                    pz.ToString("F2", CultureInfo.InvariantCulture),
                     kills,
-                    dmg,
+                    dmg.ToString("F2", CultureInfo.InvariantCulture),
                     _frameTimeTracker.CurrentFps,
                     _runtime.PingMs,
-                    slotsSb.ToString()
+                    slotsJson
                 );
                 File.WriteAllText(path, json);
             }
             catch (Exception)
             {
             }
+        }
+
+        public static string SerializeHostSlotsJson(IReadOnlyList<PlayerSlot> slots, double nowSec)
+        {
+            var sb = new System.Text.StringBuilder("[");
+            if (slots != null)
+            {
+                for (int i = 0; i < slots.Count; i++)
+                {
+                    PlayerSlot ps = slots[i];
+                    if (ps == null) continue;
+                    double graceRem = ps.ReconnectDeadlineSeconds > nowSec ? ps.ReconnectDeadlineSeconds - nowSec : 0.0;
+                    if (sb.Length > 1) sb.Append(',');
+                    sb.Append("{\"slotIndex\":");
+                    sb.Append(ps.SlotIndex.ToString(CultureInfo.InvariantCulture));
+                    sb.Append(",\"connectionState\":\"");
+                    sb.Append(ps.ConnectionState);
+                    sb.Append("\",\"graceRemainingSec\":");
+                    sb.Append(graceRem.ToString("F2", CultureInfo.InvariantCulture));
+                    sb.Append('}');
+                }
+            }
+            sb.Append(']');
+            return sb.ToString();
         }
     }
 }
