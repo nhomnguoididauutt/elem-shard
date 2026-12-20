@@ -82,7 +82,7 @@ namespace Arena.Presentation
         }
     }
 
-    public sealed class FireVfxPool
+    public sealed class FireVfxPool : IDisposable
     {
         private sealed class FireTrailInstance
         {
@@ -120,7 +120,8 @@ namespace Arena.Presentation
 
         private readonly Transform _parent;
         private readonly Material _sharedMat;
-        private readonly Material _transparentMat;
+        private Material _transparentMat;
+        private bool _ownsTransparentMat;
         private readonly Action<Renderer, Color> _applyColor;
         private readonly List<FireTrailInstance> _activeTrails = new List<FireTrailInstance>(16);
         private readonly Stack<FireTrailInstance> _freeTrails = new Stack<FireTrailInstance>(16);
@@ -138,20 +139,34 @@ namespace Arena.Presentation
         {
             _parent = parent;
             _sharedMat = sharedMat;
-            _transparentMat = CreateTransparentFireMaterial(sharedMat);
+            _transparentMat = CreateTransparentFireMaterial(sharedMat, out _ownsTransparentMat);
             _applyColor = applyColor;
         }
 
-        private static Material CreateTransparentFireMaterial(Material fallback)
+        private static Material CreateTransparentFireMaterial(Material fallback, out bool ownsMaterial)
         {
             Shader s = Shader.Find("Sprites/Default");
             if (s != null)
             {
+                ownsMaterial = true;
                 var mat = new Material(s) { name = "FireVfxTransparentMat" };
                 mat.color = Color.white;
                 return mat;
             }
+            ownsMaterial = false;
             return fallback;
+        }
+
+        public void Dispose()
+        {
+            ClearAll();
+            if (_ownsTransparentMat && _transparentMat != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(_transparentMat);
+                else UnityEngine.Object.DestroyImmediate(_transparentMat);
+                _transparentMat = null;
+                _ownsTransparentMat = false;
+            }
         }
 
         public void SpawnFireTrail(Vector3 center, float radius, float duration, int qualityLevel, uint seedId)
@@ -495,7 +510,11 @@ namespace Arena.Presentation
             go.transform.SetParent(parent, false);
             go.transform.localRotation = localRot;
             Collider col = go.GetComponent<Collider>();
-            if (col != null) UnityEngine.Object.DestroyImmediate(col);
+            if (col != null)
+            {
+                if (Application.isPlaying) UnityEngine.Object.Destroy(col);
+                else UnityEngine.Object.DestroyImmediate(col);
+            }
             Renderer r = go.GetComponent<Renderer>();
             if (r != null)
             {

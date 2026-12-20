@@ -464,6 +464,26 @@ namespace Arena.Presentation
             return ghost;
         }
 
+        public static readonly Vector3 DirectionalProjectileHeadPosition = new Vector3(0f, 0f, 0.25f);
+        public static readonly Vector3 DirectionalProjectileHeadScale = new Vector3(0.65f, 0.65f, 0.85f);
+        public static readonly Vector3 DirectionalProjectileTailPosition = new Vector3(0f, 0f, -0.35f);
+        public static readonly Vector3 DirectionalProjectileTailScale = new Vector3(0.32f, 0.28f, 1.05f);
+
+        public static void ResetDirectionalProjectileRig(Transform headTf, Transform tailTf)
+        {
+            if (headTf != null)
+            {
+                headTf.localPosition = DirectionalProjectileHeadPosition;
+                headTf.localScale = DirectionalProjectileHeadScale;
+            }
+
+            if (tailTf != null)
+            {
+                tailTf.localPosition = DirectionalProjectileTailPosition;
+                tailTf.localScale = DirectionalProjectileTailScale;
+            }
+        }
+
         public static GameObject CreateDirectionalProjectileRig(string name, Transform parent, Material mat, System.Action<Renderer, Color> applyColor)
         {
             // UX-016: Bright leading core head (+Z) + tapered trailing tail (-Z) for unmistakable flight direction.
@@ -471,15 +491,12 @@ namespace Arena.Presentation
             root.transform.SetParent(parent, false);
 
             GameObject head = CreateNoCollider(PrimitiveType.Sphere, "ProjHead", root.transform, mat);
-            head.transform.localPosition = new Vector3(0f, 0f, 0.25f);
-            head.transform.localScale = new Vector3(0.65f, 0.65f, 0.85f);
             applyColor?.Invoke(head.GetComponent<Renderer>(), Color.white);
 
             GameObject tail = CreateNoCollider(PrimitiveType.Cube, "ProjTail", root.transform, mat);
-            tail.transform.localPosition = new Vector3(0f, 0f, -0.35f);
-            tail.transform.localScale = new Vector3(0.32f, 0.28f, 1.05f);
             applyColor?.Invoke(tail.GetComponent<Renderer>(), Color.white);
 
+            ResetDirectionalProjectileRig(head.transform, tail.transform);
             return root;
         }
 

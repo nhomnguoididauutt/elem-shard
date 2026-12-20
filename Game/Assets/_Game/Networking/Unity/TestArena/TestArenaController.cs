@@ -425,6 +425,8 @@ namespace Arena.Networking.Unity
         {
             _flightBatch?.Dispose();
             _flightBatch = null;
+            _fireVfxPool?.Dispose();
+            _fireVfxPool = null;
             UnregisterActiveInstance();
             if (_runtime != null)
             {
@@ -2783,10 +2785,8 @@ namespace Arena.Networking.Unity
             }
             else if (headTf != null && tailTf != null)
             {
-                // Reset local transforms in case this pooled projectile was previously used as a Fireball.
-                headTf.localScale = Vector3.one;
-                tailTf.localPosition = new Vector3(0f, 0f, -0.45f);
-                tailTf.localScale = Vector3.one;
+                // Restore original directional projectile rig transforms when reused after Fireball.
+                LowPolyVisualFactory.ResetDirectionalProjectileRig(headTf, tailTf);
                 // UX-016: Bright white-tinted leading core + saturated element tail for clear flight direction.
                 SetRendererColor(headTf.GetComponent<Renderer>(), Color.Lerp(color, Color.white, 0.45f));
                 SetRendererColor(tailTf.GetComponent<Renderer>(), new Color(color.r, color.g, color.b, 0.72f));
@@ -3221,6 +3221,7 @@ namespace Arena.Networking.Unity
 
             _reusableSlashVfx.Clear();
             _vfxRingPool?.Clear();
+            _fireVfxPool?.ClearAll();
         }
 
         private void DrawLabeledField(string label, ref string value, float labelWidth)

@@ -113,9 +113,51 @@ namespace Arena.Tests.EditMode
                     FireVfxPool.ApplyFireballVisual(projGo, i, 0.5f, 0.38f, qualityLevel: 2, null);
                     Assert.Less(tail.transform.localPosition.z, 0f, "Fireball tail must trail opposite flight direction (-Z).");
                 }
+
+                pool.Dispose();
             }
             finally
             {
+                UnityEngine.Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void DirectionalProjectileRig_ReusedAfterFireball_RestoresExactOriginalHeadAndTailTransforms()
+        {
+            var root = new GameObject("RigReuseTestRoot");
+            Material sharedFallback = new Material(Shader.Find("Sprites/Default"));
+            try
+            {
+                GameObject rig = LowPolyVisualFactory.CreateDirectionalProjectileRig("DirProj", root.transform, sharedFallback, null);
+                Transform head = rig.transform.Find("ProjHead");
+                Transform tail = rig.transform.Find("ProjTail");
+                Assert.IsNotNull(head);
+                Assert.IsNotNull(tail);
+
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileHeadPosition, head.localPosition);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileHeadScale, head.localScale);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileTailPosition, tail.localPosition);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileTailScale, tail.localScale);
+
+                // Mutate via Fireball visual, then restore for normal projectile reuse.
+                FireVfxPool.ApplyFireballVisual(rig, 7u, 0.42f, 0.38f, qualityLevel: 2, null);
+                Assert.AreNotEqual(LowPolyVisualFactory.DirectionalProjectileTailScale, tail.localScale);
+
+                LowPolyVisualFactory.ResetDirectionalProjectileRig(head, tail);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileHeadPosition, head.localPosition);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileHeadScale, head.localScale);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileTailPosition, tail.localPosition);
+                Assert.AreEqual(LowPolyVisualFactory.DirectionalProjectileTailScale, tail.localScale);
+
+                // Dispose must not destroy caller-owned shared fallback material.
+                var pool = new FireVfxPool(root.transform, sharedFallback, null);
+                pool.Dispose();
+                Assert.IsTrue(sharedFallback != null, "FireVfxPool.Dispose must never destroy shared fallback material.");
+            }
+            finally
+            {
+                if (sharedFallback != null) UnityEngine.Object.DestroyImmediate(sharedFallback);
                 UnityEngine.Object.DestroyImmediate(root);
             }
         }
