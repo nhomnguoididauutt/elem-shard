@@ -15,8 +15,10 @@ namespace Arena.Presentation
         private bool _enteredThisFrame;
         private bool _mouseWasHeldOnEnter;
         private bool _hasValidTouchDrag;
+        private bool _consumeMouseUntilRelease;
 
         public bool IsAiming { get; private set; }
+        public bool ShouldSuppressBasicAttack => IsAiming || _consumeMouseUntilRelease;
         public float AimDirX { get; private set; } = 0f;
         public float AimDirZ { get; private set; } = 1f;
         public float TargetDistanceRatio { get; private set; } = 1f;
@@ -58,6 +60,14 @@ namespace Arena.Presentation
             if (IsAiming && !canAim)
             {
                 Cancel();
+            }
+        }
+
+        public void UpdateReleaseState(bool isMouseLeftHeld)
+        {
+            if (!isMouseLeftHeld)
+            {
+                _consumeMouseUntilRelease = false;
             }
         }
 
@@ -126,6 +136,7 @@ namespace Arena.Presentation
                 if (mouseLeftPressedThisFrame && !_enteredThisFrame && !_mouseWasHeldOnEnter)
                 {
                     Cancel();
+                    _consumeMouseUntilRelease = true;
                     return true;
                 }
             }

@@ -1813,14 +1813,16 @@ namespace Arena.Networking.Unity
                 }
             }
 
+            bool leftHeldNow = !Application.isMobilePlatform && mouse != null && mouse.leftButton.isPressed;
+            _k2AimController.UpdateReleaseState(leftHeldNow);
+
             if (_k2AimController.IsAiming)
             {
                 bool rightClick = mouse != null && mouse.rightButton.wasPressedThisFrame;
-                bool leftHeld = mouse != null && mouse.leftButton.isPressed;
                 bool leftPressed = mouse != null && mouse.leftButton.wasPressedThisFrame;
                 bool shouldCast = _k2AimController.UpdateFrame(
                     rightClickPressed: rightClick,
-                    isMouseLeftHeld: leftHeld,
+                    isMouseLeftHeld: leftHeldNow,
                     mouseLeftPressedThisFrame: leftPressed,
                     pointerOverUi: pointerOverUi,
                     hasMouseArenaVector: hasMouseArenaVector,
@@ -1845,9 +1847,9 @@ namespace Arena.Networking.Unity
             _k2UiButtonClickedThisFrame = false;
             UpdateK2AimPreviewVisual(canAimK2, previewSpec);
 
-            if (K2AimPreviewModel.ShouldSuppressBasicAttack(_k2AimController.IsAiming))
+            if (K2AimPreviewModel.ShouldSuppressBasicAttack(_k2AimController.ShouldSuppressBasicAttack))
             {
-                // UX-004: Zero out basic-attack aim vector & tap so Host never interprets K2 preview direction as basic attack intent.
+                // UX-004: Zero out basic-attack aim vector & tap while aiming K2 AND while consuming the confirm left-click until mouse release.
                 aimTap = false;
                 _pendingAimTap = false;
                 aim = Vector2.zero;

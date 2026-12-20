@@ -1335,6 +1335,61 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(hpAt30, enemy.CurrentHp, 0.001f, "Host DarkZone must stop dealing damage after 3.0s.");
         }
 
+        [Test]
+        public void Ux004ConfirmClick_ConsumesMouseGestureUntilRelease_ZeroMeleeLeakOnEnemyInRange()
+        {
+            var hostId = PlayerId.NewId();
+            var clientId = PlayerId.NewId();
+            var hostSlot = new PlayerSlot(hostId, "Host", 0, isHost: true, isBot: false, "NV01");
+            CombatantState host = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Lobby);
+            CombatantState client = _combat.AddOrUpdateCombatant(clientId, 1, "Client", "NV04", RoomState.Lobby);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+            host.SetPosition(0f, 0f);
+            // Place Client within NV01 melee range (+1.5m X), while K2 DarkZone is aimed far to -X (-6.0m X, outside DarkZone radius 2.5m).
+            client.SetPosition(1.5f, 0f);
+            float clientStartHp = client.CurrentHp;
+
+            CardDefinition darkZone = CardCatalog.GetById("K2_DARK_ZONE");
+            _combat.K2Manager.AddSkill(host.K2Chain, darkZone);
+
+            var ctrl = new K2AimInputController();
+            Assert.IsTrue(ctrl.TryToggleAim(canAim: true, currentAimX: -1f, currentAimZ: 0f, isMouseLeftHeld: false));
+            // Advance 1 frame after entering aim so _enteredThisFrame clears.
+            Assert.IsFalse(ctrl.UpdateFrame(false, false, false, false, true, -6f, 0f, 6f, false, false, 0f, 0f, 0f));
+
+            // Frame of left-click confirm: casts K2 to -X, AND consumes mouse gesture so basic attack stays suppressed.
+            bool cast = ctrl.UpdateFrame(false, isMouseLeftHeld: true, mouseLeftPressedThisFrame: true, false, true, -6f, 0f, 6f, false, false, 0f, 0f, 0f);
+            Assert.IsTrue(cast);
+            Assert.IsFalse(ctrl.IsAiming);
+            Assert.IsTrue(ctrl.ShouldSuppressBasicAttack, "Confirm click frame must stay suppressed until mouse release.");
+
+            K2CastResult k2Res = _combat.TriggerK2(hostSlot, hostId, 1u, ctrl.AimDirX, ctrl.AimDirZ, RoomState.Playing, ctrl.TargetDistanceRatio);
+            Assert.IsTrue(k2Res.Accepted);
+
+            // Hold mouse button across 5 more frames: still suppressed, zero MeleeSlash events, zero damage to Client outside DarkZone.
+            var events = new List<CombatVisualEvent>();
+            for (int f = 0; f < 6; f++)
+            {
+                ctrl.UpdateReleaseState(isMouseLeftHeld: true);
+                Assert.IsTrue(ctrl.ShouldSuppressBasicAttack);
+                CombatCommandResult cmd = _combat.ApplyCommand(hostId, 0f, 0f, 0f, 0f, aimTap: false, RoomState.Playing, pressK1: false);
+                Assert.IsFalse(cmd.TriggeredAttack);
+                _combat.Step(0.05f);
+            }
+
+            _combat.DrainVisualEvents(events);
+            Assert.IsFalse(events.Any(e => e.Kind == CombatVisualEventKind.MeleeSlash), "Confirm left-click must NOT leak a MeleeSlash event.");
+            Assert.IsTrue(events.Any(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)ElementType.Dark), "DarkZone must still cast normally.");
+            Assert.AreEqual(clientStartHp, client.CurrentHp, 0.001f, "Client outside DarkZone must take 0 damage on confirm click + hold.");
+
+            // Release mouse button -> suppression clears immediately (no timer), and fresh attack hits Client normally.
+            ctrl.UpdateReleaseState(isMouseLeftHeld: false);
+            Assert.IsFalse(ctrl.ShouldSuppressBasicAttack, "Releasing mouse must immediately allow fresh basic attacks without timer.");
+            CombatCommandResult freshAtk = _combat.ApplyCommand(hostId, 0f, 0f, 1f, 0f, aimTap: true, RoomState.Playing, pressK1: false);
+            Assert.IsTrue(freshAtk.TriggeredAttack);
+            Assert.Less(client.CurrentHp, clientStartHp, "Fresh attack after mouse release must deal normal damage.");
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)
