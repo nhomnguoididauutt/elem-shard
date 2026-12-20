@@ -1297,6 +1297,44 @@ namespace Arena.Tests.EditMode
             Assert.AreEqual(darkZone.Range * 0.5f, CombatSystem.ResolveGroundZoneDistance(darkZone, 0.5f, isPrimarySkill: true), 0.001f);
         }
 
+        [Test]
+        public void Ux016_GroundZoneVisualDuration_MatchesHostActiveDurationWithout2_5sClamp()
+        {
+            var hostId = PlayerId.NewId();
+            var enemyId = PlayerId.NewId();
+            var hostSlot = new PlayerSlot(hostId, "Host", 0, isHost: true, isBot: false, "NV01");
+            CombatantState host = _combat.AddOrUpdateCombatant(hostId, 0, "Host", "NV01", RoomState.Lobby);
+            CombatantState enemy = _combat.AddOrUpdateCombatant(enemyId, 1, "Enemy", "NV04", RoomState.Lobby);
+            _combat.ResetAllForNewMatch(spawnExpOrbs: true, participantCount: 2);
+            host.SetPosition(0f, 0f);
+
+            CardDefinition darkZone = CardCatalog.GetById("K2_DARK_ZONE");
+            Assert.AreEqual(3.0f, darkZone.Duration, 0.001f);
+            _combat.K2Manager.AddSkill(host.K2Chain, darkZone);
+
+            // Place enemy at the exact center of the aimed DarkZone (0.5 * 6m = 3.0m).
+            enemy.SetPosition(3.0f, 0f);
+            enemy.CurrentHp = 1000f;
+
+            K2CastResult cast = _combat.TriggerK2(hostSlot, hostId, 1u, 1f, 0f, RoomState.Playing, targetDistanceRatio: 0.5f);
+            Assert.IsTrue(cast.Accepted);
+
+            var events = new List<CombatVisualEvent>();
+            _combat.DrainVisualEvents(events);
+            CombatVisualEvent dzEv = events.First(e => e.Kind == CombatVisualEventKind.GroundZone && e.Value == (int)ElementType.Dark);
+            Assert.AreEqual(darkZone.Duration, dzEv.AngleDeg, 0.001f, "DarkZone VFX duration must match Host 3.0s duration (not clamped to 2.5s).");
+
+            // Advance 2.5s (past old visual cutoff) and verify zone STILL deals damage between 2.5s and 3.0s, then stops after 3.0s.
+            for (int i = 0; i < 50; i++) _combat.Step(0.05f); // 2.50s
+            float hpAt25 = enemy.CurrentHp;
+            for (int i = 0; i < 10; i++) _combat.Step(0.05f); // 3.00s
+            float hpAt30 = enemy.CurrentHp;
+            Assert.Less(hpAt30, hpAt25, "Host DarkZone must still deal damage between 2.5s and 3.0s.");
+
+            for (int i = 0; i < 10; i++) _combat.Step(0.05f); // 3.50s
+            Assert.AreEqual(hpAt30, enemy.CurrentHp, 0.001f, "Host DarkZone must stop dealing damage after 3.0s.");
+        }
+
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)
         {
             for (int y = Math.Max(0, ry); y < Math.Min(h, ry + rh); y++)

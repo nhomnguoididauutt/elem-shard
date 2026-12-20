@@ -2547,7 +2547,7 @@ namespace Arena.Networking.Unity
                     case CombatVisualEventKind.GroundZone:
                         AudioManager.Play(SfxGroup.K2Cast, 0.65f);
                         Color zoneColor = ElementVfxPalette.GetColor((ElementType)Mathf.Clamp(ev.Value, 0, 8));
-                        float zoneDuration = Mathf.Clamp(ev.AngleDeg, 0.55f, 2.5f);
+                        float zoneDuration = Mathf.Clamp(ev.AngleDeg, 0.25f, 15f);
                         SpawnVfxDisc(
                             new Vector3(ev.X, 0.12f, ev.Z),
                             new Vector3(ev.Radius * 2f, 0.05f, ev.Radius * 2f),

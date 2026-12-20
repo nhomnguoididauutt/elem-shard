@@ -828,6 +828,7 @@ namespace Arena.Gameplay
                 EffectDuration = skill.Duration
             };
             _zones.Add(zone);
+            float visualDuration = Math.Clamp(zone.DelayRemaining + zone.RemainingSeconds, 0.25f, 15f);
             _pendingVisualEvents.Add(new CombatVisualEvent(
                 CombatVisualEventKind.GroundZone,
                 actor.SlotIndex,
@@ -836,7 +837,7 @@ namespace Arena.Gameplay
                 actor.AimX,
                 actor.AimZ,
                 zone.Radius,
-                Math.Clamp(zone.RemainingSeconds, 0.6f, 2.5f),
+                visualDuration,
                 (int)skill.Element));
         }
 
