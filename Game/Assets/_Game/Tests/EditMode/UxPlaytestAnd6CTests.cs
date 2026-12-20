@@ -5,6 +5,7 @@ using System.Linq;
 using Arena.Core;
 using Arena.Gameplay;
 using Arena.Networking;
+using Arena.Networking.Unity;
 using Arena.Presentation;
 using Arena.Session;
 using NUnit.Framework;
@@ -1001,6 +1002,72 @@ namespace Arena.Tests.EditMode
             Assert.IsFalse(nonGameRes.Success);
             Assert.AreEqual(RoomQrPayloadCodec.ErrorQrMalformed, nonGameRes.ErrorCode);
             Assert.IsTrue(gate.IsScanning);
+        }
+
+        [Test]
+        public void VfxPoolSeparation_SlashArcAndGroundZoneDisc_NeverCrossContaminate()
+        {
+            var hostGo = new GameObject("VfxPoolSeparationTestHost");
+            var vfxRoot = new GameObject("VfxRoot");
+            vfxRoot.transform.SetParent(hostGo.transform, false);
+            var controller = hostGo.AddComponent<TestArenaController>();
+
+            try
+            {
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var ctrlType = typeof(TestArenaController);
+                ctrlType.GetField("_vfxRoot", flags).SetValue(controller, vfxRoot);
+                ctrlType.GetField("_propertyBlock", flags).SetValue(controller, new MaterialPropertyBlock());
+
+                var instType = ctrlType.GetNestedType("ActiveVfxInstance", System.Reflection.BindingFlags.NonPublic);
+                var ringPoolType = typeof(VfxRingPool<>).MakeGenericType(instType);
+                ctrlType.GetField("_vfxRingPool", flags).SetValue(controller, Activator.CreateInstance(ringPoolType, 8));
+
+                var spawnSlash = ctrlType.GetMethod("SpawnSlashArcVfx", flags);
+                var spawnDisc = ctrlType.GetMethod("SpawnVfxDisc", flags);
+                var updateVfx = ctrlType.GetMethod("UpdateActiveVfx", flags);
+                var activeField = ctrlType.GetField("_activeVfx", flags);
+                var discPoolField = ctrlType.GetField("_reusableVfx", flags);
+                var slashPoolField = ctrlType.GetField("_reusableSlashVfx", flags);
+                var goField = instType.GetField("Go");
+                var isSlashField = instType.GetField("IsSlashArc");
+
+                // 1. Spawn a melee slash arc and let it expire into the slash pool.
+                spawnSlash.Invoke(controller, new object[] { Vector3.zero, 2.5f, 45f, true, Color.white, 0.14f });
+                updateVfx.Invoke(controller, new object[] { 0.20f });
+
+                var slashPool = (System.Collections.IList)slashPoolField.GetValue(controller);
+                var discPool = (System.Collections.IList)discPoolField.GetValue(controller);
+                Assert.AreEqual(1, slashPool.Count, "Expired MeleeSlashArc must return to _reusableSlashVfx.");
+                Assert.AreEqual(0, discPool.Count, "Expired MeleeSlashArc must NEVER enter _reusableVfx.");
+
+                // 2. Spawn a purple Boss/AoE GroundZone disc: must NOT reuse the MeleeSlashArc mesh.
+                spawnDisc.Invoke(controller, new object[] { new Vector3(4f, 0.12f, 4f), new Vector3(6f, 0.05f, 6f), Quaternion.identity, new Color(0.6f, 0.2f, 0.9f, 1f), 1.0f });
+                var activeList = (System.Collections.IList)activeField.GetValue(controller);
+                Assert.AreEqual(1, activeList.Count);
+                var activeDisc = activeList[0];
+                var activeDiscGo = (GameObject)goField.GetValue(activeDisc);
+                Assert.IsFalse((bool)isSlashField.GetValue(activeDisc), "GroundZone disc must have IsSlashArc == false.");
+                Assert.AreEqual("CombatVfx", activeDiscGo.name, "GroundZone disc must use CombatVfx cylinder, not MeleeSlashArc.");
+                Assert.AreNotEqual("ProceduralSlashArcMesh", activeDiscGo.GetComponent<MeshFilter>().sharedMesh.name);
+
+                // 3. Expire the disc and spawn another melee slash: must reuse MeleeSlashArc, not CombatVfx.
+                updateVfx.Invoke(controller, new object[] { 1.5f });
+                Assert.AreEqual(1, discPool.Count, "Expired CombatVfx must return to _reusableVfx.");
+                Assert.AreEqual(1, slashPool.Count, "Slash pool must still hold the MeleeSlashArc.");
+
+                spawnSlash.Invoke(controller, new object[] { new Vector3(1f, 0.42f, 1f), 2.2f, 90f, false, Color.white, 0.14f });
+                Assert.AreEqual(1, activeList.Count);
+                var activeSlash = activeList[0];
+                var activeSlashGo = (GameObject)goField.GetValue(activeSlash);
+                Assert.IsTrue((bool)isSlashField.GetValue(activeSlash), "Reused slash must have IsSlashArc == true.");
+                Assert.AreEqual("MeleeSlashArc", activeSlashGo.name);
+                Assert.AreEqual("ProceduralSlashArcMesh", activeSlashGo.GetComponent<MeshFilter>().sharedMesh.name);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(hostGo);
+            }
         }
 
         private static void FillRect(byte[] img, int w, int h, int rx, int ry, int rw, int rh, byte val)

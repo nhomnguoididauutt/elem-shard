@@ -64,6 +64,7 @@ namespace Arena.Networking.Unity
             public float RemainingSeconds;
             public float MaxSeconds;
             public Color Color;
+            public bool IsSlashArc;
         }
 
         [SerializeField] private GameConfigAsset _gameConfigAsset;
@@ -86,6 +87,7 @@ namespace Arena.Networking.Unity
         private GameObject _worldPropsRoot;
         private readonly List<ActiveVfxInstance> _activeVfx = new List<ActiveVfxInstance>();
         private readonly List<ActiveVfxInstance> _reusableVfx = new List<ActiveVfxInstance>();
+        private readonly List<ActiveVfxInstance> _reusableSlashVfx = new List<ActiveVfxInstance>();
         private VfxRingPool<ActiveVfxInstance> _vfxRingPool;
         private readonly List<HostAvatarPose> _hostPoseBuffer = new List<HostAvatarPose>(7);
         private readonly FrameTimeTracker _frameTimeTracker = new FrameTimeTracker(1.0f, 34.0f);
@@ -2268,38 +2270,52 @@ namespace Arena.Networking.Unity
                 _sharedSlashArcMesh = LowPolyVisualFactory.CreateSlashArcMesh(0.42f, 1.0f, 115f, 8);
             }
 
-            var go = new GameObject("MeleeSlashArc");
-            go.transform.SetParent(_vfxRoot.transform, false);
-            var mf = go.AddComponent<MeshFilter>();
-            mf.sharedMesh = _sharedSlashArcMesh;
-            var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = ResolveAvatarMaterial();
-            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            mr.receiveShadows = false;
-
-            float r = Mathf.Max(0.9f, radius * 0.72f);
-            go.transform.position = origin;
-            go.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
-            go.transform.localScale = new Vector3(flipHorizontal ? -r : r, 1f, r);
-            SetRendererColor(mr, color);
-
-            var inst = new ActiveVfxInstance
+            ActiveVfxInstance inst = null;
+            for (int i = _reusableSlashVfx.Count - 1; i >= 0; i--)
             {
-                Go = go,
-                Renderer = mr,
-                Color = color,
-                RemainingSeconds = duration,
-                MaxSeconds = duration
-            };
+                ActiveVfxInstance candidate = _reusableSlashVfx[i];
+                _reusableSlashVfx.RemoveAt(i);
+                if (candidate != null && candidate.Go != null && candidate.IsSlashArc)
+                {
+                    inst = candidate;
+                    break;
+                }
+            }
+
+            if (inst == null)
+            {
+                var go = new GameObject("MeleeSlashArc");
+                go.transform.SetParent(_vfxRoot.transform, false);
+                var mf = go.AddComponent<MeshFilter>();
+                mf.sharedMesh = _sharedSlashArcMesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = ResolveAvatarMaterial();
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                inst = new ActiveVfxInstance { Go = go, Renderer = mr, IsSlashArc = true };
+            }
 
             _vfxRingPool.Acquire(inst, out ActiveVfxInstance evicted, out _);
             if (evicted != null && evicted != inst && evicted.Go != null)
             {
-                evicted.Go.SetActive(false);
                 _activeVfx.Remove(evicted);
+                ReturnVfxToPool(evicted);
             }
 
-            _activeVfx.Add(inst);
+            float r = Mathf.Max(0.9f, radius * 0.72f);
+            inst.Go.SetActive(true);
+            inst.Go.transform.position = origin;
+            inst.Go.transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            inst.Go.transform.localScale = new Vector3(flipHorizontal ? -r : r, 1f, r);
+            inst.Color = color;
+            inst.RemainingSeconds = duration;
+            inst.MaxSeconds = duration;
+            SetRendererColor(inst.Renderer, color);
+
+            if (!_activeVfx.Contains(inst))
+            {
+                _activeVfx.Add(inst);
+            }
         }
 
         private void HandleCombatEventsReceived(List<CombatVisualEvent> events)
@@ -2480,7 +2496,7 @@ namespace Arena.Networking.Unity
             {
                 ActiveVfxInstance candidate = _reusableVfx[i];
                 _reusableVfx.RemoveAt(i);
-                if (candidate != null && candidate.Go != null)
+                if (candidate != null && candidate.Go != null && !candidate.IsSlashArc)
                 {
                     inst = candidate;
                     break;
@@ -2495,9 +2511,8 @@ namespace Arena.Networking.Unity
             _vfxRingPool.Acquire(inst, out ActiveVfxInstance evicted, out _);
             if (evicted != null && evicted != inst && evicted.Go != null)
             {
-                evicted.Go.SetActive(false);
                 _activeVfx.Remove(evicted);
-                _reusableVfx.Add(evicted);
+                ReturnVfxToPool(evicted);
             }
 
             inst.Go.SetActive(true);
@@ -2520,7 +2535,11 @@ namespace Arena.Networking.Unity
             go.name = "CombatVfx";
             go.transform.SetParent(_vfxRoot.transform, false);
             Collider col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            if (col != null)
+            {
+                if (Application.isPlaying) Destroy(col);
+                else DestroyImmediate(col);
+            }
             Renderer r = go.GetComponent<Renderer>();
             if (r != null)
             {
@@ -2528,7 +2547,24 @@ namespace Arena.Networking.Unity
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = false;
             }
-            return new ActiveVfxInstance { Go = go, Renderer = r };
+            return new ActiveVfxInstance { Go = go, Renderer = r, IsSlashArc = false };
+        }
+
+        private void ReturnVfxToPool(ActiveVfxInstance inst)
+        {
+            if (inst == null || inst.Go == null)
+            {
+                return;
+            }
+
+            inst.Go.SetActive(false);
+            inst.Go.transform.localScale = Vector3.one;
+            inst.Go.transform.localRotation = Quaternion.identity;
+            List<ActiveVfxInstance> targetPool = inst.IsSlashArc ? _reusableSlashVfx : _reusableVfx;
+            if (!targetPool.Contains(inst))
+            {
+                targetPool.Add(inst);
+            }
         }
 
         private void UpdateActiveVfx(float dt)
@@ -2545,8 +2581,7 @@ namespace Arena.Networking.Unity
                 inst.RemainingSeconds -= dt;
                 if (inst.RemainingSeconds <= 0f)
                 {
-                    inst.Go.SetActive(false);
-                    _reusableVfx.Add(inst);
+                    ReturnVfxToPool(inst);
                     _activeVfx.RemoveAt(i);
                 }
             }
@@ -2556,12 +2591,7 @@ namespace Arena.Networking.Unity
         {
             for (int i = _activeVfx.Count - 1; i >= 0; i--)
             {
-                ActiveVfxInstance inst = _activeVfx[i];
-                if (inst != null && inst.Go != null)
-                {
-                    inst.Go.SetActive(false);
-                    _reusableVfx.Add(inst);
-                }
+                ReturnVfxToPool(_activeVfx[i]);
             }
 
             _activeVfx.Clear();
@@ -2865,6 +2895,12 @@ namespace Arena.Networking.Unity
             }
 
             _reusableVfx.Clear();
+            for (int i = 0; i < _reusableSlashVfx.Count; i++)
+            {
+                if (_reusableSlashVfx[i] != null && _reusableSlashVfx[i].Go != null) Destroy(_reusableSlashVfx[i].Go);
+            }
+
+            _reusableSlashVfx.Clear();
             _vfxRingPool?.Clear();
         }
 
